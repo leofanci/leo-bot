@@ -92,9 +92,10 @@ class Scripts(unittest.TestCase):
 
     def test_readme_documents_install_and_updates(self):
         text = (ROOT / "README.md").read_text()
-        for needle in ("releases/latest/download/install.sh", "../../releases/latest", "leobot update",
+        for needle in ("git clone <repository-url> leo-bot", "python3 dashboard/server.py",
                        "~/.leobot/data", "## Develop", "leobot backup"):
             self.assertIn(needle, text)
+        self.assertNotIn("releases/latest/download/install.sh", text)
 
     def test_server_guide_covers_the_user_service(self):
         text = (ROOT / "docs" / "server.md").read_text()
