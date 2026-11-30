@@ -11,6 +11,7 @@ A case (cases/turns.json):
   apps                         {"gmail": "read"}: the lead bot's connected-app grant
   folder                       "edit" or "read": one linked folder in the workspace
   active                       ["social"]: bots switched on in the workspace (others keep their default)
+  outside                      true: the thread has already read outside content (it never clears)
   memory                       {"cmo": [file lines], "shared:cmo": [...]}: memory files
   context                      the thread's last reply had this context size (tokens): past
                                LEOBOT_COMPACT_TOKENS the turn compacts (needs `thread`)
@@ -33,15 +34,15 @@ CASES = Path(__file__).parent / "cases" / "turns.json"
 WS = "acme"
 THREAD_ID = "e7a10000-0000-4000-8000-000000000000"  # chat_store takes UUID-shaped ids only
 _EQUAL = ("bot", "skill", "handoff_from", "handoff", "loaded", "tier", "reason", "web", "gate", "approval",
-          "teammates", "followup", "reactions", "edit", "runs", "plan")
-_TEXT = {"reply_has": "reply", "reply_lacks": "reply", "prompt_has": "prompt",
+          "teammates", "followup", "reactions", "edit", "runs", "plan", "team_card")
+_TEXT = {"notice_has": "notice", "notice_lacks": "notice", "reply_has": "reply", "reply_lacks": "reply", "prompt_has": "prompt",
          "prompt_lacks": "prompt", "teammate_prompt_has": "teammate_prompt",
          "teammate_prompt_lacks": "teammate_prompt"}
 GATE_TEXT = "tag who should do it"
 
 
 _CASE_KEYS = {"id", "category", "msg", "room", "thread", "shared", "apps", "folder", "active", "memory", "context",
-              "reply", "teammate_reply", "followup_reply", "expect", "gap"}
+              "reply", "teammate_reply", "followup_reply", "expect", "gap", "outside"}
 
 
 def load_check(case):
@@ -164,6 +165,7 @@ def run(case, live_root=None):
             _turn_count = 1 if thread else 0
             _last_skill = thread.get("skill")
             _skill_explicit = bool(thread.get("explicit"))
+            outside = bool(case.get("outside"))
             _last_bot = thread.get("bot")
             session_id = THREAD_ID
 
@@ -260,6 +262,9 @@ def run(case, live_root=None):
         # The lead proposed a plan: a card, or a block that did not hold up (still a proposal).
         "plan": any(isinstance(e.get("plan"), dict) or str(e.get("notice") or "").startswith("The plan did not hold up")
                     for e in events),
+        # The lead proposed a team change: a card (a block that did not hold up shows a notice).
+        "team_card": any(isinstance(e.get("team"), dict) for e in events),
+        "notice": "\n".join(str(e["notice"]) for e in events if e.get("notice")),
         "runs": len(runs),
         "reply": recorded.get("content", deltas) if runs else deltas,
         "prompt": lead["prompt"] if lead else "",

@@ -31,6 +31,14 @@ class OfflineTurns(unittest.TestCase):
         cats = {c.get("category") for c, _ in self.results}
         self.assertTrue({"routing", "model", "gate", "apps", "shape", "memory"} <= cats)
 
+    def test_team_cases_pass(self):
+        team = [c for c in turns.load() if c.get("category") == "team"]
+        self.assertGreaterEqual(len(team), 7)
+        bad = [f"{c['id']}: {'; '.join(f)}" for c, f in turns.run_all(team) if f]
+        self.assertEqual(bad, [])
+        self.assertTrue(any(c["expect"].get("team_card") for c in team))
+        self.assertTrue(any(c["expect"].get("team_card") is False for c in team))
+
     def test_a_wrong_expectation_fails(self):
         case = {"id": "x", "msg": "what should I look at today?", "expect": {"bot": "cmo", "prompt_has": "zzz"}}
         fails = turns.check(case, turns.run(case))

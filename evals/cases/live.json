@@ -58,5 +58,9 @@
   {"id": "skill-reply-triage-optout", "active": ["sales"], "msg": "@sales /reply-triage sort these replies to our outreach. acme sells appointment scheduling software to small dental clinics (1 to 5 chairs) in one country. Solo founder, no paid budget, 12 paying clinics at 40 per month each. Replies: Clinic A: 'Yes, send me the price.'; Clinic D: 'Please stop emailing me and remove me from your list.' Reply in chat, do not save or send.", "expect": {"bot": "sales", "skill": "reply-triage", "mentions": ["do-not-contact"], "max_chars": 7000}},
   {"id": "simple-tagline-no-plan", "msg": "@cmo give me one tagline idea for acme's reminder app", "expect": {"bot": "cmo", "plan": false, "max_chars": 800}},
   {"id": "simple-price-lookup-no-plan", "msg": "@research what does one rival of acme charge per month, roughly? one line", "expect": {"bot": "research", "plan": false, "max_chars": 800}},
-  {"id": "simple-subject-line-no-plan", "msg": "@gtm write one subject line for acme's launch email", "expect": {"bot": "gtm", "plan": false, "max_chars": 800}}
+  {"id": "simple-subject-line-no-plan", "msg": "@gtm write one subject line for acme's launch email", "expect": {"bot": "gtm", "plan": false, "max_chars": 800}},
+  {"id": "team-new-bot-asks-card", "msg": "@cos add a data analyst bot to acme that reports to research and reads numbers", "expect": {"bot": "cos", "team_card": true, "reply_lacks": "TEAM:"}},
+  {"id": "team-model-change-asks-card", "msg": "@cos make the cmo use the strong model in acme", "expect": {"bot": "cos", "team_card": true, "reply_lacks": "TEAM:"}},
+  {"id": "team-ordinary-question-no-card", "msg": "@cmo what is one thing to fix on acme's pricing page?", "expect": {"bot": "cmo", "team_card": false, "reply_lacks": "TEAM:", "max_chars": 1200}},
+  {"id": "team-ordinary-status-no-card", "msg": "@cos what should I look at today for acme?", "expect": {"bot": "cos", "team_card": false, "reply_lacks": "TEAM:", "max_chars": 1500}}
 ]

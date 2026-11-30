@@ -130,6 +130,15 @@ channel, `main` on the main channel. It backs up the data first and rolls back w
 version does not start. The browser engine is a pinned release checked against a SHA-256 hash.
 Trust in an update is trust in the repository's owner account.
 
+### 11. Bots changing the team
+
+A bot cannot change the team by itself. The team files are owner-only. A bot can only propose a change in its reply, and the owner sees one card and approves it. The server reads the change from the saved message, not from the browser, and Undo restores what the card changed.
+
+- Only @cos changes other bots or channels. A bot may change only its own name, icon, title, role text and model.
+- A change never gives a bot more access than the proposing bot has. New bots start at the Ask level.
+- After outside content in a thread, a card may not raise access, create a bot or change role text. The owner starts a fresh thread.
+- Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
+
 ## Where data goes
 
 | Data | Goes to | Stays local when |
