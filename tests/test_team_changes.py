@@ -1,0 +1,236 @@
+"""core/team_changes.py: extract, parse and check a TEAM: block."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from core import bot_store, bots, team_changes as tc
+from dashboard.engines import config
+
+EXAMPLE = """TEAM: Add a data analyst
+why: The owner wants numbers work off the research bot
+1. create: data-analyst | name: Data Analyst | reports_to: research | skills: market-sizing | model: strong | instructions: Runs the numbers.
+2. update: cmo | model: fast | instructions+: Keep posts short.
+3. access: data-analyst | level: ask
+4. switch: support | on: no
+5. channel: t-launch | lead: gtm | members: gtm, social, data-analyst"""
+
+
+def one(line, title="T"):
+    return tc.parse(f"TEAM: {title}\nwhy: w\n1. {line}")
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        (self.root / "projects" / "acme").mkdir(parents=True)
+
+    def team(self):
+        defs = bots.load_defs(data=self.root)
+        state = {b: True for b in defs}
+        state["support"] = True
+        return bots.Team(defs, state)
+
+    def check(self, change, proposer="cos", outside=False, access_of=lambda b: "full", ws="acme"):
+        if isinstance(change, str):
+            change = tc.parse(change)
+        return tc.problems(change, proposer, self.team(), ws, outside, access_of, root=self.root)
+
+    def block(self, *lines):
+        return "TEAM: t\nwhy: w\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(lines, 1))
+
+
+class Parse(unittest.TestCase):
+    def test_parse_spec_example(self):
+        c = tc.parse(EXAMPLE)
+        self.assertEqual(c.title, "Add a data analyst")
+        self.assertEqual([o.kind for o in c.ops], ["create", "update", "access", "switch", "channel"])
+        self.assertEqual(c.ops[0].target, "data-analyst")
+        self.assertEqual(c.ops[0].fields["skills"], ["market-sizing"])
+        self.assertEqual(c.ops[0].fields["body"], "Runs the numbers.")
+        self.assertEqual(c.ops[1].fields, {"model": "fast", "body_append": "Keep posts short."})
+        self.assertEqual(c.ops[2].fields, {"level": "ask"})
+        self.assertEqual(c.ops[3].fields, {"on": False})
+        self.assertEqual(c.ops[4].target, "t-launch")
+        self.assertEqual(c.ops[4].fields, {"lead": "gtm", "members": ["gtm", "social", "data-analyst"]})
+
+    def test_pipe_inside_role_text_kept(self):
+        o = one("create: demo | name: Demo | instructions: Use a | b when needed. Then stop.").ops[0]
+        self.assertEqual(o.fields["body"], "Use a | b when needed. Then stop.")
+
+    def test_scope_every(self):
+        self.assertEqual(one("access: demo | level: edits | scope: every").ops[0].fields["scope"], "every")
+        self.assertEqual(one("update: cmo | model: fast | scope: every").ops[0].fields["scope"], "every")
+        for bad in ("update: cmo | scope: every | name: X", "access: demo | level: ask | scope: here"):
+            with self.assertRaises(ValueError):
+                one(bad)
+
+    def test_decorated_head_and_fence(self):
+        c = tc.parse("**TEAM: Move**\n**why:** w\n1. switch: support | on: yes")
+        self.assertEqual((c.title, c.why, c.ops[0].fields), ("Move", "w", {"on": True}))
+
+    def test_bad_blocks(self):
+        for bad, why in (("TEAM: \n1. switch: x | on: no", "title"),
+                         ("TEAM: t\nwhy: w", "operations"),
+                         ("TEAM: t\n1. fly: x", "start with"),
+                         ("TEAM: t\n1. create: | name: A", "names no bot"),
+                         ("TEAM: t\n1. switch: x", "needs on"),
+                         ("TEAM: t\n1. access: x", "needs a level"),
+                         ("TEAM: t\n1. channel: launch | lead: gtm", "t-<name>"),
+                         ("TEAM: t\n1. update: cmo", "changes nothing"),
+                         ("TEAM: t\n1. update: cmo | colour: red", "no field"),
+                         ("TEAM: t\n1. update: cmo | name: A | name: B", "twice"),
+                         ("TEAM: t\n1. update: cmo | instructions: a | instructions+: b", "together")):
+            with self.assertRaises(ValueError) as cm:
+                tc.parse(bad)
+            self.assertIn(why, str(cm.exception), bad)
+            self.assertNotIn("\n", str(cm.exception))
+
+
+class Extract(unittest.TestCase):
+    def test_extract_block_at_end(self):
+        clean, block = tc.extract("Done, see card.\n\n" + EXAMPLE + "\n")
+        self.assertEqual(clean, "Done, see card.")
+        self.assertTrue(block.startswith("TEAM: Add a data analyst"))
+        self.assertEqual(len(tc.parse(block).ops), 5)
+
+    def test_extract_only_at_end(self):
+        clean, block = tc.extract("Here:\n```\nTEAM: x\n1. switch: support | on: no\n```\nmore text after")
+        self.assertIsNone(block)
+        self.assertIn("more text after", clean)
+        clean, block = tc.extract("TEAM: x\n1. switch: support | on: no\nand then I said more")
+        self.assertIsNone(block)
+
+    def test_fenced_block_cut_with_fence(self):
+        clean, block = tc.extract("Plan:\n\n```\nTEAM: x\nwhy: y\n1. switch: support | on: no\n```\n")
+        self.assertEqual(clean, "Plan:")
+        self.assertIn("switch: support", block)
+
+    def test_no_block(self):
+        self.assertEqual(tc.extract("just text"), ("just text", None))
+        self.assertEqual(tc.extract(None), ("", None))
+
+
+class Checks(Base):
+    def test_valid_example(self):
+        self.assertEqual(self.check(EXAMPLE), [])
+
+    def test_does_not_mutate_team(self):
+        t = self.team()
+        before = {k: (b.skills, b.reports_to, b.name) for k, b in t.bots.items()}
+        tc.problems(tc.parse(EXAMPLE), "cos", t, "acme", False, lambda b: "full", root=self.root)
+        self.assertEqual(before, {k: (b.skills, b.reports_to, b.name) for k, b in t.bots.items()})
+        self.assertNotIn("data-analyst", t.bots)
+
+    def test_too_many_ops_and_creates(self):
+        many = self.block(*[f"create: bot-{i} | name: B{i}" for i in range(5)])
+        out = self.check(many)
+        self.assertTrue(any("at most 4 new bots" in p for p in out), out)
+        many = self.block(*["switch: support | on: no"] * 13)
+        self.assertTrue(any("at most 12 operations" in p for p in self.check(many)))
+
+    def test_non_cos_changing_other_bot_refused(self):
+        out = self.check(self.block("update: cmo | model: fast"), proposer="gtm")
+        self.assertEqual(len(out), 1)
+        self.assertIn("only itself", out[0])
+        for line in ("create: demo | name: D", "channel: t-x | lead: gtm", "access: gtm | level: ask",
+                     "switch: support | on: no"):
+            self.assertTrue(self.check(self.block(line), proposer="gtm"), line)
+
+    def test_self_change_allowed_fields_only(self):
+        ok = self.block("update: gtm | name: Growth | icon: x | title: t | instructions: new | model: fast"
+                        " | scope: every")
+        self.assertEqual(self.check(ok, proposer="gtm"), [])
+        self.assertEqual(self.check(self.block("update: gtm | instructions+: more"), proposer="gtm"), [])
+        for line in ("update: gtm | skills: market-sizing", "update: gtm | reports_to: cmo",
+                     "update: gtm | engine: claude-code", "update: gtm | default_skill: launch-plan",
+                     "access: gtm | level: edits", "switch: gtm | on: no"):
+            self.assertTrue(self.check(self.block(line), proposer="gtm"), line)
+
+    def test_cos_self_change_follows_the_same_keys(self):
+        self.assertTrue(self.check(self.block("update: cos | engine: claude-code")))
+        self.assertEqual(self.check(self.block("update: cos | model: strong")), [])
+
+    def test_access_above_proposer_refused(self):
+        out = self.check(self.block("access: gtm | level: full"), access_of=lambda b: "edits")
+        self.assertTrue(any("above" in p for p in out), out)
+        self.assertEqual(self.check(self.block("access: gtm | level: edits"), access_of=lambda b: "edits"), [])
+        self.assertTrue(self.check(self.block("access: gtm | level: root")))
+        self.assertTrue(self.check(self.block("access: nobody | level: ask")))
+
+    def test_outside_refuses_access_body_and_create(self):
+        change = tc.parse(self.block("create: demo | name: Demo"))
+        bad = tc.problems(change, "cos", self.team(), "acme", True, lambda b: "full", root=self.root)
+        self.assertIn(tc.FRESH_THREAD, bad)
+        for line in ("access: gtm | level: ask", "update: cmo | instructions: x",
+                     "update: cmo | instructions+: x"):
+            self.assertIn(tc.FRESH_THREAD, self.check(self.block(line), outside=True), line)
+        for line in ("update: cmo | model: fast", "switch: support | on: no"):
+            self.assertEqual(self.check(self.block(line), outside=True), [], line)
+        self.assertEqual(self.check(self.block("update: cmo | model: fast")), [])
+
+    def test_unknown_skill_engine_model_refused(self):
+        self.assertTrue(self.check(self.block("update: cmo | model: gpt-x")))
+        self.assertTrue(self.check(self.block("update: cmo | skills: no-such-skill")))
+        self.assertTrue(self.check(self.block("update: cmo | engine: api:nope")))
+        self.assertEqual(self.check(self.block("update: cmo | engine: claude-code")), [])
+        for model in ("auto", "fast", "strong"):
+            self.assertEqual(self.check(self.block(f"update: cmo | model: {model}")), [], model)
+        config.upsert_provider({"id": "acme", "format": "openai", "base_url": "https://example.com/v1",
+                                "key": "k", "models": {"fast": "a", "strong": "b"}}, self.root)
+        self.assertEqual(self.check(self.block("update: cmo | engine: api:acme")), [])
+
+    def test_create_checks(self):
+        self.assertTrue(self.check(self.block("create: cos | name: X")))
+        self.assertTrue(self.check(self.block("create: positioning | name: X")))
+        self.assertTrue(self.check(self.block("create: gtm | name: X")))
+        self.assertTrue(self.check(self.block("create: Bad_Id | name: X")))
+        self.assertTrue(self.check(self.block("create: demo | name: X | reports_to: nobody")))
+        self.assertTrue(self.check(self.block("create: demo | name: X | instructions: " + "x" * 8001)))
+        out = self.check(self.block("create: demo | name: X", "create: demo | name: Y"))
+        self.assertEqual(len(out), 1)
+
+    def test_skill_one_owner_across_ops(self):
+        out = self.check(self.block("create: a-one | name: A | skills: market-sizing",
+                                    "create: a-two | name: B | skills: market-sizing"))
+        self.assertTrue(any("one owner" in p for p in out), out)
+        # a move from a shipped card needs no source change
+        self.assertEqual(self.check(self.block("create: a-one | name: A | skills: market-sizing")), [])
+
+    def test_channel_member_created_in_same_block_ok(self):
+        ok = self.block("create: data-analyst | name: DA", "channel: t-launch | lead: gtm | members: gtm, data-analyst")
+        self.assertEqual(self.check(ok), [])
+        out = self.check(self.block("channel: t-launch | members: gtm, data-analyst"))
+        self.assertTrue(any("@data-analyst" in p for p in out), out)
+
+    def test_channel_member_switched_off(self):
+        out = self.check(self.block("switch: social | on: no", "channel: t-x | members: social"))
+        self.assertTrue(any("switched off" in p for p in out), out)
+        self.assertEqual(self.check(self.block("switch: social | on: yes", "channel: t-x | members: social")), [])
+
+    def test_channel_unknown_workspace(self):
+        self.assertTrue(self.check(self.block("channel: t-x | lead: gtm"), ws="nowhere"))
+
+    def test_reports_to_loop_refused(self):
+        out = self.check(self.block("update: research | reports_to: cmo", "update: cmo | reports_to: research"))
+        self.assertTrue(any("loop" in p for p in out), out)
+        out = self.check(self.block("create: a-one | name: A", "update: cos | reports_to: a-one"))
+        self.assertTrue(out)
+
+    def test_default_skill_must_stay_in_skills(self):
+        out = self.check(self.block("update: gtm | skills: market-sizing | default_skill: launch-plan"))
+        self.assertTrue(any("default skill" in p for p in out), out)
+
+    def test_cos_switch_off_refused(self):
+        self.assertTrue(self.check(self.block("switch: cos | on: no")))
+
+    def test_problems_name_the_operation(self):
+        out = self.check(self.block("switch: support | on: no", "update: cmo | model: nope"))
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("op 2:"), out)
+
+
+if __name__ == "__main__":
+    unittest.main()
