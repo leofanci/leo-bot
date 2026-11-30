@@ -99,8 +99,11 @@ def extract(text):
     while prev >= 0 and not keep[prev].strip():
         prev -= 1
     opener = prev >= 0 and sum(bool(_FENCE_RE.match(x)) for x in keep[:prev + 1]) % 2 == 1
-    if opener and closing is not None and _FENCE_RE.match(keep[prev]):
-        del keep[prev:]
+    if opener and closing is not None:
+        if _FENCE_RE.match(keep[prev]):
+            del keep[prev:]
+        else:  # the block sat inside a longer code body: keep that body's closing fence
+            keep.append(lines[closing])
     clean = re.sub(r"\n{3,}", "\n\n", "\n".join(keep)).strip()
     return clean, "\n".join(lines[head:end + 1]).strip()
 
@@ -192,6 +195,8 @@ def parse(block):
         elif w and not why and not ops:
             why = w.group(1).strip().strip("*_` ").strip()
         elif op:
+            if len(ops) >= 4 * MAX_OPS:
+                raise ValueError(f"more than {4 * MAX_OPS} operations")
             ops.append(_parse_op(len(ops) + 1, op.group(1).strip()))
     if not title:
         raise ValueError("no title")
@@ -205,10 +210,10 @@ def parse(block):
 def _engine_problem(engine_id, root):
     from dashboard.engines import registry
     try:
-        registry.get(engine_id, root)
+        ok = registry.get(engine_id, root).status().get("ok")
     except Exception:  # EngineRefused, or a provider row that no longer builds
-        return f"engine {engine_id} is not set up"
-    return None
+        ok = False
+    return None if ok else f"engine {engine_id} is not set up"
 
 
 def _model_problem(value):
@@ -224,11 +229,6 @@ def _store_fields(fields, bot):
     elif "body_append" in fields:
         out["body"] = (bot.body.rstrip() + "\n\n" + fields["body_append"]).strip() if bot else fields["body_append"]
     return out
-
-
-def _stored_default(root, bot_id):
-    got = bot_store._read(bot_store._file(root, bot_id))
-    return got[0].get("default_skill") if got else None
 
 
 def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str], root=None):
@@ -251,10 +251,33 @@ def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str
     stored_def = {}
     level = access_of(proposer)
     cap = config.ACCESS.index(level) if level in config.ACCESS else 0
+    if any(_writes_ws(o) for o in ops):
+        try:
+            bots.ws_dir(ws, root)
+        except ValueError:
+            out.append(f"unknown workspace: {ws}")
+    caps = (cap, _every_cap(proposer, cap, root))
     for n, op in enumerate(ops, 1):
-        found = _op_problems(op, proposer, defs, active, stored_def, cap, ws, root)
+        found = _op_problems(op, proposer, defs, active, stored_def, caps, ws, root)
         out += [f"op {n}: {p}" for p in found]
     return out
+
+
+def _writes_ws(op):
+    """Whether the op writes a per-workspace value (so the workspace must exist)."""
+    if op.kind in ("switch", "channel", "create"):
+        return True
+    scoped = "scope" not in op.fields
+    return scoped and (op.kind == "access" or bool({"model", "engine"} & op.fields.keys()))
+
+
+def _every_cap(proposer, here, root):
+    """Index of the lowest access level the proposer holds anywhere: this workspace (`here`), its
+    machine-wide level and each workspace override. A `scope: every` raise may not pass it."""
+    table = config.load(root)["access"]
+    levels = [table.get(f"{config.EVERY}/{proposer}", "ask")]
+    levels += [v for k, v in table.items() if k.endswith(f"/{proposer}") and not config._every(k)]
+    return min([here] + [config.ACCESS.index(v) for v in levels if v in config.ACCESS])
 
 
 def _rights(op, proposer):
@@ -276,7 +299,7 @@ def _rights(op, proposer):
     return None
 
 
-def _op_problems(op, proposer, defs, active, stored_def, cap, ws, root):
+def _op_problems(op, proposer, defs, active, stored_def, caps, ws, root):
     why = _rights(op, proposer)
     if why:
         return [why]
@@ -291,8 +314,10 @@ def _op_problems(op, proposer, defs, active, stored_def, cap, ws, root):
     if op.kind == "access":
         if op.fields["level"] not in config.ACCESS:
             return [f"access level: one of {', '.join(config.ACCESS)}"]
-        if config.ACCESS.index(op.fields["level"]) > cap:
-            return [f"access {op.fields['level']} is above @{proposer}'s own level"]
+        every = op.fields.get("scope") == "every"
+        if config.ACCESS.index(op.fields["level"]) > caps[1 if every else 0]:
+            return [f"access {op.fields['level']} is above @{proposer}'s own level"
+                    + (" in some workspace" if every else "")]
         return []
     if op.kind == "switch":
         if op.target == bots.ROOT_BOT and not op.fields["on"]:
@@ -345,7 +370,7 @@ def _create(op, defs, active, stored_def, root):
 def _update(op, defs, stored_def, root):
     bot = defs[op.target]
     fields = _store_fields(op.fields, bot)
-    stored = stored_def[op.target] if op.target in stored_def else _stored_default(root, op.target)
+    stored = stored_def[op.target] if op.target in stored_def else bot_store.stored_default(root, op.target)
     out = bot_store.field_problems(op.target, fields, defs, stored) + _setting_problems(op.fields, root)
     if not out:
         _apply_memory(bot, fields)
@@ -355,10 +380,6 @@ def _update(op, defs, stored_def, root):
 
 
 def _channel(op, defs, active, ws, root):
-    try:
-        bots.ws_dir(ws, root)
-    except ValueError:
-        return [f"unknown workspace: {ws}"]
     out = []
     names = [op.fields["lead"]] if op.fields.get("lead") else []
     names += op.fields.get("members") or []

@@ -166,6 +166,12 @@ def _read(path):
     return bots._parse(text) if text.startswith("---") else None
 
 
+def stored_default(root, bot_id):
+    """The `default_skill` line in the bot's own file under `root`, or None."""
+    got = _read(_file(root, bot_id))
+    return got[0].get("default_skill") if got else None
+
+
 def _render(fm, body):
     lines = [f"{k}: {v}" for k, v in fm.items()]
     return "---\n" + "\n".join(lines) + ("\n" if lines else "") + "---\n" + (body.strip() + "\n" if body.strip() else "")

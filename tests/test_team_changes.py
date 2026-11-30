@@ -2,10 +2,12 @@
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from core import bot_store, bots, team_changes as tc
 from dashboard.engines import config
+from dashboard.engines.claude_code import ClaudeCodeEngine
 
 EXAMPLE = """TEAM: Add a data analyst
 why: The owner wants numbers work off the research bot
@@ -22,6 +24,9 @@ def one(line, title="T"):
 
 class Base(unittest.TestCase):
     def setUp(self):
+        p = mock.patch.object(ClaudeCodeEngine, "status", lambda self: {"ok": True})
+        p.start()
+        self.addCleanup(p.stop)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.root = Path(self._tmp.name)
@@ -181,6 +186,44 @@ class Checks(Base):
         config.upsert_provider({"id": "acme", "format": "openai", "base_url": "https://example.com/v1",
                                 "key": "k", "models": {"fast": "a", "strong": "b"}}, self.root)
         self.assertEqual(self.check(self.block("update: cmo | engine: api:acme")), [])
+
+    def test_engine_configured_but_not_ready_refused(self):
+        config.upsert_provider({"id": "acme", "format": "openai", "base_url": "https://example.com/v1",
+                                "key": "k", "models": {"fast": "a", "strong": "b"}}, self.root)
+        with mock.patch.object(ClaudeCodeEngine, "status", lambda self: {"ok": False}):
+            out = self.check(self.block("update: cmo | engine: claude-code"))
+        self.assertTrue(any("not set up" in p for p in out), out)
+
+    def test_access_every_capped_in_every_workspace(self):
+        line = self.block("access: gtm | level: edits | scope: every")
+        # full here, but only ask machine-wide: refused
+        out = self.check(line, access_of=lambda b: "full")
+        self.assertTrue(any("some workspace" in p for p in out), out)
+        config.set_choice("access", "edits", "*/cos", self.root)
+        self.assertEqual(self.check(line, access_of=lambda b: "full"), [])
+        config.set_choice("access", "ask", "acme/cos", self.root)  # an override below
+        (self.root / "projects" / "acme").mkdir(exist_ok=True)
+        out = self.check(line, access_of=lambda b: "full")
+        self.assertTrue(out)
+        # without scope every only this workspace counts
+        self.assertEqual(self.check(self.block("access: gtm | level: edits"), access_of=lambda b: "edits"), [])
+
+    def test_unclosed_fence_not_left_in_clean(self):
+        text = "```\ncode line\nTEAM: x\nwhy: y\n1. switch: support | on: no\n```\n"
+        clean, block = tc.extract(text)
+        self.assertIsNotNone(block)
+        self.assertEqual(clean.count("```") % 2, 0, clean)
+
+    def test_unknown_workspace_checked_once(self):
+        out = self.check(self.block("switch: support | on: no", "channel: t-x | lead: gtm"), ws="nowhere")
+        self.assertEqual([p for p in out if "unknown workspace" in p], ["unknown workspace: nowhere"])
+        self.assertEqual(self.check(self.block("update: cmo | name: X"), ws="nowhere"), [])
+        self.assertTrue(self.check(self.block("update: cmo | model: fast"), ws="nowhere"))
+        self.assertEqual(self.check(self.block("update: cmo | model: fast | scope: every"), ws="nowhere"), [])
+
+    def test_parse_caps_lines(self):
+        with self.assertRaises(ValueError):
+            tc.parse("TEAM: t\n" + "\n".join(f"{i}. switch: support | on: no" for i in range(1, 50)))
 
     def test_create_checks(self):
         self.assertTrue(self.check(self.block("create: cos | name: X")))
