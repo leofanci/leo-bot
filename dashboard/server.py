@@ -2768,12 +2768,12 @@ def _jobs_view(ws):
 # on that message. Approve applies it once (the block is read back from the saved message), Undo
 # restores what the card set while nothing changed since.
 
-NEW_BOT_RULE = ("Before a create, ask up to three short questions (its purpose, who it reports to, "
-                "what it may touch) unless the request answers them.\n")
+NEW_BOT_RULE = ("Before a create, ask up to three short questions (purpose, who it reports to, "
+                "what it may touch) unless already answered.\n")
 TEAM_RULE = (
     "## Team changes\n"
-    "Only when the owner asks to change the team, end your reply with one block (a card the owner "
-    "approves).\n" + NEW_BOT_RULE +
+    "Only when the owner asks to change the team, end your reply with one block; nothing changes until "
+    "the owner approves the card.\n" + NEW_BOT_RULE +
     "TEAM: <short title>\n"
     "why: <one line>\n"
     "1. create: <new-id> | name: <Name> | reports_to: <bot> | skills: <a, b> | "
@@ -2784,8 +2784,8 @@ TEAM_RULE = (
     "5. channel: t-<name> | lead: <bot> | members: <bot>, <bot>\n"
     "update fields: name, icon, title, reports_to, skills, default_skill, model, engine, instructions, "
     "instructions+.\n"
-    "One op per line, role text on one line; instructions: replaces it. model: auto, fast or strong. "
-    "access, model, engine take scope: every; access never above your own. At most "
+    "One op per line, role text on one line; instructions: replaces it. model: auto/fast/strong. "
+    "access, model, engine take scope: every; access never above yours. At most "
     f"{team_changes.MAX_OPS} operations and {team_changes.MAX_CREATE} new bots.")
 SETUP_RULE = (
     "## Setup\n"

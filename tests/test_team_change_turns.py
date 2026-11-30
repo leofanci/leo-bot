@@ -23,7 +23,7 @@ def events(out):
     return [json.loads(line[6:]) for line in out.splitlines() if line.startswith("data: {")]
 
 
-class TeamTurns(unittest.TestCase):
+class _TurnBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -116,6 +116,8 @@ class TeamTurns(unittest.TestCase):
 
     # -- the cut and the card ------------------------------------------------ #
 
+
+class TeamTurns(_TurnBase):
     def test_cos_block_becomes_card(self):
         out, rec = self.ask("make cmo faster", [GOOD])
         ev = [e for e in events(out) if "team" in e][-1]
@@ -394,12 +396,7 @@ class JobTeamBlock(unittest.TestCase):
         self.assertNotIn("Changing yourself", self.asks[-1])
         self.assertEqual(config.model("acme", "cmo", self.root), "")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-class Setup(TeamTurns):
+class Setup(_TurnBase):
     """Setup by chat: a bot with no role text, or a DM starting /setup, gets the setup rule."""
 
     def empty_gtm(self):
@@ -450,3 +447,7 @@ class Setup(TeamTurns):
         self.assertIn("setup", bots.RESERVED_IDS)
         self.assertEqual(workflows.save_template(plans.parse("PLAN: T\nbrief: b\n1. bot: product | output: x"), "setup"),
                          "/setup is reserved.")
+
+
+if __name__ == "__main__":
+    unittest.main()
