@@ -186,20 +186,66 @@ class TeamTurns(unittest.TestCase):
 
     def test_rules_in_context_for_owner_turn_only(self):
         self.ask("hello", ["hi"])
-        self.assertIn("TEAM: <short title>", self.runs[-1]["text"])
-        self.assertIn("create:", self.runs[-1]["text"])
+        self.assertIn(server.TEAM_RULE, self.runs[-1]["text"])
         self.ask("@gtm hello", ["hi"])
-        self.assertIn("update: gtm", self.runs[-1]["text"])
-        self.assertNotIn("1. create:", self.runs[-1]["text"])
+        self.assertIn(server.SELF_RULE.format(bot="gtm"), self.runs[-1]["text"])
+        self.assertNotIn(server.TEAM_RULE, self.runs[-1]["text"])
         self.assertLess(len(server.TEAM_RULE), 900)
         self.assertLess(len(server.SELF_RULE), 400)
         with mock.patch.object(server, "_shared_room", return_value=True):
             self.ask("hello", ["hi"])
-        self.assertNotIn("TEAM: <short title>", self.runs[-1]["text"])
+        self.assertNotIn("## Team changes", self.runs[-1]["text"])
+        self.assertNotIn("## Changing yourself", self.runs[-1]["text"])
         wf = plans.parse("PLAN: T\nbrief: b\n1. bot: product | output: x")
         workflows.save(self.root, dict(workflows.new_run(wf, wf.description, "acme", "acme/general"), chat=CHAT))
         self.ask("anything", ["ok"], workflow="next")
-        self.assertNotIn("TEAM: <short title>", self.runs[-1]["text"])
+        self.assertNotIn("## Team changes", self.runs[-1]["text"])
+        self.assertNotIn("## Changing yourself", self.runs[-1]["text"])
+
+    def test_rule_lists_update_fields_and_stays_short(self):
+        self.assertIn("reports_to, skills, default_skill, model, engine, instructions, instructions+",
+                      server.TEAM_RULE)
+        self.assertLess(len(server.TEAM_RULE), 900)
+
+    def test_hop_prompt_has_no_team_rule_and_hop_never_cards(self):
+        out, rec = self.ask("hello", ["HANDOFF @cmo: write the copy",
+                                      "Copy.\n\nTEAM: Me\n1. update: cmo | model: fast"])
+        self.assertIn(server.TEAM_RULE, self.runs[0]["text"])
+        self.assertEqual(len(self.runs), 2)
+        self.assertNotIn("## Team changes", self.runs[1]["text"])
+        self.assertNotIn("## Changing yourself", self.runs[1]["text"])
+        self.assertFalse([m for m in rec["messages"] if "TEAM:" in (m.get("content") or "") or m.get("team")])
+
+    def test_followup_prompt_cuts_teammate_block(self):
+        out, rec = self.ask("@gtm x", ["CONSULT @research: rivals?",
+                                       "Rivals.\n\nTEAM: Me\n1. update: research | name: R2", "final"])
+        followup = self.runs[-1]["text"]
+        self.assertIn("Your teammates answered", followup)
+        self.assertNotIn("TEAM:", followup)
+        self.assertNotIn("update: research", followup)
+
+    def test_person_turn_drops_block(self):
+        person = {"kind": "person", "id": "p1", "name": "P", "ws": {"acme": "member"}}
+        with mock.patch.object(server.rooms, "can_see", return_value=True), \
+                mock.patch.object(server.rooms, "chat_visible", return_value=True), \
+                mock.patch.object(server, "person_chat_session", return_value=self.sess), \
+                mock.patch.object(server.spend, "refusal", return_value=None), \
+                mock.patch.object(server.engine_registry, "pick", return_value=_Engine()), \
+                mock.patch.object(server.engine_registry, "metered", return_value=False):
+            out, rec = self.ask("x", [GOOD], viewer=person)
+        self.assertTrue(self.runs, out)
+        self.assertNotIn("## Team changes", self.runs[-1]["text"])
+        self.assertFalse([e for e in events(out) if "team" in e])
+        self.assertFalse([m for m in rec["messages"] if "TEAM:" in (m.get("content") or "") or m.get("team")])
+        self.assertNotIn("did not hold up", out)
+
+    def test_card_build_error_still_saves_turn(self):
+        with mock.patch.object(server, "_team_card_lines", side_effect=RuntimeError("boom")):
+            out, rec = self.ask("make cmo faster", [GOOD])
+        saved = self.bot_msgs(rec)[-1]
+        self.assertEqual(saved["content"], "Lighter model for posts.")
+        self.assertEqual(saved["team"]["lines"], [])
+        self.assertEqual(saved["team"]["status"], "offered")
 
     def test_message_with_only_a_team_card_is_kept(self):
         self.assertTrue(server.chat_store.kept({"team": {"title": "T"}}))

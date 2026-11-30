@@ -7021,8 +7021,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   const REACT_LINE_RE = /^[ \t>*_-]*REACT[*_ \t]*:(?:[ \t,*_]|\p{Extended_Pictographic}|\p{Emoji_Component}|‍)+$/gimu;
   // core/plans.py: a PLAN block ends the reply, so everything from its head line on is hidden.
   const PLAN_BLOCK_RE = /^[ \t>#*_-]*PLAN[*_ \t]*:[\s\S]*$/m;
-  const TEAM_BLOCK_RE = /^[ \t>#*_-]*TEAM[*_ \t]*:[\s\S]*$/m;
-  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").replace(TEAM_BLOCK_RE, "").trimEnd();
+  // Only a TEAM block that ends the text (head, why/numbered lines, an optional closing fence), as the
+  // server cuts it (core/team_changes.extract): a TEAM line mid-reply stays visible.
+  const TEAM_BLOCK_RE = /(^|\n)(?:[ \t]*(?:```|~~~)[\w-]*[ \t]*\n)?[ \t>#*_-]*TEAM[*_ \t]*:[^\n]*(?:\n[ \t>*_-]*(?:[Ww][Hh][Yy][*_ \t]*:|\d)[^\n]*|\n[ \t]*)*(?:\n[ \t]*(?:```|~~~)[ \t]*)?\s*$/;
+  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").replace(TEAM_BLOCK_RE, "$1").trimEnd();
   const CONTINUATION_RE = /\b(yes|yep|yeah|ok|okay|sure|go ahead|save|commit|do it|approved|looks good|next tab|proceed|continue|save all)\b/i;
   const CTX_PORTFOLIO_KW = /\b(all posts|other posts|how many posts|list posts|what posts|calendar|timeline|projects?|profiles?|portfolio)\b/i;
 

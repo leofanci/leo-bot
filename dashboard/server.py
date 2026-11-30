@@ -1376,7 +1376,8 @@ def _teammate_prompt(team, bot_id, asked_by, question, lead_said, projects, proj
 
 def _followup_prompt(team, answers, ask=None):
     def clean(text):
-        text = _extract_consults(approvals.extract(text)[0], team)[0]
+        # A teammate's TEAM block never reaches the lead: it could copy it into its own reply.
+        text = _extract_consults(approvals.extract(team_changes.extract(text)[0])[0], team)[0]
         return _HANDOFF_RE.sub("", text).strip()
     lines = [f"@{team.get(b).handle} ({team.get(b).name}): {clean(text) or '(no answer)'}"
              for b, text in answers]
@@ -2779,6 +2780,8 @@ TEAM_RULE = (
     "3. access: <bot> | level: ask\n"
     "4. switch: <bot> | on: no\n"
     "5. channel: t-<name> | lead: <bot> | members: <bot>, <bot>\n"
+    "update fields: name, icon, title, reports_to, skills, default_skill, model, engine, instructions, "
+    "instructions+.\n"
     "instructions: replaces the role text. model: auto, fast or strong, never a raw model id. access, "
     "model and engine take scope: every for all workspaces; access never above your own. At most "
     f"{team_changes.MAX_OPS} operations and {team_changes.MAX_CREATE} new bots.")
@@ -4709,17 +4712,19 @@ class Handler(BaseHTTPRequestHandler):
         if plan_turn:
             context = "\n\n".join(x for x in (context, workflow_turns.plan_rule(team, plan_asked, members)) if x)
         # Team changes: the owner's own private turn only (never a job, a workflow step, an invited
-        # person or a thread they can read). cos may change the team, any other bot only itself.
-        team_turn = plan_turn and not job and not shared
+        # person, a thread they can read or a locked runner turn). cos may change the team, any other
+        # bot only itself. The rule rides on the lead's own prompt only, never a hop's.
+        team_turn = plan_turn and not job and not shared and not locked
+        lead_context = context
         if team_turn:
             rule = TEAM_RULE if bot_id == bots.ROOT_BOT else SELF_RULE.format(bot=bot_id)
-            context = "\n\n".join(x for x in (context, rule) if x)
+            lead_context = "\n\n".join(x for x in (context, rule) if x)
         # /plan: the ask rides in the owner's own message too; the rule in the context alone let
         # a bot answer the request itself.
         asked_msg = f"{user_msg}\n\n{workflow_turns.PLAN_ASK_LINE}" if plan_asked else user_msg
         text = compose_turn_prompt(
             user_msg=(_speaker_note(person, ws) + asked_msg) if person else asked_msg,
-            context=context,
+            context=lead_context,
             skill=skill,
             session=sess,
             projects=projects,
@@ -5157,7 +5162,7 @@ class Handler(BaseHTTPRequestHandler):
                 last_i = max((i for e, i in thread_runs if e == eid), default=None)
                 lines = [] if last_i is not None else [chat_store.recap(saved_rec, eid)]
                 for m in msgs[(last_i + 1 if last_i is not None else 0):]:
-                    said = approvals.extract(_extract_reacts(m.get("content") or "")[0])[0].strip()
+                    said = approvals.extract(team_changes.extract(_extract_reacts(m.get("content") or "")[0])[0])[0].strip()
                     if said:
                         lines.append(f"@{team.get(m['bot']).handle} just replied: {said[:1500]}")
                 return [x for x in lines if x]
@@ -5342,9 +5347,13 @@ class Handler(BaseHTTPRequestHandler):
                     m.setdefault("notices", []).append(note)
                     emit({"notice": note, "msg": i})
                     continue
+                try:
+                    lines = _team_card_lines(change, team, ws)
+                except Exception:  # noqa: BLE001 - the card shows without its rows; the turn still saves
+                    traceback.print_exc()
+                    lines = []
                 m["team"] = {"title": change.title, "why": change.why, "block": block, "bot": bot_id,
-                             "status": "offered", "outside": seen_outside, "card": None,
-                             "lines": _team_card_lines(change, team, ws)}
+                             "status": "offered", "outside": seen_outside, "card": None, "lines": lines}
                 emit({"team": m["team"], "msg": i})
             # A PLAN block is cut from every reply; only the turn's own bot's first one, on a turn
             # that is not a workflow step, becomes a card (or a notice when it does not hold up).
