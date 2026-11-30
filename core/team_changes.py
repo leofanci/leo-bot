@@ -545,6 +545,8 @@ def apply(change, proposer, ws, root, outside, access_of, card="", project=None)
     first, writes under one lock, and restores every file it touched when a write fails. `card`: the
     history key ("<chat>:<msg>"); `project`: the workspace's project record (decides which bots are
     on by default where the state file has no entry), a plain venture when None outside HQ."""
+    if not card:
+        return "Not applied: no card id to keep the history under."
     with bot_store._LOCK, config._LOCK:
         team = bots.team(root, ws, project if project is not None else ({} if _project(ws) else None))
         found = problems(change, proposer, team, ws, outside, access_of, root=root)
@@ -608,7 +610,7 @@ def _channel_row(ws, name, root):
     return next((r for r in rooms._load_topics(ws, root) if r["name"] == name), None)
 
 
-def _still_holds(e, root, created):
+def _still_holds(e, root, created, later=None):
     """Whether this history op's `after` is still what is stored; a line naming the change if not."""
     kind, target, key, after = e["op"], e["target"], e["key"], e["after"]
     if kind == "create" and key == "create":
@@ -631,7 +633,8 @@ def _still_holds(e, root, created):
         if row is None:
             return f"#{name} was deleted"
         if key == "create":
-            return None if (row.get("lead"), list(row.get("members") or [])) == (after["lead"], after["members"]) \
+            want = dict(after, **(later or {}))
+            return None if (row.get("lead"), list(row.get("members") or [])) == (want["lead"], want["members"]) \
                 else f"#{name} was changed"
         return None if row.get(key) == after else f"#{name} {key} was changed"
     return None
@@ -639,7 +642,8 @@ def _still_holds(e, root, created):
 
 def undo(card, root):
     """Put back what card `card` changed. None when restored; else the line saying why not (what
-    changed since, a new bot already in use) or what was left (a channel that has messages)."""
+    changed since, a new bot already in use) or what was left (a channel that has messages). A card
+    trimmed out of the history (newest 500 lines) answers "No applied team change found"."""
     with bot_store._LOCK, config._LOCK:
         rows = [r for r in bot_store.history(root) if r.get("card") == card]
         if not rows:
@@ -649,7 +653,7 @@ def undo(card, root):
             return "This team change was already undone."
         ops = [e for e in row.get("ops") or [] if isinstance(e, dict)]
         created = {e["target"] for e in ops if e["op"] == "create"}
-        changed = [w for w in (_still_holds(e, root, created) for e in ops) if w]
+        changed = [w for w in _all_hold(ops, root, created) if w]
         if changed:
             return "Cannot undo, changed since: " + "; ".join(dict.fromkeys(changed)) + "."
         for bot in sorted(created):
@@ -670,13 +674,49 @@ def undo(card, root):
         return None
 
 
+def _all_hold(ops, root, created):
+    """`_still_holds` for the last op that set each (file, target, key): an earlier one of the same
+    card was overwritten by it. Later lead/members ops on a channel this card made are folded into
+    its create entry."""
+    new_ch = {(e["file"], e["target"]) for e in ops if e["op"] == "channel" and e["key"] == "create"}
+    last, later = {}, {}
+    for i, e in enumerate(ops):
+        last[(e["file"], e["target"], e["key"])] = i
+        if e["op"] == "channel" and (e["file"], e["target"]) in new_ch and e["key"] != "create":
+            later.setdefault((e["file"], e["target"]), {})[e["key"]] = e["after"]
+    out = []
+    for i, e in enumerate(ops):
+        if last[(e["file"], e["target"], e["key"])] != i:
+            continue
+        if e["op"] == "channel" and e["key"] != "create" and (e["file"], e["target"]) in new_ch:
+            continue
+        out.append(_still_holds(e, root, created, later.get((e["file"], e["target"]))))
+    return out
+
+
 def _is_setting(key):
     return key.partition(":")[0] in ("bots", "models", "access")
 
 
 def _undo_snapshot(root, ops):
-    paths = {config._file(root)} | {Path(root) / e["file"] for e in ops}
-    paths |= {bot_store._file(root, e["target"]) for e in ops if e["op"] == "create"}
+    paths = {config._file(root), bots._instructions_file(root)} | {Path(root) / e["file"] for e in ops}
+    created = [e["target"] for e in ops if e["op"] == "create" and e["key"] == "create"]
+    paths |= {bot_store._file(root, b) for b in created}
+    if created:  # bot_store.delete rewrites these
+        for ws in _workspaces(root):
+            try:
+                folder = bots.ws_dir(ws, root)
+            except ValueError:
+                continue
+            paths |= {folder / "state.json", folder / "rooms.json"}
+            for b in created:
+                for shared in (False, True):
+                    try:
+                        paths.add(memory.memory_path(b, _project(ws), root, shared=shared))
+                    except ValueError:
+                        pass
+        defs = bots.load_defs(data=root)
+        paths |= {bot_store._file(root, d.id) for d in defs.values() if d.reports_to in created}
     out = {}
     for p in paths:
         try:
@@ -688,8 +728,11 @@ def _undo_snapshot(root, ops):
 
 def _undo_ops(ops, created, root, skipped):
     bot_fields = {}
+    new_ch = {(e["file"], e["target"]) for e in ops if e["op"] == "channel" and e["key"] == "create"}
     for e in reversed(ops):
         kind, target, key = e["op"], e["target"], e["key"]
+        if kind == "channel" and key != "create" and (e["file"], target) in new_ch:
+            continue
         if (kind == "create" and key == "create") or (target in created and kind != "channel"):
             continue
         if _is_setting(key):

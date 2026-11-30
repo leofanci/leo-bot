@@ -22,12 +22,14 @@ import json
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from core import paths
 
 ROOT = paths.DATA  # user data; bot definitions ship in paths.CODE
+TEAM_LOCK = threading.RLock()  # one team write at a time: bot files, on/off state, channel rows, history
 ROOT_BOT = "cos"
 CEO = "ceo"  # the user; top of the org chart, not a bot
 HQ = "hq"    # the holding's own workspace (CEO office); every other workspace is a project
@@ -253,9 +255,10 @@ def set_active(bot_id, active, root=ROOT, ws=HQ, project=None):
         raise ValueError(f"unknown bot: {bot_id}")
     if bot_id == ROOT_BOT and not active:
         raise ValueError("Chief of Staff is always on (other bots roll up to it)")
-    state = load_state(root, ws, project)
-    state[bot_id] = bool(active)
-    _atomic_write(ws_dir(ws, root) / "state.json", json.dumps({"active": state}, indent=2) + "\n")
+    with TEAM_LOCK:
+        state = load_state(root, ws, project)
+        state[bot_id] = bool(active)
+        _atomic_write(ws_dir(ws, root) / "state.json", json.dumps({"active": state}, indent=2) + "\n")
     return team(root, ws, project)
 
 

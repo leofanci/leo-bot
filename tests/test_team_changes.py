@@ -296,17 +296,50 @@ class ApplyUndo(Base):
         self.assertEqual(self.hist(), [])
 
     def test_write_error_restores_files(self):
-        real = bot_store.update
-        calls = []
-
-        def boom(bot, fields, root):
-            calls.append(bot)
-            raise OSError("disk")
-        with mock.patch.object(bot_store, "update", boom):
-            out = self.run_card("update: cmo | model: fast | name: Mk", "update: cmo | title: T")
+        state = self.root / "projects" / "acme" / "team" / "state.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text('{"active": {"cmo": true}}\n')
+        config.set_choice("models", "strong", "acme/gtm", self.root)
+        eng = self.root / "team" / "engines.json"
+        before = (state.read_bytes(), eng.read_bytes())
+        with mock.patch.object(rooms, "_save_topics", side_effect=OSError("disk")):
+            out = self.run_card("create: data-analyst | name: DA | model: fast", "switch: social | on: no",
+                                "update: cmo | model: fast", "channel: t-launch | lead: gtm")
         self.assertIsInstance(out, str)
-        self.assertEqual(config.load(self.root)["models"], {})
+        self.assertFalse((self.root / "team" / "bots" / "data-analyst.md").exists())
+        self.assertEqual((state.read_bytes(), eng.read_bytes()), before)
         self.assertEqual(self.hist(), [])
+
+    def test_empty_card_refused(self):
+        self.assertIsInstance(self.run_card("switch: social | on: no", card=""), str)
+
+    def test_undo_same_key_twice(self):
+        self.run_card("update: cmo | model: fast", "update: cmo | model: strong", card="c:1")
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(config.load(self.root)["models"], {})
+
+    def test_undo_two_role_text_appends(self):
+        before = bots.load_defs(data=self.root)["cmo"].body
+        self.run_card("update: cmo | instructions+: One.", "update: cmo | instructions+: Two.", card="c:1")
+        self.assertTrue(bots.load_defs(data=self.root)["cmo"].body.endswith("Two."))
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(bots.load_defs(data=self.root)["cmo"].body, before)
+
+    def test_undo_new_channel_then_second_op(self):
+        self.run_card("channel: t-launch | lead: gtm", "channel: t-launch | members: gtm, cmo", card="c:1")
+        self.assertEqual(rooms._load_topics("acme", self.root)[0]["members"], ["gtm", "cmo"])
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(rooms._load_topics("acme", self.root), [])
+
+    def test_undo_midway_failure_restores(self):
+        self.run_card("create: data-analyst | name: DA", "switch: social | on: no", card="c:1")
+        state = self.root / "projects" / "acme" / "team" / "state.json"
+        before = state.read_bytes()
+        with mock.patch.object(bot_store, "delete", side_effect=OSError("disk")):
+            out = tc.undo("c:1", self.root)
+        self.assertIn("Not undone", out)
+        self.assertEqual(state.read_bytes(), before)
+        self.assertTrue((self.root / "team" / "bots" / "data-analyst.md").exists())
 
     def test_stale_second_card_refused(self):
         a = self.run_card("create: data-analyst | name: DA", card="c:1")

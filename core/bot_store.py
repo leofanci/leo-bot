@@ -10,7 +10,6 @@ history. Reads go through bots.load_defs(); nothing here is reachable by a bot.
 """
 import json
 import re
-import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,7 +23,7 @@ RESERVED_IDS = bots.RESERVED_IDS
 FIELDS = ("name", "icon", "title", "body", "reports_to", "skills", "default_skill")
 _LINE_MAX = {"name": 60, "icon": 8, "title": 160}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
-_LOCK = threading.RLock()
+_LOCK = bots.TEAM_LOCK
 
 
 def _dir(root):
