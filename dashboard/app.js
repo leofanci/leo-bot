@@ -6223,7 +6223,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     wfView = v && v.name && !["done", "stopped"].includes(v.status) ? v : null;
     wfBar.hidden = !wfView;
     if (!wfView) { wfBar.innerHTML = ""; return; }
-    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue") : `paused: ${wfView.why || "waiting"}`;
+    // A step that asked the owner a question: the next message in this thread is the answer.
+    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue")
+      : wfView.asked ? `asks: ${wfView.asked} (reply here to answer, or Continue without one)`
+      : `paused: ${wfView.why || "waiting"}`;
     wfBar.innerHTML = `<span class="wf-sum"><b>${wfView.plan ? "" : "/"}${esc(wfView.name)}</b> · step ${wfView.step} of ${wfView.total} · ${esc(state)}</span>
       <span class="wf-btns">${!busy ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
       <button class="btn sm" type="button" data-wf="stop">Stop workflow</button></span>`;
@@ -6742,7 +6745,11 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const p = m.plan, owner = !isPerson();
     const box = document.createElement("div");
     box.className = "approval-bar plan-card";   // not .app-card: renderAppCards clears those
-    const steps = (p.lines || []).map(l => `<li>${esc(planStepLine(l))}</li>`).join("");
+    // A step that named its own bot as checker was corrected by the server (core/plans.py).
+    const steps = (p.lines || []).map((l, i) => {
+      const fix = (p.fixed || [])[i];
+      return `<li>${esc(planStepLine(l))}${fix ? ` <small class="plan-fix">(${esc(fix)})</small>` : ""}</li>`;
+    }).join("");
     let foot = "";
     if (owner && p.status === "offered") {
       foot = `<div class="app-btns"><button class="btn sm primary" type="button" data-plan="approve">Approve</button>

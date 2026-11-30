@@ -4599,6 +4599,9 @@ class Handler(BaseHTTPRequestHandler):
                                                editing=bool(may_edit and edit_dirs))
             if plan_asked and route_[0] == route[0]:  # /plan: drafting the plan is the hard part
                 model, reason = chat_session.ESCALATED_MODEL, "plan"
+            # A workflow's check turn reads one reply and answers one line: the fast tier.
+            if wf_ctx and wf_ctx.get("kind") == "check" and route_[0] == route[0]:
+                model, reason = chat_session.CHAT_MODEL, "check-turn"
             # The owner pinned this bot's model (Team, Details; Settings, Bots): no tiering.
             pinned = engine_config.model(ws, bot_id, ROOT)
             if pinned:
@@ -5389,7 +5392,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 planned = True
                 try:
-                    wf = plans.parse(block)
+                    wf = plans.parse(block, team, members)  # a self-checker becomes the maker's manager
                     bad = workflow_turns.plan_problems(wf, team, members)
                 except ValueError as e:
                     bad = [str(e)]
@@ -5399,6 +5402,7 @@ class Handler(BaseHTTPRequestHandler):
                     emit({"notice": note, "msg": i})
                     continue
                 m["plan"] = {"title": wf.name, "brief": wf.description[:plans.BRIEF_MAX], "lines": list(wf.lines),
+                             "fixed": workflow_turns.plan_fixes(wf),
                              "bot": bot_id, "status": "offered", "run_chat": None, "outside": bool(turn.outside)}
                 emit({"plan": m["plan"], "msg": i})
             if job:  # the job's own bot says its stop condition holds; a consulted teammate never ends it

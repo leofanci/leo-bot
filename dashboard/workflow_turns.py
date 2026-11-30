@@ -42,6 +42,9 @@ PLAN_RULE = (
     "debate: 1 or 2 (needs team: yes or consult). gate: approval only for a step that saves. The last step "
     "hands back the whole result the owner asked for, built on the earlier steps. At most "
     f"{workflows.MAX_STEPS} steps.\n"
+    "Keep it lean: the fewest steps that cover the request (four or fewer unless it needs more), "
+    "a checker only on a gated step or the last step, and consult only when a step crosses areas. "
+    "When the request leaves out a fact every step needs, ask the owner first, or state an assumption in the brief.\n"
     "Bots you may name: {bots}.")
 PLAN_ASK_LINE = "(I ask for a plan: reply with one PLAN block, not the work itself.)"
 PLAN_ASKED = ("The owner asked for a plan: answer with one PLAN block, even when one bot could do the work "
@@ -59,6 +62,12 @@ def plan_problems(wf, team, members=None):
                           (" consult", [] if st.team else list(st.consult))):  # a team step's list is a hint
             bad += [f"Step {n}{role}: @{b} is not in this channel." for b in who if b not in members]
     return bad
+
+
+def plan_fixes(wf):
+    """Per step, how the plan card marks a corrected self-checker ("" when the step is as drafted)."""
+    return [("" if not s.fixed_checker else f"checker changed to @{s.checker}" if s.checker else "checker removed")
+            for s in wf.steps]
 
 
 def slash_plan(text):
@@ -264,7 +273,12 @@ def _in_turn(bots_):
 def view(run, wf):
     return {"name": run["name"], "plan": bool(run.get("plan")), "chat": run.get("chat"), "step": min(run["step"] + 1, len(wf.steps)),
             "total": len(wf.steps), "status": run["status"], "why": run.get("why") or "",
-            "phase": run["phase"], "next": run["status"] == "running", "label": label(run, wf)}
+            "phase": run["phase"], "next": run["status"] == "running", "label": label(run, wf),
+            "asked": (run.get("asked") or "") if run["status"] == "paused" else ""}
+
+
+BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <what is missing>`. If the missing piece "
+                "is a fact only the owner can give, end instead with one line `ASK: <one question>`.")
 
 
 def _instructions(run, wf):
@@ -279,7 +293,8 @@ def _instructions(run, wf):
             head, brief,
             f"You check @{step.bot}'s step {n} reply above. It should give: {step.output}.", still,
             "Default to rejecting: pass it only when it really gives that.",
-            "Reply with one line, PASS or WEAK: <what is missing>. Do not save anything.") if p)
+            "Reply with one line, PASS, WEAK: <what is missing>, or ASK: <one question> when only the owner "
+            "can give a missing fact. Do not save anything.") if p)
     if run["phase"] == "debate":
         return "\n\n".join((
             head, brief,
@@ -299,7 +314,7 @@ def _instructions(run, wf):
             parts.append(f"The checker found this missing: {run['notes']}")
         parts += [f"Your output for this step: {step.output}.", REVISE_RULES,
                   "Write the output in your reply. Do not save anything.",
-                  "If you cannot do this step, end with one line `BLOCKED: <what is missing>`."]
+                  BLOCKED_LINE]
         return "\n\n".join(parts)
     if run["phase"] == "consult":
         return "\n\n".join((
@@ -338,7 +353,7 @@ def _instructions(run, wf):
     else:
         task = ""
     parts = [head, wf.body.strip(), brief, f"Your output for this step: {step.output}.", task, gate,
-             "If you cannot do this step, end with one line `BLOCKED: <what is missing>`."]
+             BLOCKED_LINE]
     if run["retried"] and run["notes"]:
         parts.append(f"Second try. What was missing last time: {run['notes']}")
     return "\n\n".join(p for p in parts if p)
@@ -521,6 +536,47 @@ def release(ctx):
         _set_plan(ref[0], ref[1], status="offered", run_chat=None)
 
 
+def _cannot_go(run, wf, ws, team, root, chat):
+    """Why Continue (or an answer) cannot run the next turn now, or None. A step that cannot run
+    pauses the run with the reason."""
+    if run["ws"] != ws:
+        return PRIVATE_ONLY
+    if any(r.get("chat") == chat for r in approvals.pending(root, ws)):
+        return ANSWER_CARD
+    cap = workflows.cost_cap()
+    if cap > 0 and run["cost"] >= cap:
+        return CAPPED
+    bad = workflows.problems(wf, team)
+    why = workflows.run_problem(run, team)
+    bad = bad or ([f"Step {run['step'] + 1} debate: {why}."] if why else [])
+    if bad:
+        workflows.save(root, dict(run, status="paused", why=bad[0]))
+        return f"{title(wf)} is paused: {bad[0]}"
+    return None
+
+
+def _answer(body, live, ws, team, root):
+    """The owner's message in a thread whose run asked a question: it is the answer. It gets no
+    ordinary reply: it joins the run's brief and the step's maker reworks, as on Continue."""
+    wf = workflows.of_run(live)
+    msgs = body.get("messages") or []
+    text = msgs[-1].get("content") if msgs and isinstance(msgs[-1], dict) else None
+    if not wf or not isinstance(text, str) or not text.strip():
+        return body, None
+    run = workflows.answer(live, text)
+    refused = _cannot_go(run, wf, ws, team, root, live.get("chat"))
+    if refused:
+        if refused in (ANSWER_CARD, CAPPED):  # the answer is kept: Continue picks the run up with it
+            workflows.save(root, dict(run, status="paused", why=refused))
+        return refused  # a step that cannot run was saved paused, with the answer, by _cannot_go
+    body, ctx = _turn(body, run, wf)
+    said = _neutral(text)
+    if len(said) > LABEL_BRIEF_MAX:
+        said = said[:LABEL_BRIEF_MAX].rstrip() + "..."
+    body["messages"][-1]["content"] += f"\nYour answer: {said}"  # the owner's words stay in the thread
+    return body, ctx
+
+
 def prepare(body, viewer, ws, team, room, shared, root, general_shared=False):
     """(body to run, ctx or None), or a refusal line for the thread (no model turn)."""
     if body.get("workflow") == "plan":
@@ -548,21 +604,10 @@ def prepare(body, viewer, ws, team, room, shared, root, general_shared=False):
         wf = workflows.of_run(live) if live else None
         if not wf:
             return "This thread has no workflow to continue."
-        if live["ws"] != ws:
-            return PRIVATE_ONLY
-        if any(r.get("chat") == chat for r in approvals.pending(root, ws)):
-            return ANSWER_CARD
-        cap = workflows.cost_cap()
-        if cap > 0 and live["cost"] >= cap:
-            return CAPPED
-        bad = workflows.problems(wf, team)
-        why = workflows.run_problem(live, team)
-        bad = bad or ([f"Step {live['step'] + 1} debate: {why}."] if why else [])
-        if bad:
-            run = dict(live, status="paused", why=bad[0])
-            workflows.save(root, run)
-            return f"{title(wf)} is paused: {bad[0]}"
-        return _turn(body, workflows.resume(live), wf)
+        refused = _cannot_go(live, wf, ws, team, root, chat)
+        return refused or _turn(body, workflows.resume(live), wf)
+    if live and live["status"] == "paused" and live.get("asked") and not body.get("approval"):
+        return _answer(body, live, ws, team, root)
     if live and live["phase"] == "approve" and body.get("approval") in ("approved", "rejected"):
         wf = workflows.of_run(live)
         if wf:
