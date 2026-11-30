@@ -100,7 +100,7 @@ Ask @cos in your own private thread, for example "add a data analyst bot that re
 - Each change shows a before and after line. A new bot shows its full role text. Access raises and skill moves are marked.
 - **Approve** applies every change together. If something changed since the draft (a bot renamed or deleted), nothing is applied and the card says so. The card works once, then shows "Applied" with **Undo**.
 - **Reject** takes an optional note. It goes to the bot as your next message.
-- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete on the Team screen. Undo on a new channel removes it only while it has no messages.
+- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete on the Team screen. A new channel with messages stays, and the rest is undone.
 - A block that fails its checks shows "The team change did not hold up" with the reason, and no card.
 - Models are the tiers Auto, Fast and Strong. A card never names a raw model id.
 
@@ -137,7 +137,7 @@ In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` l
 A workflow is a fixed sequence of skills, each run by a named bot. Start one in your own thread with `/<workflow> <brief>`, for example `/idea-to-experiment` followed by the idea in a few lines. The `/` menu tags workflows as "workflow".
 
 - Each step is one ordinary chat turn by the bot the step names, so caps, chain limits, Stop and approval cards all apply as usual. The open tab sends the next step as soon as one ends.
-- A step can name a checker: a second bot that answers PASS or WEAK. A weak or blocked step is tried once more with the notes. If it is still weak, the run pauses.
+- A step can name a checker: a second bot that answers PASS, WEAK or ASK (a question only you can answer). A weak or blocked step is tried once more with the notes. If it is still weak, the run pauses. A step's own bot can also ask you a question when the missing piece is a fact, not work.
 - A step can name up to 3 teammates under `consult:`. The step's bot writes a draft, each teammate advises on it in turn, then the bot revises it before the checker sees it. Advice and checks are read-only: they save nothing and raise no card. A weak check retries only the revision.
 - A workflow never saves on its own. A step either writes its output in the thread, or proposes the save with an approval card. Approve and the run goes on; reject and it waits.
 - The run pauses on a card, a step still weak after its retry, a failed turn, Stop, a closed tab, the cost cap, or 30 minutes with no step. The bar above the message box shows the step and why it waits. Continue picks it up; Stop workflow ends it.
@@ -157,7 +157,8 @@ You do not need a workflow file for a request that needs several teammates. The 
 - The plan shows as a card under the reply: a title, the brief the steps work from, and one line per step (bot, skill if any, output, gate, checker, consults). Only you see its buttons.
 - **Approve** starts the run, once. It runs in the same thread when that is your private thread, otherwise in a new thread in #general. Everything after that is a normal workflow run: the bar, Continue, Stop workflow, the cost cap, and every gated step still asks with its own card. Approving a plan approves no save and no send.
 - **Reject** takes an optional note. It goes to the bot as your next message: the bot redrafts the plan, or answers the request alone.
-- A plan that names a bot not on the team (or not in this channel), a switched-off bot, or a checker equal to the step's bot shows "The plan did not hold up" with the reason, and no card.
+- A plan that names a bot not on the team (or not in this channel), or a switched-off bot shows "The plan did not hold up" with the reason, and no card.
+- In a drafted plan, a step whose checker is its own bot is corrected: the checker becomes that bot's manager, or none. The card marks the change. Workflow files stay strict and refuse it.
 - A plan's step may leave out `skill:`: the bot then works from its own instructions.
 - **Save as template**, on a started plan's card: give a name and press Save. The plan becomes `~/.leobot/data/team/workflows/<name>.md`, and `/<name> <brief>` starts it like any workflow. Shipped workflows and skills keep their names: a saved one cannot take a name in use, nor `plan`.
 - A scheduled job's bot may also end with a plan. It waits as a card for you; it never starts by itself.
