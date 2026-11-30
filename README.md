@@ -8,7 +8,7 @@
   <p><a href="#install">Run from source</a> · <a href="#what-you-can-do">What you can do</a> · <a href="docs/sharing.md">Team access</a></p>
 </div>
 
-![Illustrated tropical shoreline from the Leo Bot website](docs/brand/beach-banner.webp)
+![Illustrated tropical shoreline](docs/brand/beach-banner.webp)
 
 Leo Bot is a local-first workspace for teams and individual builders. Projects keep plans, products, profiles, channels and conversations in context. AI teammates work with scoped skills, memory, engines and folder access. You can run it on your Mac or a server; your workspace files live on that host. Connected AI engines process the context you give them.
 
