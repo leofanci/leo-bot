@@ -2298,6 +2298,80 @@ async function renderTeam(){
         `<div class="ts-row"><span>${esc(d)}</span><span>${tsLine(v)}</span></div>`).join("")}</div>` : ""}
       ${lines}</details>`;
   };
+  // Owner edits of a bot: identity, role, reports-to, skills, reset / duplicate / delete, history.
+  const botEditHtml = b => {
+    const mine = new Set(b.skills);
+    const skills = _SKILLS.filter(x => x.kind !== "workflow" || mine.has(x.name));
+    return `<div class="td-sec bot-edit" data-edit="${esc(b.id)}"><h4>Identity and role</h4>
+      <div class="eng-choice"><label><span>Name</span> <input data-f="name" maxlength="60" value="${esc(b.name)}"></label></div>
+      <div class="eng-choice"><label><span>Icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label></div>
+      <div class="eng-choice"><label><span>Title</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
+      <div class="eng-choice"><label><span>Role</span> <textarea data-f="body" rows="5" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
+      ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
+        <option value="ceo"${b.reports_to === "ceo" ? " selected" : ""}>You (CEO)</option>
+        ${_BOTS.filter(x => x.id !== b.id && x.id !== "cos").map(x => `<option value="${esc(x.id)}"${b.reports_to === x.id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>`}
+      <div class="eng-choice"><label><span>Skills</span> <select data-f="skills" multiple size="6">
+        ${skills.map(x => `<option value="${esc(x.name)}"${mine.has(x.name) ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        <small>A skill has one owner: ticking one another bot holds moves it here.</small></div>
+      <div class="rowc"><button class="go" data-edit-save>Save</button>
+        ${b.edited ? `<button class="more" data-edit-reset>Reset to shipped</button>` : ""}
+        <button class="more" data-edit-dup>Duplicate</button>
+        ${b.custom ? `<button class="more" data-edit-del>Delete</button>` : ""}</div>
+      <small class="edit-note" aria-live="polite">${b.edited ? "Edited from the shipped bot." : ""}</small>
+      <h4>History</h4><div class="hist-box"></div></div>`;
+  };
+  const botHistory = async (row, id) => {
+    const box = row.querySelector(".hist-box");
+    if (!box) return;
+    const rows = (await api(`/api/bots/history?bot=${encodeURIComponent(id)}`).catch(() => ({}))).history || [];
+    box.innerHTML = rows.length ? rows.slice(-8).reverse().map(r => {
+      const op = (r.ops || []).find(o => o.target === id) || {};
+      return `<small>${esc((r.at || "").slice(0, 16).replace("T", " "))} · ${esc(op.op || "change")} · ${esc(r.card)}</small>`;
+    }).join("<br>") : "<small>No changes yet.</small>";
+  };
+  const wireBotEdit = () => {
+    const box = $("#team-list");
+    const after = d => { _BOTS = d.bots || _BOTS; draw(); renderRail().catch(() => {}); };
+    box.querySelectorAll(".bot-edit").forEach(sec => {
+      const id = sec.dataset.edit, note = sec.querySelector(".edit-note");
+      const act = async (verb, body, done) => {
+        try { const d = await jpost(`/api/bots/${id}/${verb}`, { ws: _WS, ...body }); done?.(d); after(d); }
+        catch (e) { note.textContent = "✗ " + e.message; }
+      };
+      sec.querySelector("[data-edit-save]").onclick = () => {
+        const fields = {};
+        sec.querySelectorAll("[data-f]").forEach(el => {
+          fields[el.dataset.f] = el.multiple ? [...el.selectedOptions].map(o => o.value) : el.value;
+        });
+        act("edit", { fields }, d => {
+          const moved = (d.moved || []).map(m => `${m.skill} moved from @${m.from}${m.templates?.length ? `; templates that use it: ${m.templates.join(", ")}` : ""}`);
+          toast(moved.length ? "Saved ✓ " + moved.join(" | ") : "Saved ✓");
+        });
+      };
+      const reset = sec.querySelector("[data-edit-reset]");
+      if (reset) reset.onclick = () => act("reset", {}, () => toast("Reset to shipped ✓"));
+      sec.querySelector("[data-edit-dup]").onclick = () => {
+        const nid = (prompt("Id for the copy (lowercase letters, digits, dashes)") || "").trim();
+        if (nid) act("duplicate", { new_id: nid }, () => toast("Duplicated ✓"));
+      };
+      const del = sec.querySelector("[data-edit-del]");
+      if (del) del.onclick = () => {
+        if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Click again to delete"; return; }
+        act("delete", {}, () => { opened.delete(id); toast("Deleted ✓"); });
+      };
+    });
+    const add = $("#bot-new-go");
+    if (add) add.onclick = async () => {
+      const id = $("#bot-new-id").value.trim(), name = $("#bot-new-name").value.trim(), body = $("#bot-new-role").value.trim();
+      try { after(await jpost("/api/bots/new", { ws: _WS, id, name, body })); toast("Bot created ✓"); }
+      catch (e) { toast("✗ " + e.message); }
+    };
+  };
+  const newBotHtml = () => `<details class="team-spend"><summary>New bot</summary>
+      <div class="eng-choice"><label><span>Id</span> <input id="bot-new-id" maxlength="30" placeholder="data-analyst"></label></div>
+      <div class="eng-choice"><label><span>Name</span> <input id="bot-new-name" maxlength="60" placeholder="Data Analyst"></label></div>
+      <div class="eng-choice"><label><span>Role</span> <textarea id="bot-new-role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
+      <button class="go" id="bot-new-go">Create</button> <small>Starts switched on here, at the Ask access level, reporting to you.</small></details>`;
   const draw = () => {
     const wsApps = Object.keys(integ.picked?.[_WS] || {}).sort();  // apps with an account ticked here
     const appName = slug => integ.apps_meta?.[slug]?.name || slug;
@@ -2334,6 +2408,7 @@ async function renderTeam(){
             <label>Level <select data-brw-bot="${esc(b.id)}" data-brw-k="level">${browserOptionsHtml(brw.levels || ["off", "read", "write", "act"], browserLevelLabel, web.level)}</select></label>
             <label>Opens in <select data-brw-bot="${esc(b.id)}" data-brw-k="mode">${browserOptionsHtml(brw.modes || ["bot", "my_chrome"], browserModeLabel, web.mode)}</select></label></div>
             <small>${browserLevelHelp()}</small>${browserEngineNote(brw.engine, web)}</div>` : ""}
+          ${person ? "" : botEditHtml(b)}
           ${person ? "" : `<div class="td-sec"><h4>Memory</h4><div class="mem-box" hidden></div></div>`}
         </div>
       </div>`;
@@ -2348,12 +2423,14 @@ async function renderTeam(){
     const noApps = !person && integ.configured && (integ.connected || []).length && !wsApps.length
       ? `<div class="help">No app account is ticked for this workspace yet. Tick one in Settings, Integrations.</div>` : "";
     $("#team-list").innerHTML = peopleSection(pv, link) + noApps
+      + (person ? "" : newBotHtml())
       + `${!person && t.turns ? `<div class="team-total">${_WS === "hq" ? "All workspaces, last" : "Last"} ${costs.days} days: ${t.turns} ${t.turns === 1 ? "reply" : "replies"} · ${fmtUsage(t.tokens, t.cost)} (est.)</div>${spendDetails(costs)}` : ""}
         <div class="rowc">${on.map(onRow).join("")}</div>
         ${off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}${pv ? "</section>" : ""}
         ${person ? "" : jobsSection()}${person ? "" : chainSection()}`;
     wirePeople();
     wireChain();
+    wireBotEdit();
     $("#team-list").querySelectorAll("[data-bot-more]").forEach(btn => btn.onclick = () => {
       const row = btn.closest(".team-row"), detail = row.querySelector(".team-detail"), id = btn.dataset.botMore;
       const open = detail.hidden;
@@ -2362,10 +2439,11 @@ async function renderTeam(){
       open ? opened.add(id) : opened.delete(id);
       const mem = row.querySelector(".mem-box");
       if (mem && open && mem.hidden) toggleMemory(row, id);
+      if (open) botHistory(row, id);
     });
     // Details left open survive a redraw: refill their memory.
     $("#team-list").querySelectorAll(".team-row[data-bot]").forEach(row => {
-      if (opened.has(row.dataset.bot) && row.querySelector(".mem-box")) toggleMemory(row, row.dataset.bot);
+      if (opened.has(row.dataset.bot) && row.querySelector(".mem-box")) { toggleMemory(row, row.dataset.bot); botHistory(row, row.dataset.bot); }
     });
     wireBotSetup($("#team-list"), view => { eng = view; });
     $("#team-list").querySelectorAll("[data-grant-bot]").forEach(sel => sel.onchange = async () => {

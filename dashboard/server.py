@@ -48,7 +48,7 @@ import chat_store        # noqa: E402
 import self_chat         # noqa: E402
 import tokensave_bridge  # noqa: E402
 import deliverables      # noqa: E402
-from core import bots, datadir, general, memory, paths, updater, version  # noqa: E402
+from core import bot_store, bots, datadir, general, memory, paths, updater, version  # noqa: E402
 from core import rooms   # noqa: E402
 from core import folders  # noqa: E402
 from core import own_checks  # noqa: E402
@@ -2271,6 +2271,59 @@ def resume_everything(by="owner"):
 def _costs(ws, projects, days=30):
     """Estimated spend in a workspace over `days` (HQ covers every workspace); see costs.summarize."""
     return costs.summarize(ws, _spend_records(), {w["id"] for w in _workspaces(projects)}, days)
+
+
+def _owner_rows(team):
+    """Team rows for the owner: the shared rows plus each bot's role text (never sent to invited people)."""
+    return [{**row, "body": team.bots[row["id"]].body} for row in team.to_api()]
+
+
+def _bots_owner_write(path, body):
+    """Owner writes to the bot store (create, edit, reset, duplicate, delete), each recorded in
+    the history as card "owner". ValueError carries the refusal line (the route answers 400)."""
+    ws, record = _resolve_workspace(body.get("ws"), db.tree())
+    if path == "/api/bots/new":
+        bot_id, verb = str(body.get("id") or ""), "new"
+    else:
+        bot_id, verb = path[len("/api/bots/"):].rsplit("/", 1)
+    out = {"ok": True, "id": bot_id}
+    if verb == "new":
+        fields = {k: body[k] for k in bot_store.FIELDS if k in body}
+        bot_store.create(bot_id, fields, ROOT)
+        bots.set_active(bot_id, True, ROOT, ws, record)
+        ops = [{"op": "create", "target": bot_id, "after": fields}]
+    elif verb == "edit":
+        fields = body.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            raise ValueError("no fields to change")
+        moved = []
+        if "skills" in fields:
+            team = bots.team(ROOT, ws, record)
+            mine = set(team.bots[bot_id].skills) if bot_id in team.bots else set()
+            for skill in bot_store._skill_list(fields["skills"]):
+                old = team.owner(skill)
+                if skill not in mine and old != bot_id and skill in team.skills_of(old):
+                    moved.append({"skill": skill, "from": old,
+                                  "templates": bot_store.templates_broken_by_move(skill, old, ROOT)})
+        before = bot_store.update(bot_id, fields, ROOT)
+        out.update(moved=moved, moved_from=moved[0]["from"] if moved else None,
+                   templates=moved[0]["templates"] if moved else [])
+        ops = [{"op": "edit", "target": bot_id, "before": before, "after": fields}]
+    elif verb == "reset":
+        bot_store.reset(bot_id, ROOT)
+        ops = [{"op": "reset", "target": bot_id}]
+    elif verb == "duplicate":
+        new_id = str(body.get("new_id") or "")
+        bot_store.duplicate(bot_id, new_id, ROOT)
+        bots.set_active(new_id, True, ROOT, ws, record)
+        out["id"] = new_id
+        ops = [{"op": "create", "target": new_id, "after": {"duplicate_of": bot_id}}]
+    else:
+        bot_store.delete(bot_id, ROOT, [w["id"] for w in _workspaces(db.tree())])
+        ops = [{"op": "delete", "target": bot_id}]
+    bot_store.record("owner", ops, ROOT)
+    out["bots"] = _owner_rows(bots.team(ROOT, ws, record))
+    return out
 
 
 def _known_ws(value, projects):
@@ -5548,12 +5601,17 @@ class Handler(BaseHTTPRequestHandler):
                 team_scope = bool(record) and (qs.get("scope") or [""])[0] == "team"
                 text = bots.read_memory(bot_id, record and ws, ROOT, tail=0, shared=team_scope)
                 return self._send(200, {"ws": ws, "bot": bot_id, "lines": text.splitlines() if text else []})
+            if path == "/api/bots/history":
+                if not self._authorized():
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, {"history": bot_store.history(ROOT, (parse_qs(urlparse(self.path).query).get("bot") or [""])[0] or None)})
             if path in ("/api/bots", "/api/rooms"):
                 ws, record = _resolve_workspace(
                     (parse_qs(urlparse(self.path).query).get("ws") or [None])[0], db.tree())
                 team = bots.team(ROOT, ws, record)
                 if path == "/api/bots":
-                    return self._send(200, {"ws": ws, "bots": team.to_api()})
+                    return self._send(200, {"ws": ws, "bots": _owner_rows(team),
+                                            "warnings": bots.skill_clashes(bots.load_defs(data=ROOT))})
                 return self._send(200, {"ws": ws, "rooms": rooms.list_rooms(team, ws, ROOT)})
             if path == "/api/schemas":
                 return self._send(200, schemas_for_api())
@@ -6148,11 +6206,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if path in ("/api/rooms", "/api/rooms/delete"):
                 return self._rooms_post(path, body, OWNER)
+            if path == "/api/bots/new" or (path.startswith("/api/bots/") and path.rsplit("/", 1)[1] in (
+                    "edit", "reset", "delete", "duplicate")):
+                if not self._authorized(require_origin=True):
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, _bots_owner_write(path, body))
             if path.startswith("/api/bots/") and path.endswith("/active"):
                 bot_id = path[len("/api/bots/"):-len("/active")]
                 ws, record = _resolve_workspace(body.get("ws"), db.tree())
                 team = bots.set_active(bot_id, bool(body.get("active")), ROOT, ws, record)
-                return self._send(200, {"ws": ws, "bots": team.to_api()})
+                return self._send(200, {"ws": ws, "bots": _owner_rows(team)})
             if path in ("/api/workspace-logo", "/api/workspace-logo/remove"):
                 if not self._authorized(require_origin=True):
                     return self._send(403, {"error": "forbidden"})

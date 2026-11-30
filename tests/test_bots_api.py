@@ -1,0 +1,149 @@
+"""Owner endpoints to create, edit, reset, duplicate and delete bots, and the change history."""
+import io
+import json
+import tempfile
+import unittest
+from email.message import Message
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import dashboard.server as server
+
+PORT = 8765
+LOCAL = f"127.0.0.1:{PORT}"
+ORIGIN = f"http://{LOCAL}"
+PROJECTS = [{"slug": "acme", "name": "Acme", "kind": "venture"},
+            {"slug": "demo", "name": "Demo", "kind": "venture"}]
+
+
+def request(method, path, body=None, *, owner=True):
+    h = server.Handler.__new__(server.Handler)
+    out = {}
+    h.wfile = io.BytesIO()
+    h.send_response = lambda code, *a: out.setdefault("code", code)
+    h.send_header = lambda *a: None
+    h.end_headers = lambda: None
+    h.log_message = lambda *a: None
+    raw = b"" if body is None else json.dumps(body).encode()
+    msg = Message()
+    msg["Host"] = LOCAL
+    if raw:
+        msg["Content-Type"] = "application/json"
+    msg["Content-Length"] = str(len(raw))
+    if owner:
+        msg["Cookie"] = f"{server.AUTH_COOKIE}={server.AUTH_TOKEN}"
+    msg["Origin"] = ORIGIN
+    h.headers, h.rfile, h.path = msg, io.BytesIO(raw), path
+    h.client_address = ("127.0.0.1", 50000)
+    h.server = SimpleNamespace(server_address=("127.0.0.1", PORT))
+    getattr(h, "do_" + method)()
+    payload = h.wfile.getvalue()
+    return out.get("code"), (json.loads(payload) if payload else None)
+
+
+class Api(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "chats").mkdir()
+        for slug in ("acme", "demo"):
+            (self.root / "projects" / slug).mkdir(parents=True)
+        for p in (mock.patch.object(server, "ROOT", self.root),
+                  mock.patch.object(server.chat_store, "CHATS_DIR", self.root / "chats"),
+                  mock.patch.object(server.db, "db_exists", return_value=True),
+                  mock.patch.object(server.db, "tree", return_value=PROJECTS)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def bots(self, ws):
+        code, body = request("GET", f"/api/bots?ws={ws}")
+        self.assertEqual(code, 200)
+        return {b["id"]: b for b in body["bots"]}
+
+    def new(self, bot_id="data-analyst", **kw):
+        body = {"ws": "acme", "id": bot_id, "name": "Data Analyst", "body": "Runs the numbers."}
+        body.update(kw)
+        return request("POST", "/api/bots/new", body)
+
+    def test_new_bot_switched_on_only_here(self):
+        code, body = self.new()
+        self.assertEqual(code, 200, body)
+        self.assertTrue(self.bots("acme")["data-analyst"]["active"])
+        self.assertFalse(self.bots("demo")["data-analyst"]["active"])
+        self.assertTrue(self.bots("acme")["data-analyst"]["custom"])
+
+    def test_new_bot_refusal_is_400_with_the_problem(self):
+        code, body = self.new("cos")
+        self.assertEqual(code, 400)
+        self.assertTrue(body["error"])
+
+    def test_edit_skill_moves_and_lists_broken_templates(self):
+        wf = self.root / "team" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "launch-x.md").write_text(
+            "---\nname: launch-x\nkind: workflow\n---\n\n## Steps\n"
+            "1. skill: market-sizing | bot: research | output: size | gate: no\n")
+        self.new()
+        code, body = request("POST", "/api/bots/data-analyst/edit",
+                             {"ws": "acme", "fields": {"skills": ["market-sizing"]}})
+        self.assertEqual(code, 200, body)
+        self.assertEqual(body["moved_from"], "research")
+        self.assertEqual(body["templates"], ["launch-x"])
+        self.assertEqual(body["moved"], [{"skill": "market-sizing", "from": "research",
+                                          "templates": ["launch-x"]}])
+        self.assertIn("market-sizing", self.bots("acme")["data-analyst"]["skills"])
+
+    def test_edit_without_move_has_no_moved_from(self):
+        self.new()
+        code, body = request("POST", "/api/bots/data-analyst/edit",
+                             {"ws": "acme", "fields": {"title": "Numbers"}})
+        self.assertEqual(code, 200, body)
+        self.assertIsNone(body["moved_from"])
+        self.assertEqual(body["moved"], [])
+
+    def test_invited_person_refused(self):
+        for method, path in (("POST", "/api/bots/new"), ("POST", "/api/bots/cmo/edit"),
+                             ("POST", "/api/bots/cmo/reset"), ("POST", "/api/bots/cmo/delete"),
+                             ("POST", "/api/bots/cmo/duplicate"), ("GET", "/api/bots/history")):
+            code, _ = request(method, path, {"ws": "acme"} if method == "POST" else None, owner=False)
+            self.assertEqual(code, 403, path)
+
+    def test_reset_and_delete_rules(self):
+        self.assertEqual(request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": {"title": "Boss"}})[0], 200)
+        self.assertTrue(self.bots("acme")["cmo"]["edited"])
+        self.assertEqual(request("POST", "/api/bots/cmo/reset", {"ws": "acme"})[0], 200)
+        self.assertFalse(self.bots("acme")["cmo"]["edited"])
+        code, body = request("POST", "/api/bots/cmo/delete", {"ws": "acme"})  # shipped: refused
+        self.assertEqual(code, 400, body)
+        code, body = request("POST", "/api/bots/data-analyst/reset", {"ws": "acme"})  # custom: refused
+        self.assertEqual(code, 400, body)
+        self.new()
+        self.assertEqual(request("POST", "/api/bots/data-analyst/delete", {"ws": "acme"})[0], 200)
+        self.assertNotIn("data-analyst", self.bots("acme"))
+
+    def test_duplicate_and_warnings_rows(self):
+        code, body = request("POST", "/api/bots/cmo/duplicate", {"ws": "acme", "new_id": "cmo-two"})
+        self.assertEqual(code, 200, body)
+        rows = self.bots("acme")
+        self.assertTrue(rows["cmo-two"]["custom"])
+        self.assertTrue(rows["cmo-two"]["active"])
+        code, body = request("GET", "/api/bots?ws=acme")
+        self.assertEqual(body["warnings"], [])
+        self.assertIn("body", body["bots"][0])
+
+    def test_history_endpoint(self):
+        self.new()
+        request("POST", "/api/bots/data-analyst/edit", {"ws": "acme", "fields": {"title": "Numbers"}})
+        request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": {"title": "Boss"}})
+        code, body = request("GET", "/api/bots/history?bot=data-analyst")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(body["history"]), 2)
+        self.assertTrue(all(r["card"] == "owner" for r in body["history"]))
+        code, body = request("GET", "/api/bots/history")
+        self.assertEqual(len(body["history"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
