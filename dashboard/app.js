@@ -2325,10 +2325,23 @@ async function renderTeam(){
     const box = row.querySelector(".hist-box");
     if (!box) return;
     const rows = (await api(`/api/bots/history?bot=${encodeURIComponent(id)}`).catch(() => ({}))).history || [];
-    box.innerHTML = rows.length ? rows.slice(-8).reverse().map(r => {
+    // A card a bot proposed ("<chat>:<msg>", never the owner's own edits) undoes from here too.
+    const cardRef = r => { const g = /^([0-9a-f-]+):(\d+)$/.exec(r.card || ""); return g ? { chat: g[1], msg: +g[2] } : null; };
+    const shown = rows.slice(-8).reverse();
+    box.innerHTML = shown.length ? shown.map((r, i) => {
       const op = (r.ops || []).find(o => o.target === id) || {};
-      return `<small>${esc((r.at || "").slice(0, 16).replace("T", " "))} · ${esc(op.op || "change")} · ${esc(r.card)}</small>`;
-    }).join("<br>") : "<small>No changes yet.</small>";
+      const undo = cardRef(r) && !r.undone ? ` <button class="link-btn" type="button" data-hist-undo="${i}">Undo</button>` : "";
+      return `<small>${esc((r.at || "").slice(0, 16).replace("T", " "))} · ${esc(op.op || "change")} · ${esc(r.card)}${r.undone ? " · undone" : ""}</small>${undo}`;
+    }).join("<br>") + `<small class="hist-note" aria-live="polite"></small>` : "<small>No changes yet.</small>";
+    box.querySelectorAll("[data-hist-undo]").forEach(b => b.onclick = async () => {
+      try {
+        const got = await jpost("/api/team-change/undo", cardRef(shown[+b.dataset.histUndo]));
+        _BOTS = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).bots || _BOTS;
+        renderRail().catch(() => {});
+        await botHistory(row, id);
+        if (got.note) box.querySelector(".hist-note").textContent = got.note;
+      } catch (e) { box.querySelector(".hist-note").textContent = "✗ " + e.message; }
+    });
   };
   const wireBotEdit = () => {
     const box = $("#team-list");
@@ -6695,6 +6708,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       main.appendChild(bar);
     }
     if (m.plan?.title) main.appendChild(planCard(div, m));
+    if (m.team?.title) main.appendChild(teamCard(div, m));
     if (m.approval && _APPROVALS.some(a => a.id === (m.approval.id || m.approval))) {
       const a = typeof m.approval === "object" ? m.approval : _APPROVALS.find(x => x.id === m.approval);
       const bar = document.createElement("div");
@@ -6788,6 +6802,76 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     return box;
   }
 
+  // A bot's proposed team change (core/team_changes.py): per operation its before/after rows, the
+  // role-text diff (full text for a new bot), access raises and skill moves marked. Approve applies it
+  // once (the server reads the block from the saved message), Reject sends the bot your note, Undo
+  // restores what it set. The server works the rows out; this only draws them. Owner-only buttons.
+  function teamOpHtml(o){
+    const head = o.op === "channel" ? `#${o.target}` : `@${o.target}`;
+    const marks = (o.marks || []).map(x => `<span class="tag">${esc(x)}</span>`).join(" ");
+    const rows = (o.rows || []).map(r => `<div>${esc(r)}</div>`).join("");
+    const diff = o.diff?.length ? `<pre class="team-diff">${esc(o.diff.join("\n"))}</pre>` : "";
+    const full = o.full ? `<pre class="team-diff">${esc(o.full)}</pre>` : "";
+    const tpl = o.templates?.length ? `<small>Saved templates this move breaks: ${esc(o.templates.map(t => "/" + t).join(", "))}</small>` : "";
+    return `<li><b>${esc(o.op)} ${esc(head)}</b> ${marks}${rows}${diff}${full}${tpl}</li>`;
+  }
+  function teamCard(row, m){
+    const t = m.team, owner = !isPerson();
+    const box = document.createElement("div");
+    box.className = "approval-bar plan-card team-card";   // not .app-card: renderAppCards clears those
+    let foot = "";
+    if (owner && t.status === "offered") {
+      foot = `<div class="app-btns"><button class="btn sm primary" type="button" data-team="approve">Approve</button>
+        <button class="btn sm" type="button" data-team="reject">Reject</button></div>
+        <div class="app-edit" hidden><label>What should change? (optional)<input type="text" maxlength="500" data-team-note></label>
+        <div class="app-btns"><button class="btn sm" type="button" data-team="send-reject">Send</button></div></div>`;
+    } else if (t.status === "applied") {
+      foot = `<div class="app-result">Applied${owner ? ` · <button class="link-btn" type="button" data-team="undo">Undo</button>` : ""}</div>`;
+    } else if (t.status === "rejected") {
+      foot = `<div class="app-result">Rejected</div>`;
+    } else if (t.status === "undone") {
+      foot = `<div class="app-result">Undone${t.note ? `: ${esc(t.note)}` : ""}</div>`;
+    }
+    box.innerHTML = `<div class="app-card-h"><b>Team change: ${esc(t.title)}</b><small>${esc(t.why || "")}</small></div>
+      <ol class="plan-steps">${(t.lines || []).map(teamOpHtml).join("")}</ol>${foot}<div class="app-result" data-team-msg hidden></div>`;
+    const say = x => { const el = box.querySelector("[data-team-msg]"); el.textContent = x; el.hidden = !x; };
+    const ref = () => {
+      const i = Number(row.dataset.i);
+      if (!activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
+      return { chat: activeChatId, msg: i };
+    };
+    box.querySelectorAll("[data-team]").forEach(b => b.onclick = async () => {
+      const what = b.dataset.team;
+      if (busy) return busyNote();
+      if (what === "reject") { box.querySelector(".app-edit").hidden = false; box.querySelector("[data-team-note]").focus(); return; }
+      const r = ref();
+      if (!r) return;
+      try {
+        if (what === "send-reject") {
+          const got = await jpost("/api/team-change/reject", r);
+          t.status = "rejected"; decorateReply(row, m);
+          const note = box.querySelector("[data-team-note]")?.value.trim();
+          const handle = botById(got.bot)?.handle || got.bot;
+          send(`@${handle} ${note || "No team change: leave the team as it is."}`);
+        } else {
+          const got = await jpost(`/api/team-change/${what}`, r);
+          Object.assign(t, got.team || {}, got.team ? {} : { status: what === "approve" ? "applied" : "undone" });
+          decorateReply(row, m);
+          await refreshBots();
+        }
+      } catch (e) { say(e.message); }
+    });
+    return box;
+  }
+  // After a team change: the roster (names, on/off, skills) as the server now has it.
+  async function refreshBots(){
+    try {
+      const d = await api(`/api/bots?ws=${encodeURIComponent(_WS)}`);
+      if (d.bots) _BOTS = d.bots;
+      renderRail().catch(() => {});
+    } catch {}
+  }
+
   // One left-aligned row per message. Returns the body element (.b), which
   // streaming fills; the row is its closest(".msg").
   // Who wrote a user message: `by` = an invited person (none = the owner).
@@ -6842,7 +6926,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     row.querySelector(".msg-main").appendChild(box);
   }
   // Function declarations only (hoisted): showChat, defined above, calls these.
-  function rowHasBody(m){ return m.role === "user" || !!(m.content || m.approval || m.deliverables?.length || m.notices?.length || m.workflow_offer || m.plan); }
+  function rowHasBody(m){ return m.role === "user" || !!(m.content || m.approval || m.deliverables?.length || m.notices?.length || m.workflow_offer || m.plan || m.team); }
   function reactPicker(){   // built on first use; its row and anchor live on the function
     if (reactPicker.el) return reactPicker.el;
     const el = reactPicker.el = document.createElement("div");
@@ -6937,7 +7021,8 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   const REACT_LINE_RE = /^[ \t>*_-]*REACT[*_ \t]*:(?:[ \t,*_]|\p{Extended_Pictographic}|\p{Emoji_Component}|‍)+$/gimu;
   // core/plans.py: a PLAN block ends the reply, so everything from its head line on is hidden.
   const PLAN_BLOCK_RE = /^[ \t>#*_-]*PLAN[*_ \t]*:[\s\S]*$/m;
-  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").trimEnd();
+  const TEAM_BLOCK_RE = /^[ \t>#*_-]*TEAM[*_ \t]*:[\s\S]*$/m;
+  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").replace(TEAM_BLOCK_RE, "").trimEnd();
   const CONTINUATION_RE = /\b(yes|yep|yeah|ok|okay|sure|go ahead|save|commit|do it|approved|looks good|next tab|proceed|continue|save all)\b/i;
   const CTX_PORTFOLIO_KW = /\b(all posts|other posts|how many posts|list posts|what posts|calendar|timeline|projects?|profiles?|portfolio)\b/i;
 
@@ -7297,6 +7382,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
             if (obj.workflow) wfNext = obj.workflow;
             if (obj.workflow_live) paintWorkflow(obj.workflow_live);   // step under way: Stop workflow works now
             if (obj.plan) { const r = replyAt(obj.msg); r.meta.plan = obj.plan; r.bubble.closest(".msg").hidden = false; }
+            if (obj.team) { const r = replyAt(obj.msg); r.meta.team = obj.team; r.bubble.closest(".msg").hidden = false; }
             if (obj.approval) {
               const r = replyAt(obj.msg);
               _APPROVALS.unshift(obj.approval); r.meta.approval = obj.approval; r.bubble.closest(".msg").hidden = false;
