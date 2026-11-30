@@ -358,6 +358,8 @@ _WEAK_RE = re.compile(r"^WEAK:\s*(.+)")
 _ASK_RE = re.compile(r"^ASK\b[*_ ]*:[*_ ]*(.+)")
 ASK_MAX = 500
 ANSWER_MAX = 2000
+BRIEF_MAX = 2000  # a run's brief as started (dashboard/workflow_turns.py, core/plans.py)
+_ANSWER_HEAD = "Owner's answer to "
 _BLOCKED_RE = re.compile(r"^BLOCKED:\s*(.+)", re.M)
 _AGREE_RE = re.compile(r"^AGREE\b")
 _OBJECT_RE = re.compile(r"^OBJECT\b[*_ ]*:[*_ ]*(.+)")
@@ -377,10 +379,10 @@ def objection(text):
 
 
 def verdict(text):
-    """(state, notes) from a checker's reply: "pass", "weak" with what is missing, or "ask" with the
-    one question only the owner can answer. No verdict line counts as weak: the checker defaults to
-    rejecting."""
-    for line in (text or "").splitlines():
+    """(state, notes) from a checker's last verdict line: "pass", "weak" with what is missing, or "ask"
+    with the one question only the owner can answer. No verdict line counts as weak: the checker
+    defaults to rejecting."""
+    for line in reversed((text or "").splitlines()):  # the last verdict line wins: earlier ones may quote
         line = line.strip().strip("*`").strip()
         if _PASS_RE.match(line):
             return "pass", ""
@@ -577,8 +579,24 @@ def answer(run, text):
     q = str(run.get("asked") or "")
     said = " ".join(str(text or "").split())[:ANSWER_MAX]
     phase = run.get("ask_phase") or run.get("phase")
-    brief = str(run.get("brief") or "")
-    line = f'Owner\'s answer to "{q}": {said}'
-    run.update(brief=f"{brief}\n\n{line}" if brief else line, asked="", ask_phase="", phase=phase,
+    run.update(brief=_with_answer(str(run.get("brief") or ""), f'{_ANSWER_HEAD}"{q}": {said}'), asked="",
+               ask_phase="", phase=phase,
                status="running", why="")
     return run
+
+
+def _with_answer(brief, line):
+    """The brief with one more owner's answer, at most 2 * BRIEF_MAX long: the oldest answers go
+    first, then the new one is cut; the original brief is never cut."""
+    cap = 2 * BRIEF_MAX
+    sep = "\n\n" + _ANSWER_HEAD
+    head, *old = brief.split(sep) if brief else [""]
+    answers = [_ANSWER_HEAD + a for a in old] + [line]
+    def joined():
+        return "\n\n".join(([head] if head else []) + answers)
+    while len(answers) > 1 and len(joined()) > cap:
+        answers.pop(0)
+    over = len(joined()) - cap
+    if over > 0:
+        answers[-1] = answers[-1][:max(len(_ANSWER_HEAD), len(answers[-1]) - over)]
+    return joined()

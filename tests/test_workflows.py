@@ -599,6 +599,26 @@ class ItemOneFixes(unittest.TestCase):
         made = workflows.advance(PLAIN, self.run_of(PLAIN), out(replies=[("product", "ASK: Which market?")]), 0)
         self.assertEqual(workflows.answer(made, "EU")["phase"], "stage")
 
+    def test_answers_cap_the_brief_oldest_answer_first(self):
+        cap = 2 * workflows.BRIEF_MAX
+        run = dict(self.run_of(CHECKED), brief="B" * workflows.BRIEF_MAX)
+        for i in range(5):
+            run = workflows.answer(dict(run, asked=f"q{i}?", ask_phase="stage"), f"a{i} " + "x" * 900)
+        self.assertLessEqual(len(run["brief"]), cap)
+        self.assertTrue(run["brief"].startswith("B" * workflows.BRIEF_MAX))  # the original brief stays
+        self.assertIn('answer to "q4?"', run["brief"])  # the newest answer stays
+        self.assertNotIn('answer to "q0?"', run["brief"])  # the oldest went first
+        # One answer longer than the room left is cut to fit, the brief kept whole.
+        big = workflows.answer(dict(run, asked="q?", ask_phase="stage"), "y" * 5000)
+        self.assertLessEqual(len(big["brief"]), cap)
+        self.assertTrue(big["brief"].startswith("B" * workflows.BRIEF_MAX))
+
+    def test_last_verdict_line_wins(self):
+        self.assertEqual(workflows.verdict('The draft says:\n> ASK: which city?\nWEAK: no budget'),
+                         ("weak", "no budget"))
+        self.assertEqual(workflows.verdict("WEAK: thin at first\nOn reflection:\nPASS"), ("pass", ""))
+        self.assertEqual(workflows.verdict("PASS\nASK: Which city?"), ("ask", "Which city?"))
+
     def test_continue_clears_the_question(self):
         run = workflows.advance(CHECKED, self.run_of(CHECKED), out(), 0)
         asked = workflows.advance(CHECKED, run, out(replies=[("product", "ASK: Which city?")]), 0)
