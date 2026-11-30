@@ -53,24 +53,29 @@ def _skill_list(value):
     return [s.strip() for s in value or [] if str(s).strip()]
 
 
-def id_problem(new_id, defs):
-    """Why `new_id` cannot name a new bot, or None."""
+def _workflow_names(root):
+    """Names of the saved workflow templates under `root` (shipped workflows are skill folders,
+    already covered by the skill names)."""
+    folder = Path(root) / "team" / "workflows"
+    return {f.stem for f in folder.glob("*.md")} if folder.is_dir() else set()
+
+
+def id_problem(new_id, defs, root=None):
+    """Why `new_id` cannot name a new bot, or None. `root`: the data folder whose saved workflow
+    names are reserved too."""
     if not isinstance(new_id, str) or not _ID_RE.fullmatch(new_id):
         return "id: lowercase letters, digits and dashes, at most 32"
     if new_id in defs:
         return f"@{new_id} already exists"
-    try:
-        reserved = bots._reserved_ids()
-    except Exception:  # a broken saved workflow never blocks the check
-        reserved = RESERVED_IDS | set(skill_loads.names())
+    reserved = RESERVED_IDS | set(skill_loads.names()) | (_workflow_names(root) if root else set())
     if new_id in reserved:
         return f"@{new_id} is reserved (a system, skill or workflow name)"
     return None
 
 
-def field_problems(bot_id, fields, defs):
+def field_problems(bot_id, fields, defs, stored_default=None):
     """One line per problem with `fields` (a subset of FIELDS) written to `bot_id`; [] when fine.
-    A None value (restore: remove the key) is never a problem."""
+    A None value (restore: remove the key) is never a problem. `stored_default`: see _default_problems."""
     out = []
     for key, value in fields.items():
         if key not in FIELDS:
@@ -91,15 +96,38 @@ def field_problems(bot_id, fields, defs):
             elif len(value) > BODY_MAX:
                 out.append(f"role text: at most {BODY_MAX} characters")
         elif key == "reports_to":
-            out += _reports_problems(bot_id, value, defs)
+            out += _reports_problems(bot_id, value, defs) if isinstance(value, str) \
+                else ["reports to: a bot id"]
         elif key == "skills":
-            out += _skills_problems(bot_id, _skill_list(value), defs)
-    if fields.get("default_skill"):
-        own = _skill_list(fields["skills"]) if fields.get("skills") is not None and "skills" in fields \
-            else list(defs[bot_id].skills) if bot_id in defs else []
-        if fields["default_skill"] not in own:
-            out.append(f"default skill {fields['default_skill']} is not one of the bot's skills")
+            if isinstance(value, str) or (isinstance(value, (list, tuple))
+                                          and all(isinstance(x, str) for x in value)):
+                out += _skills_problems(bot_id, _skill_list(value), defs)
+            else:
+                out.append("skills: a list of skill names")
+        elif key == "default_skill" and not isinstance(value, str):
+            out.append("default skill: a skill name")
+    out += _default_problems(bot_id, fields, defs, stored_default)
     return out
+
+
+def _default_problems(bot_id, fields, defs, stored_default):
+    """The default skill that holds after the write must be one of the skills that hold after it.
+    `stored_default`: the default_skill line already in the bot's file, which stays when `fields`
+    does not touch it (an implicit default follows the skills by itself)."""
+    skills_in = fields.get("skills", ...)
+    if skills_in is None or (skills_in is ... and "default_skill" not in fields):
+        return []
+    if skills_in is ...:
+        skills = list(defs[bot_id].skills) if bot_id in defs else []
+    elif isinstance(skills_in, str) or (isinstance(skills_in, (list, tuple))
+                                        and all(isinstance(x, str) for x in skills_in)):
+        skills = _skill_list(skills_in)
+    else:
+        return []
+    default = fields["default_skill"] if "default_skill" in fields else stored_default
+    if default and isinstance(default, str) and default not in skills:
+        return [f"default skill {default} is not one of the bot's skills: change it too"]
+    return []
 
 
 def _reports_problems(bot_id, value, defs):
@@ -151,7 +179,7 @@ def create(bot_id, fields, root):
     """Write a new custom bot. ValueError with the first problem when it does not hold up."""
     with _LOCK:
         defs = bots.load_defs(data=root)
-        why = id_problem(bot_id, defs)
+        why = id_problem(bot_id, defs, root)
         fields = dict(fields)
         fields.setdefault("reports_to", bots.ROOT_BOT)
         problems = [why] if why else field_problems(bot_id, fields, defs)
@@ -174,11 +202,11 @@ def update(bot_id, fields, root):
         defs = bots.load_defs(data=root)
         if bot_id not in defs:
             raise ValueError(f"unknown bot: @{bot_id}")
-        problems = field_problems(bot_id, fields, defs)
-        if problems:
-            raise ValueError(problems[0])
         path = _file(root, bot_id)
         fm, body = _read(path) or ({}, "")
+        problems = field_problems(bot_id, fields, defs, fm.get("default_skill"))
+        if problems:
+            raise ValueError(problems[0])
         before, had_body = {}, bool(body)
         for key, value in fields.items():
             if key == "body":
@@ -218,10 +246,13 @@ def delete(bot_id, root, workspaces):
     """Delete a custom bot and its per-workspace state: memory, standing instructions, engine,
     access and model picks, on/off state, and topic-channel membership (a channel it led goes to cos)."""
     from core import rooms
-    if not _is_custom(bot_id, root):
-        raise ValueError(f"@{bot_id} is not a custom bot")
     with _LOCK:
-        _file(root, bot_id).unlink(missing_ok=True)
+        if not _is_custom(bot_id, root):
+            raise ValueError(f"@{bot_id} is not a custom bot")
+        defs = bots.load_defs(data=root)
+        up = defs[bot_id].reports_to
+        for child in sorted(b.id for b in defs.values() if b.reports_to == bot_id and b.id != bot_id):
+            update(child, {"reports_to": up}, root)  # so a new bot reusing the id never re-adopts them
         for ws in dict.fromkeys([bots.HQ, *(workspaces or [])]):
             project = None if not ws or ws == bots.HQ else ws
             try:
@@ -250,6 +281,7 @@ def delete(bot_id, root, workspaces):
             for key in ("bots", "access", "models"):
                 cfg[key] = {k: v for k, v in cfg[key].items() if k.rpartition("/")[2] != bot_id}
             config.save(cfg, root)
+        _file(root, bot_id).unlink(missing_ok=True)  # last: a failure above leaves the bot in place
 
 
 def _drop_state(path, bot_id):

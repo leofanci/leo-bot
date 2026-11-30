@@ -36,8 +36,80 @@ class Store(unittest.TestCase):
         self.make()
         d = self.defs()
         for bad in ("cos", "ceo", "plan", "positioning", "Bad Id", "data-analyst", "", "-x"):
-            self.assertTrue(bot_store.id_problem(bad, d), bad)
-        self.assertIsNone(bot_store.id_problem("analyst-two", d))
+            self.assertTrue(bot_store.id_problem(bad, d, self.root), bad)
+        self.assertIsNone(bot_store.id_problem("analyst-two", d, self.root))
+
+    def test_id_refuses_saved_workflow_name_of_its_own_root(self):
+        wf = self.root / "team" / "workflows"
+        wf.mkdir(parents=True)
+        (wf / "launch-x.md").write_text("---\nname: launch-x\n---\n")
+        d = self.defs()
+        self.assertTrue(bot_store.id_problem("launch-x", d, self.root))
+        self.assertIsNone(bot_store.id_problem("launch-x", d, self.root / "elsewhere"))
+        with self.assertRaises(ValueError):
+            self.make("launch-x")
+
+    def test_wrong_types_give_problems(self):
+        d = self.defs()
+        for fields in ({"reports_to": 5}, {"reports_to": ["cmo"]}, {"skills": 5}, {"skills": [1]},
+                       {"skills": {"a": 1}}, {"default_skill": 3}, {"name": 4}, {"body": 4}):
+            self.assertTrue(bot_store.field_problems("cmo", fields, d), fields)
+
+    def test_default_skill_checked_against_effective_skills(self):
+        self.make(skills=["market-sizing", "icp-research"], default_skill="market-sizing")
+        with self.assertRaises(ValueError):  # narrowed, stored default stays
+            bot_store.update("data-analyst", {"skills": ["icp-research"]}, self.root)
+        with self.assertRaises(ValueError):  # cleared
+            bot_store.update("data-analyst", {"skills": []}, self.root)
+        bot_store.update("data-analyst", {"skills": ["icp-research"], "default_skill": "icp-research"}, self.root)
+        bot_store.update("data-analyst", {"skills": [], "default_skill": ""}, self.root)
+        self.assertEqual(self.defs()["data-analyst"].skills, ())
+        with self.assertRaises(ValueError):  # default alone against current skills
+            bot_store.update("data-analyst", {"default_skill": "market-sizing"}, self.root)
+
+    def test_implicit_default_follows_skills(self):
+        self.make(skills=["market-sizing"])
+        bot_store.update("data-analyst", {"skills": ["icp-research"]}, self.root)
+        self.assertEqual(self.defs()["data-analyst"].default_skill, "icp-research")
+
+    def test_update_round_trip_restores_file(self):
+        self.make(skills=["market-sizing"], default_skill="market-sizing")
+        f = self.root / "team/bots/data-analyst.md"
+        orig = f.read_text()
+        fields = {"name": "Other", "body": "New.", "title": "T2", "icon": "X", "reports_to": "cmo",
+                  "skills": ["icp-research"], "default_skill": "icp-research"}
+        back = bot_store.update("data-analyst", fields, self.root)
+        self.assertNotEqual(f.read_text(), orig)
+        bot_store.update("data-analyst", back, self.root)
+        self.assertEqual(f.read_text(), orig)
+        o = self.root / "team/bots/cmo.md"
+        back = bot_store.update("cmo", {"name": "B", "body": "Role.", "skills": ["positioning"]}, self.root)
+        bot_store.update("cmo", back, self.root)
+        self.assertFalse(o.exists())
+        o.write_text("---\nname: Brand\n---\nOwn role.\n")
+        orig = o.read_text()
+        back = bot_store.update("cmo", {"name": "B2", "body": "Role.", "title": "T"}, self.root)
+        bot_store.update("cmo", back, self.root)
+        self.assertEqual(o.read_text(), orig)
+
+    def test_delete_repoints_children_and_keeps_file_until_last(self):
+        self.make()
+        self.make("analyst-kid", reports_to="data-analyst", name="Kid")
+        bot_store.update("cmo", {"reports_to": "data-analyst"}, self.root)
+        bot_store.update("data-analyst", {"reports_to": "research"}, self.root)
+        bot_store.delete("data-analyst", self.root, [])
+        d = self.defs()
+        self.assertEqual((d["analyst-kid"].reports_to, d["cmo"].reports_to), ("research", "research"))
+        self.make()  # same id again adopts nobody
+        self.assertEqual(self.defs()["analyst-kid"].reports_to, "research")
+
+    def test_delete_failure_leaves_bot_present(self):
+        from unittest import mock
+        self.make()
+        with mock.patch.object(config, "save", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                bot_store.delete("data-analyst", self.root, [])
+        self.assertIn("data-analyst", self.defs())
 
     def test_create_refuses_bad_id(self):
         with self.assertRaises(ValueError):
