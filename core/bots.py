@@ -138,7 +138,7 @@ def load_defs(root=paths.CODE, data=None):
             if "name" in fm:
                 b.name = fm["name"] or b.name
             for key in ("icon", "reports_to", "title"):
-                if key in fm and (fm[key] or key == "title"):
+                if fm.get(key):
                     setattr(b, key, fm[key])
             if "addon" in fm:
                 b.addon = fm["addon"].lower() in ("yes", "true")
@@ -268,8 +268,12 @@ class Team:
             self._owner[s] = self._roll_up(bid)
         for b in defs.values():
             b.covering = [o.id for o in defs.values()
-                          if not o.active and not o.addon and o.skills
+                          if not o.active and not o.addon and self._own(o)
                           and self._roll_up(o.id) == b.id]
+
+    def _own(self, b):
+        """The skills on b's card that b actually holds (a data bot may have taken some)."""
+        return [s for s in b.skills if self._held.get(s) == b.id]
 
     def manager(self, bot_id):
         b = self.bots.get(bot_id)
@@ -301,14 +305,14 @@ class Team:
 
     def hidden_skills(self):
         """Skills of switched-off add-on bots: on no card, matched by no wording."""
-        return frozenset(s for b in self.bots.values() if b.addon and not b.active for s in b.skills)
+        return frozenset(s for b in self.bots.values() if b.addon and not b.active for s in self._own(b))
 
     def skills_of(self, bot_id):
         """Effective skills: own first, then those covered for switched-off reports."""
         b = self.bots.get(bot_id)
         if not b or not b.active:
             return []
-        own = [s for s in b.skills if self._held.get(s) == bot_id]
+        own = self._own(b)
         extra = [s for s, o in self._owner.items() if o == bot_id and s not in own]
         return own + extra
 

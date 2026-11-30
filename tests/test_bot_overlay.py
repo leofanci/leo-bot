@@ -114,6 +114,48 @@ class Overlay(unittest.TestCase):
         self.custom("Bad_Id", skills="")
         self.assertEqual(set(bots.load_defs(data=self.root)), set(bots.load_defs(data=self.root / "none")))
 
+    def test_custom_takes_skill_from_off_addon(self):
+        self.custom("data-analyst", skills="unit-economics")
+        t = bots.Team(bots.load_defs(data=self.root), {"data-analyst": True, "finance": False})
+        self.assertNotIn("unit-economics", t.hidden_skills())
+        self.assertEqual(t.owner("unit-economics"), "data-analyst")
+        self.assertIn("runway-plan", t.hidden_skills())
+
+    def test_covering_ignores_bot_with_no_held_skills(self):
+        all_skills = ", ".join(bots.load_defs(data=self.root / "none")["research"].skills)
+        self.custom("data-analyst", skills=all_skills)
+        t = bots.Team(bots.load_defs(data=self.root), {"research": False, "data-analyst": True})
+        self.assertNotIn("research", t.bots["cos"].covering + t.bots["data-analyst"].covering)
+
+    def test_empty_skills_overlay(self):
+        self.write("team/bots/cmo.md", "---\nskills:\n---\n")
+        d = bots.load_defs(data=self.root)
+        self.assertEqual(d["cmo"].skills, ())
+        self.assertEqual(bots.skill_clashes(d), [])
+        self.assertEqual(d["cmo"].default_skill, "")
+
+    def test_overlay_default_skill_not_held_ignored(self):
+        self.write("team/bots/cmo.md", "---\ndefault_skill: ghost-skill\n---\n")
+        c = bots.load_defs(data=self.root)["cmo"]
+        self.assertIn(c.default_skill, c.skills)
+
+    def test_overlay_unknown_reports_to_rolls_to_cos(self):
+        self.write("team/bots/cmo.md", "---\nreports_to: nobody\n---\n")
+        t = bots.Team(bots.load_defs(data=self.root), {})
+        self.assertEqual(t.manager("cmo"), bots.ROOT_BOT)
+
+    def test_empty_title_and_name_fall_back(self):
+        self.write("team/bots/cmo.md", "---\ntitle:\nname:\n---\n")
+        shipped = bots.load_defs(data=self.root / "none")["cmo"]
+        c = bots.load_defs(data=self.root)["cmo"]
+        self.assertEqual((c.title, c.name), (shipped.title, shipped.name))
+
+    def test_workflow_name_reserved(self):
+        from core import workflows
+        wf = workflows.names()[0]
+        self.custom(wf, skills="")
+        self.assertNotIn(wf, bots.load_defs(data=self.root))
+
     def test_to_api_rows(self):
         self.custom()
         t = bots.Team(bots.load_defs(data=self.root), {})
