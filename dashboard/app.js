@@ -347,6 +347,7 @@ let STATE = {view:"calendar", project:null, section:null, profile:null, channelG
 let _TREE = [];
 let _POSTS = [];   // flat post index for @-mentions, refreshed in renderRail
 let _SKILLS = [];  // [{name, description}] for the manual skill picker (/ and +)
+let _BOT_WARN = [];  // skill clashes between custom bots (owner only)
 let _BOTS = [];    // team roster from /api/bots (@handle teammates that own skills)
 const botById = id => _BOTS.find(b => b.id === id);
 // Identity hues shared by bots, profiles and project tiles (--ui-id-<hue>-*).
@@ -2331,9 +2332,13 @@ async function renderTeam(){
   };
   const wireBotEdit = () => {
     const box = $("#team-list");
-    const after = d => { _BOTS = d.bots || _BOTS; draw(); renderRail().catch(() => {}); };
+    const after = async d => { _BOTS = d.bots || _BOTS;
+      _BOT_WARN = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).warnings || []; draw(); renderRail().catch(() => {}); };
     box.querySelectorAll(".bot-edit").forEach(sec => {
       const id = sec.dataset.edit, note = sec.querySelector(".edit-note");
+      sec.querySelectorAll("[data-f]").forEach(el => {
+        el.dataset.init = JSON.stringify(el.multiple ? [...el.selectedOptions].map(o => o.value).sort() : el.value);
+      });
       const act = async (verb, body, done) => {
         try { const d = await jpost(`/api/bots/${id}/${verb}`, { ws: _WS, ...body }); done?.(d); after(d); }
         catch (e) { note.textContent = "✗ " + e.message; }
@@ -2341,8 +2346,10 @@ async function renderTeam(){
       sec.querySelector("[data-edit-save]").onclick = () => {
         const fields = {};
         sec.querySelectorAll("[data-f]").forEach(el => {
-          fields[el.dataset.f] = el.multiple ? [...el.selectedOptions].map(o => o.value) : el.value;
+          const v = el.multiple ? [...el.selectedOptions].map(o => o.value).sort() : el.value;
+          if (JSON.stringify(v) !== el.dataset.init) fields[el.dataset.f] = el.multiple ? [...el.selectedOptions].map(o => o.value) : v;
         });
+        if (!Object.keys(fields).length) { note.textContent = "No changes"; return; }
         act("edit", { fields }, d => {
           const moved = (d.moved || []).map(m => `${m.skill} moved from @${m.from}${m.templates?.length ? `; templates that use it: ${m.templates.join(", ")}` : ""}`);
           toast(moved.length ? "Saved ✓ " + moved.join(" | ") : "Saved ✓");
@@ -2356,7 +2363,13 @@ async function renderTeam(){
       };
       const del = sec.querySelector("[data-edit-del]");
       if (del) del.onclick = () => {
-        if (!del.classList.contains("armed")) { del.classList.add("armed"); del.textContent = "Click again to delete"; return; }
+        const disarm = () => { del.classList.remove("armed"); del.textContent = "Delete"; };
+        if (!del.classList.contains("armed")) {
+          del.classList.add("armed"); del.textContent = "Click again to delete";
+          del.addEventListener("blur", disarm, { once: true });
+          setTimeout(disarm, 4000);
+          return;
+        }
         act("delete", {}, () => { opened.delete(id); toast("Deleted ✓"); });
       };
     });
@@ -2423,7 +2436,7 @@ async function renderTeam(){
     const noApps = !person && integ.configured && (integ.connected || []).length && !wsApps.length
       ? `<div class="help">No app account is ticked for this workspace yet. Tick one in Settings, Integrations.</div>` : "";
     $("#team-list").innerHTML = peopleSection(pv, link) + noApps
-      + (person ? "" : newBotHtml())
+      + (person ? "" : newBotHtml() + (_BOT_WARN || []).map(w => `<div class="help">${esc(w)}</div>`).join(""))
       + `${!person && t.turns ? `<div class="team-total">${_WS === "hq" ? "All workspaces, last" : "Last"} ${costs.days} days: ${t.turns} ${t.turns === 1 ? "reply" : "replies"} · ${fmtUsage(t.tokens, t.cost)} (est.)</div>${spendDetails(costs)}` : ""}
         <div class="rowc">${on.map(onRow).join("")}</div>
         ${off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}${pv ? "</section>" : ""}
@@ -2536,7 +2549,11 @@ async function renderTeam(){
       : `${_WS === "hq" ? "HQ's bots. People join project workspaces, never HQ." : "People you invited and this workspace's bots."} Tag a teammate with @handle in chat. A switched-off bot's skills go to its manager.`}</div><div id="team-list"></div>${person ? `<div id="team-runners"></div>` : ""}</div>`;
   if (person) drawRunners($("#team-runners"), stillOn);
   $("#team-list").addEventListener("error", e => { if (e.target.matches?.(".integ-logo img")) e.target.remove(); }, true);
-  if (!_BOTS.length) _BOTS = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).bots || [];
+  if (!person || !_BOTS.length) {
+    const r = await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}));
+    if (r.bots) _BOTS = r.bots;
+    _BOT_WARN = r.warnings || [];
+  }
   pv = _WS === "hq" ? null : await api(`/api/people?ws=${encodeURIComponent(_WS)}`).catch(() => null);
   if (!person) {
     costs = await api(`/api/costs?ws=${encodeURIComponent(_WS)}`).catch(() => costs);

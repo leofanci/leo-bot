@@ -2281,6 +2281,8 @@ def _owner_rows(team):
 def _bots_owner_write(path, body):
     """Owner writes to the bot store (create, edit, reset, duplicate, delete), each recorded in
     the history as card "owner". ValueError carries the refusal line (the route answers 400)."""
+    if body.get("ws") and not _known_ws(str(body["ws"]), db.tree()):
+        raise ValueError("unknown workspace")
     ws, record = _resolve_workspace(body.get("ws"), db.tree())
     if path == "/api/bots/new":
         bot_id, verb = str(body.get("id") or ""), "new"
@@ -2296,6 +2298,12 @@ def _bots_owner_write(path, body):
         fields = body.get("fields")
         if not isinstance(fields, dict) or not fields:
             raise ValueError("no fields to change")
+        shipped = bots.load_defs().get(bot_id)
+        if shipped:  # a value equal to the shipped one drops its overlay key: overlays hold real differences only
+            same = lambda k, v: (sorted(bot_store._skill_list(v)) == sorted(shipped.skills) if k == "skills"
+                                 else (v or "").strip() == (getattr(shipped, k, "") or "").strip())
+            fields = {k: (None if k in bot_store.FIELDS and v is not None and same(k, v) else v)
+                      for k, v in fields.items()}
         moved = []
         if "skills" in fields:
             team = bots.team(ROOT, ws, record)

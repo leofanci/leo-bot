@@ -17,7 +17,7 @@ PROJECTS = [{"slug": "acme", "name": "Acme", "kind": "venture"},
             {"slug": "demo", "name": "Demo", "kind": "venture"}]
 
 
-def request(method, path, body=None, *, owner=True):
+def request(method, path, body=None, *, owner=True, member=None):
     h = server.Handler.__new__(server.Handler)
     out = {}
     h.wfile = io.BytesIO()
@@ -33,6 +33,8 @@ def request(method, path, body=None, *, owner=True):
     msg["Content-Length"] = str(len(raw))
     if owner:
         msg["Cookie"] = f"{server.AUTH_COOKIE}={server.AUTH_TOKEN}"
+    if member:
+        msg["Cookie"] = f"{server.MEMBER_COOKIE}={member}"
     msg["Origin"] = ORIGIN
     h.headers, h.rfile, h.path = msg, io.BytesIO(raw), path
     h.client_address = ("127.0.0.1", 50000)
@@ -143,6 +145,37 @@ class Api(unittest.TestCase):
         self.assertTrue(all(r["card"] == "owner" for r in body["history"]))
         code, body = request("GET", "/api/bots/history")
         self.assertEqual(len(body["history"]), 3)
+
+    def test_edit_with_shipped_values_leaves_no_overlay(self):
+        row = self.bots("acme")["cmo"]
+        fields = {k: row[k] for k in ("name", "icon", "title", "body", "reports_to", "skills", "default_skill")}
+        fields["skills"] = list(reversed(fields["skills"]))
+        code, body = request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": fields})
+        self.assertEqual(code, 200, body)
+        self.assertFalse((self.root / "team" / "bots" / "cmo.md").exists())
+        self.assertFalse(self.bots("acme")["cmo"]["edited"])
+
+    def test_edit_mixed_keeps_only_real_difference(self):
+        row = self.bots("acme")["cmo"]
+        request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": {"name": row["name"], "title": "Boss"}})
+        text = (self.root / "team" / "bots" / "cmo.md").read_text()
+        self.assertIn("title: Boss", text)
+        self.assertNotIn("name:", text)
+
+    def test_unknown_workspace_is_400(self):
+        self.assertEqual(self.new(ws="nope")[0], 400)
+        self.assertEqual(request("POST", "/api/bots/cmo/edit", {"ws": "nope", "fields": {"title": "x"}})[0], 400)
+
+    def test_invited_person_rows_omit_body(self):
+        from core import people
+        people.set_public_url(self.root, "https://mac.tail1.example")
+        _, code = people.create_invite(self.root, ws="acme", role="member", by="ceo")
+        _, tok = people.join(self.root, code, "Pat")
+        code, body = request("GET", "/api/bots?ws=acme", owner=False, member=tok)
+        self.assertEqual(code, 200)
+        self.assertTrue(body["bots"])
+        self.assertTrue(all("body" not in b for b in body["bots"]))
+        self.assertNotIn("warnings", body)
 
 
 if __name__ == "__main__":
