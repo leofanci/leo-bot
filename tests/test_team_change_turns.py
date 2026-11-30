@@ -1,4 +1,6 @@
 """A TEAM: block in a chat reply: cut from every reply, a card on the owner's turn, approve/reject/undo."""
+import copy
+import dataclasses
 import io
 import json
 import tempfile
@@ -6,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import team_changes, workflows, plans
+from core import bots, skill_loads, team_changes, workflows, plans
 import dashboard.server as server
 from dashboard.engines import config
 from dashboard.engines.claude_code import ClaudeCodeEngine
@@ -395,3 +397,56 @@ class JobTeamBlock(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Setup(TeamTurns):
+    """Setup by chat: a bot with no role text, or a DM starting /setup, gets the setup rule."""
+
+    def empty_gtm(self):
+        orig = bots.team
+
+        def fake(*a, **k):
+            t = copy.copy(orig(*a, **k))
+            t.bots = dict(t.bots)
+            t.bots["gtm"] = dataclasses.replace(t.bots["gtm"], body="")
+            return t
+        p = mock.patch.object(server.bots, "team", fake)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_setup_rule_on_empty_body_bot(self):
+        self.empty_gtm()
+        self.ask("@gtm hello", ["hi"])
+        self.assertIn(server.SETUP_RULE.format(bot="gtm"), self.runs[-1]["text"])
+        self.assertLess(len(server.SETUP_RULE), 400)
+        self.assertIn("ask", server.TEAM_RULE.split("TEAM:")[0])
+        self.assertIn("up to three", server.NEW_BOT_RULE)
+
+    def test_slash_setup_in_dm_adds_rule(self):
+        self.ask("/setup for posts", ["hi"], room="acme/dm-gtm")
+        self.assertIn(server.SETUP_RULE.format(bot="gtm"), self.runs[-1]["text"])
+        self.assertNotIn("/setup", self.runs[-1]["text"].split("## ")[0])
+        self.ask("/setup", ["hi"], room="acme/dm-cos")
+        self.assertIn(server.SETUP_RULE.format(bot="cos"), self.runs[-1]["text"])
+        self.assertIn(server.TEAM_RULE, self.runs[-1]["text"])
+
+    def test_setup_rule_absent_otherwise(self):
+        self.ask("@gtm hello", ["hi"])
+        self.assertNotIn("## Setup", self.runs[-1]["text"])
+        self.ask("/setup", ["hi"])  # not a DM
+        self.assertNotIn("## Setup", self.runs[-1]["text"])
+        with mock.patch.object(server, "_shared_room", return_value=True):
+            self.ask("/setup", ["hi"], room="acme/dm-gtm")
+        self.assertNotIn("## Setup", self.runs[-1]["text"])
+
+    def test_setup_name_reserved(self):
+        skills = Path(self.tmp.name) / "skills"
+        for n in ("setup", "demo-skill"):
+            (skills / n).mkdir(parents=True)
+            (skills / n / "SKILL.md").write_text("---\nname: x\n---\nbody\n")
+        with mock.patch.object(skill_loads, "SKILLS_DIR", skills):
+            self.assertNotIn("setup", skill_loads.names())
+        self.assertIn("setup", workflows.RESERVED)
+        self.assertIn("setup", bots.RESERVED_IDS)
+        self.assertEqual(workflows.save_template(plans.parse("PLAN: T\nbrief: b\n1. bot: product | output: x"), "setup"),
+                         "/setup is reserved.")

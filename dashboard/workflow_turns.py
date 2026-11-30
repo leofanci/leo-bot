@@ -25,6 +25,7 @@ _PLAN_LOCK = threading.Lock()  # one Approve at a time: a plan starts once
 PLAN_NOTICE = "The plan did not hold up: {why}"
 PLAN_EMPTY = "Say what the plan is for: /plan <request>."
 _SLASH_PLAN_RE = re.compile(r"^(\s*(?:@[\w-]+\s+)*)/plan(?:\s+(.*))?$", re.S | re.I)
+_SLASH_SETUP_RE = re.compile(r"^(\s*(?:@[\w-]+\s+)*)/setup(?:\s+(.*))?$", re.S | re.I)
 PLAN_RULE = (
     "## Plans\n"
     "When the owner asks for a plan, or the request needs the work of two or more teammates' areas, reply with "
@@ -67,6 +68,16 @@ def slash_plan(text):
     if not m:
         return text, False
     return (m.group(1) + (m.group(2) or "")).strip(), True
+
+
+def slash_setup(text):
+    """(message without `/setup`, True) when the message starts with /setup (after any @handles),
+    else (text, False). A bare `/setup` keeps its text: the bot asks its setup questions."""
+    m = _SLASH_SETUP_RE.match(text or "") if isinstance(text, str) else None
+    if not m:
+        return text, False
+    rest = (m.group(1) + (m.group(2) or "")).strip()
+    return (rest or "/setup"), True
 
 
 def plan_rule(team, asked, members=None):

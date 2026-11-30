@@ -61,7 +61,7 @@ class Bot:
 
 BOTS_DIR = "team/bots"  # under the data root: custom bots and overlays of shipped bots
 # Ids a custom bot never takes (skill and workflow names are checked on top of these).
-RESERVED_IDS = frozenset({CEO, HQ, ROOT_BOT, "all", "everyone", "here", "plan"})
+RESERVED_IDS = frozenset({CEO, HQ, ROOT_BOT, "all", "everyone", "here", "plan", "setup"})
 
 
 def _parse(text):

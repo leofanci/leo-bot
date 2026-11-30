@@ -28,7 +28,7 @@ _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SAVED_DIR = paths.DATA / "team" / "workflows"  # templates saved from a plan; never skills/ (updates replace it)
-RESERVED = frozenset({"plan"})  # /plan asks a bot for a plan
+RESERVED = frozenset({"plan", "setup"})  # /plan asks a bot for a plan, /setup for its setup questions
 
 
 @dataclass(frozen=True)

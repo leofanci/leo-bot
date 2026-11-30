@@ -2768,23 +2768,32 @@ def _jobs_view(ws):
 # on that message. Approve applies it once (the block is read back from the saved message), Undo
 # restores what the card set while nothing changed since.
 
+NEW_BOT_RULE = ("Before a create, ask up to three short questions (its purpose, who it reports to, "
+                "what it may touch) unless the request answers them.\n")
 TEAM_RULE = (
     "## Team changes\n"
-    "Only when the owner asks to change the team, end your reply with one block; nothing changes "
-    "until the owner approves its card.\n"
+    "Only when the owner asks to change the team, end your reply with one block (a card the owner "
+    "approves).\n" + NEW_BOT_RULE +
     "TEAM: <short title>\n"
-    "why: <one line for the owner>\n"
-    "1. create: <new-id> | name: <Name> | title: <...> | reports_to: <bot> | skills: <a, b> | model: auto | "
+    "why: <one line>\n"
+    "1. create: <new-id> | name: <Name> | reports_to: <bot> | skills: <a, b> | "
     "instructions: <role text>\n"
-    "2. update: <bot> | model: fast | instructions+: <text added to its role text>\n"
+    "2. update: <bot> | model: fast | instructions+: <added to its role text>\n"
     "3. access: <bot> | level: ask\n"
     "4. switch: <bot> | on: no\n"
     "5. channel: t-<name> | lead: <bot> | members: <bot>, <bot>\n"
     "update fields: name, icon, title, reports_to, skills, default_skill, model, engine, instructions, "
     "instructions+.\n"
-    "instructions: replaces the role text. model: auto, fast or strong, never a raw model id. access, "
-    "model and engine take scope: every for all workspaces; access never above your own. At most "
+    "One op per line, role text on one line; instructions: replaces it. model: auto, fast or strong. "
+    "access, model, engine take scope: every; access never above your own. At most "
     f"{team_changes.MAX_OPS} operations and {team_changes.MAX_CREATE} new bots.")
+SETUP_RULE = (
+    "## Setup\n"
+    "This bot needs its setup, or the owner asked for it. Ask the owner a few short questions (what you "
+    "are for, who you report to, tone, what you may touch), then end your reply with a block for yourself, "
+    "one op on one line; the owner approves it on a card.\n"
+    "TEAM: <short title>\n"
+    "1. update: {bot} | name: <...> | title: <...> | model: auto, fast or strong | instructions: <role text>")
 SELF_RULE = (
     "## Changing yourself\n"
     "Only when the owner asks you to change yourself, end your reply with this block, listing only "
@@ -4398,6 +4407,10 @@ class Handler(BaseHTTPRequestHandler):
             if plan_asked and not re.sub(r"@[\w-]+", "", user_msg).strip():
                 return self._sse_message(workflow_turns.PLAN_EMPTY)
 
+        setup_asked = False
+        if plan_turn and viewer.get("kind") == "owner" and isinstance(user_msg, str) and not plan_asked:
+            setup_msg, setup_asked = workflow_turns.slash_setup(user_msg)
+
         # Per-turn routing: explicit @bot or /skill tags; untagged turns load skills themselves.
         context = (body.get("context") or "").strip()
         projects = db.tree()
@@ -4407,6 +4420,10 @@ class Handler(BaseHTTPRequestHandler):
         team = bots.team(ROOT, ws, project_record)
         room = (rooms.get_room(str(body.get("room_id") or ""), team, ROOT)
                 or rooms.get_room(f"{ws}/general", team, ROOT))
+        if setup_asked and (room or {}).get("kind") == "dm":
+            user_msg = setup_msg  # /setup in a DM: the rest is the owner's request
+        else:
+            setup_asked = False
         # A company's rooms are bound to it; HQ (the holding) binds none.
         project_slug = ws if project_record else ""
         project_record = next(
@@ -4718,6 +4735,10 @@ class Handler(BaseHTTPRequestHandler):
         lead_context = context
         if team_turn:
             rule = TEAM_RULE if bot_id == bots.ROOT_BOT else SELF_RULE.format(bot=bot_id)
+            lb = team.get(bot_id)
+            # A bot with no role text yet, or a DM that starts with /setup, asks its setup questions.
+            if lb and (not (lb.body or "").strip() or (setup_asked and bot_id == (room or {}).get("lead"))):
+                rule += "\n\n" + SETUP_RULE.format(bot=bot_id)
             lead_context = "\n\n".join(x for x in (context, rule) if x)
         # /plan: the ask rides in the owner's own message too; the rule in the context alone let
         # a bot answer the request itself.
