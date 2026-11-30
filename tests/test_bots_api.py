@@ -162,6 +162,21 @@ class Api(unittest.TestCase):
         self.assertIn("title: Boss", text)
         self.assertNotIn("name:", text)
 
+    def test_custom_bot_full_form_save_keeps_all_fields(self):
+        self.new(title="Numbers", icon="X")
+        row = self.bots("acme")["data-analyst"]
+        fields = {k: row[k] for k in ("name", "icon", "title", "body", "reports_to", "skills")}
+        self.assertEqual(request("POST", "/api/bots/data-analyst/edit", {"ws": "acme", "fields": fields})[0], 200)
+        text = (self.root / "team" / "bots" / "data-analyst.md").read_text()
+        for want in ("name: Data Analyst", "title: Numbers", "icon: X", "reports_to:", "Runs the numbers."):
+            self.assertIn(want, text)
+
+    def test_edited_shipped_bot_resending_overlay_name_keeps_it(self):
+        request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": {"name": "Brand Lead"}})
+        request("POST", "/api/bots/cmo/edit", {"ws": "acme", "fields": {"name": "Brand Lead", "title": "Boss"}})
+        self.assertIn("name: Brand Lead", (self.root / "team" / "bots" / "cmo.md").read_text())
+        self.assertEqual(self.bots("acme")["cmo"]["name"], "Brand Lead")
+
     def test_unknown_workspace_is_400(self):
         self.assertEqual(self.new(ws="nope")[0], 400)
         self.assertEqual(request("POST", "/api/bots/cmo/edit", {"ws": "nope", "fields": {"title": "x"}})[0], 400)

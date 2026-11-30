@@ -169,6 +169,11 @@ def load_defs(root=paths.CODE, data=None):
     return out
 
 
+def shipped_defs(root=paths.CODE):
+    """{id: Bot} of the shipped bots only: no overlays, no custom bots."""
+    return {f.stem: _shipped(f) for f in sorted((Path(root) / "bots").glob("*.md"))}
+
+
 def _holders(defs):
     """{skill: bot id} the bot that holds each skill before roll-up: data bots first (lowest id
     wins a clash), then shipped cards for skills still free."""

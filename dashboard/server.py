@@ -2298,7 +2298,7 @@ def _bots_owner_write(path, body):
         fields = body.get("fields")
         if not isinstance(fields, dict) or not fields:
             raise ValueError("no fields to change")
-        shipped = bots.load_defs().get(bot_id)
+        shipped = bots.shipped_defs().get(bot_id)
         if shipped:  # a value equal to the shipped one drops its overlay key: overlays hold real differences only
             same = lambda k, v: (sorted(bot_store._skill_list(v)) == sorted(shipped.skills) if k == "skills"
                                  else (v or "").strip() == (getattr(shipped, k, "") or "").strip())
