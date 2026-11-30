@@ -328,6 +328,26 @@ def record(card, ops, root):
         bots._atomic_write(path, "\n".join(lines[-HISTORY_MAX:]) + "\n")
 
 
+def mark_undone(card, root):
+    """Flag the newest history line of `card` as undone (so an undo runs once)."""
+    with _LOCK:
+        path = _history_file(root)
+        try:
+            lines = [x for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        except OSError:
+            return
+        for i in range(len(lines) - 1, -1, -1):
+            try:
+                row = json.loads(lines[i])
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("card") == card:
+                row["undone"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                lines[i] = json.dumps(row)
+                break
+        bots._atomic_write(path, "\n".join(lines) + "\n")
+
+
 def history(root, bot_id=None):
     """Applied cards, oldest first; with `bot_id`, only those with an op whose target is that bot."""
     try:

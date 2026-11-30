@@ -13,11 +13,13 @@ Change, problems() checks it against the team before any card shows. The owner's
 it.
 """
 import dataclasses
+import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
-from core import bot_store, bots, rooms
+from core import bot_store, bots, memory, rooms
 from dashboard.engines import config
 
 MAX_OPS = 12
@@ -389,3 +391,332 @@ def _channel(op, defs, active, ws, root):
         elif not active.get(name):
             out.append(f"@{name} is switched off in this workspace")
     return out
+
+
+# ---- apply and undo --------------------------------------------------------- #
+
+_TABLES = {"engine": "bots", "model": "models"}  # op field -> engines.json table
+
+
+def _rel(path, root):
+    return Path(path).relative_to(Path(root)).as_posix()
+
+
+def _project(ws):
+    """Slug of the workspace's project, None for HQ (memory and file paths)."""
+    return None if not ws or ws == bots.HQ else ws
+
+
+def _bot_value(root, bot, key):
+    got = bot_store._read(bot_store._file(root, bot))
+    fm, body = got or ({}, "")
+    if key == "body":
+        return body.strip() or None
+    return fm.get(key)
+
+
+def _after_value(key, value):
+    if key == "body":
+        return (value or "").strip() or None
+    stored = bot_store._store(value)
+    return stored.strip() if isinstance(stored, str) else stored
+
+
+def _read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _state_value(path, bot):
+    active = _read_json(path).get("active")
+    return active.get(bot) if isinstance(active, dict) else None
+
+
+def _set_state(path, bot, value):
+    data = _read_json(path)
+    active = data.get("active") if isinstance(data.get("active"), dict) else {}
+    if value is None:
+        active.pop(bot, None)
+    else:
+        active[bot] = bool(value)
+    data["active"] = active
+    bots._atomic_write(path, json.dumps(data, indent=2) + "\n")
+
+
+def _setting(table, scope, root):
+    return config.load(root)[table].get(scope)
+
+
+def _snapshot(root, ws, change):
+    paths = {config._file(root), bots.ws_dir(ws, root) / "state.json", bots.ws_dir(ws, root) / "rooms.json"}
+    paths |= {bot_store._file(root, o.target) for o in change.ops if o.kind in ("create", "update")}
+    out = {}
+    for p in paths:
+        try:
+            out[p] = p.read_bytes()
+        except OSError:
+            out[p] = None
+    return out
+
+
+def _restore(snap):
+    for p, raw in snap.items():
+        try:
+            if raw is None:
+                p.unlink(missing_ok=True)
+            elif not p.exists() or p.read_bytes() != raw:
+                bots._atomic_write(p, raw.decode("utf-8"))
+        except OSError:
+            pass
+
+
+def _entry(root, kind, target, path, key, before, after):
+    return {"op": kind, "target": target, "file": _rel(path, root), "key": key,
+            "before": before, "after": after}
+
+
+def _do_setting(root, kind, bot, ws, fields, name, scope_key):
+    scope = f"{config.EVERY}/{bot}" if fields.get("scope") == "every" else f"{ws}/{bot}"
+    before = _setting(name, scope, root)
+    config.set_choice(name, fields[scope_key], scope, root)
+    return _entry(root, kind, bot, config._file(root), f"{name}:{scope}", before, _setting(name, scope, root))
+
+
+def _do_op(op, ws, root):
+    out = []
+    if op.kind in ("create", "update"):
+        defs = bots.load_defs(data=root)
+        fields = _store_fields(op.fields, defs.get(op.target))
+        path = bot_store._file(root, op.target)
+        if op.kind == "create":
+            bot_store.create(op.target, fields, root)
+            out.append(_entry(root, "create", op.target, path, "create", None, "created"))
+        elif fields:
+            before = bot_store.update(op.target, fields, root)
+            out += [_entry(root, "update", op.target, path, k, before.get(k), _after_value(k, v))
+                    for k, v in fields.items()]
+        for field, name in (("engine", "bots"), ("model", "models")):
+            if field in op.fields:
+                out.append(_do_setting(root, op.kind, op.target, ws, op.fields, name, field))
+    elif op.kind == "access":
+        out.append(_do_setting(root, "access", op.target, ws, op.fields, "access", "level"))
+    elif op.kind == "switch":
+        path = bots.ws_dir(ws, root) / "state.json"
+        before = _state_value(path, op.target)
+        _set_state(path, op.target, op.fields["on"])
+        out.append(_entry(root, "switch", op.target, path, f"active:{op.target}", before, bool(op.fields["on"])))
+    elif op.kind == "channel":
+        out += _do_channel(op, ws, root)
+    return out
+
+
+def _do_channel(op, ws, root):
+    name = op.target[2:]
+    if not rooms._NAME_RE.match(name) or name in rooms._RESERVED:
+        raise ValueError(f"channel name {name}: lowercase letters, digits, dashes, not general")
+    path = bots.ws_dir(ws, root) / "rooms.json"
+    rows = rooms._load_topics(ws, root)
+    row = next((r for r in rows if r["name"] == name), None)
+    lead = op.fields.get("lead") or (row or {}).get("lead") or bots.ROOT_BOT
+    members = list(op.fields["members"]) if op.fields.get("members") is not None \
+        else list((row or {}).get("members") or [])
+    members = list(dict.fromkeys(members))
+    if lead not in members:
+        members.insert(0, lead)
+    if row is None:
+        new = {"name": name, "members": members, "lead": lead}
+        rooms._save_topics(ws, root, rows + [new])
+        return [_entry(root, "channel", op.target, path, "create", None, {"lead": lead, "members": members})]
+    out = []
+    for key, value in (("lead", lead), ("members", members)):
+        if row.get(key) != value:
+            out.append(_entry(root, "channel", op.target, path, key, row.get(key), value))
+            row[key] = value
+    if out:
+        rooms._save_topics(ws, root, rows)
+    return out
+
+
+def apply(change, proposer, ws, root, outside, access_of, card="", project=None):
+    """Write the change. Returns the history ops, or a refusal line (nothing written). It re-checks
+    first, writes under one lock, and restores every file it touched when a write fails. `card`: the
+    history key ("<chat>:<msg>"); `project`: the workspace's project record (decides which bots are
+    on by default where the state file has no entry), a plain venture when None outside HQ."""
+    with bot_store._LOCK, config._LOCK:
+        team = bots.team(root, ws, project if project is not None else ({} if _project(ws) else None))
+        found = problems(change, proposer, team, ws, outside, access_of, root=root)
+        if found:
+            return "Not applied: " + "; ".join(found)
+        try:
+            snap = _snapshot(root, ws, change)
+        except ValueError as e:
+            return f"Not applied: {e}"
+        done = []
+        try:
+            for op in change.ops:
+                done += _do_op(op, ws, root)
+            bot_store.record(card, done, root)
+        except Exception as e:  # any write error: put every file back
+            _restore(snap)
+            return f"Not applied, nothing changed: {e}"
+        return done
+
+
+def _workspaces(root):
+    folder = Path(root) / "projects"
+    return [bots.HQ] + sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else [bots.HQ]
+
+
+def _chats(root):
+    for f in sorted((Path(root) / "chats").glob("*.json")) if (Path(root) / "chats").is_dir() else []:
+        rec = _read_json(f)
+        if rec:
+            yield rec
+
+
+def _bot_in_use(bot, root):
+    for ws in _workspaces(root):
+        try:
+            paths_ = [memory.memory_path(bot, _project(ws), root)]
+            if _project(ws):
+                paths_.append(memory.memory_path(bot, _project(ws), root, shared=True))
+        except ValueError:
+            continue
+        for p in paths_:
+            try:
+                if p.read_text(encoding="utf-8").strip():
+                    return True
+            except OSError:
+                pass
+    return any(isinstance(m, dict) and m.get("bot") == bot
+               for rec in _chats(root) for m in rec.get("messages") or [])
+
+
+def _ws_of_file(rel):
+    parts = rel.split("/")
+    return parts[1] if parts[0] == "projects" and len(parts) > 1 else bots.HQ
+
+
+def _channel_used(ws, name, root):
+    return any(rec.get("room") == f"{ws}/t-{name}" and rec.get("messages") for rec in _chats(root))
+
+
+def _channel_row(ws, name, root):
+    return next((r for r in rooms._load_topics(ws, root) if r["name"] == name), None)
+
+
+def _still_holds(e, root, created):
+    """Whether this history op's `after` is still what is stored; a line naming the change if not."""
+    kind, target, key, after = e["op"], e["target"], e["key"], e["after"]
+    if kind == "create" and key == "create":
+        return None if bot_store._file(root, target).is_file() else f"@{target} was deleted"
+    if target in created and kind != "channel":
+        return None  # deleting the new bot takes all of it
+    if _is_setting(key):
+        table, _, scope = key.partition(":")
+        return None if _setting(table, scope, root) == after else f"@{target} {table} setting was changed"
+    if kind == "update":
+        now = _bot_value(root, target, key)
+        now = now.strip() if isinstance(now, str) else now
+        return None if now == after else f"@{target} {key} was changed"
+    if kind == "switch":
+        now = _state_value(Path(root) / e["file"], target)
+        return None if now == after else f"@{target} on/off was changed"
+    if kind == "channel":
+        ws, name = _ws_of_file(e["file"]), target[2:]
+        row = _channel_row(ws, name, root)
+        if row is None:
+            return f"#{name} was deleted"
+        if key == "create":
+            return None if (row.get("lead"), list(row.get("members") or [])) == (after["lead"], after["members"]) \
+                else f"#{name} was changed"
+        return None if row.get(key) == after else f"#{name} {key} was changed"
+    return None
+
+
+def undo(card, root):
+    """Put back what card `card` changed. None when restored; else the line saying why not (what
+    changed since, a new bot already in use) or what was left (a channel that has messages)."""
+    with bot_store._LOCK, config._LOCK:
+        rows = [r for r in bot_store.history(root) if r.get("card") == card]
+        if not rows:
+            return "No applied team change found for this card."
+        row = rows[-1]
+        if row.get("undone"):
+            return "This team change was already undone."
+        ops = [e for e in row.get("ops") or [] if isinstance(e, dict)]
+        created = {e["target"] for e in ops if e["op"] == "create"}
+        changed = [w for w in (_still_holds(e, root, created) for e in ops) if w]
+        if changed:
+            return "Cannot undo, changed since: " + "; ".join(dict.fromkeys(changed)) + "."
+        for bot in sorted(created):
+            if _bot_in_use(bot, root):
+                return (f"Cannot undo: @{bot} has memory or chat messages already. "
+                        "Delete it on the Team screen instead.")
+        skipped = []
+        snap = _undo_snapshot(root, ops)
+        try:
+            _undo_ops(ops, created, root, skipped)
+        except Exception as e:
+            _restore(snap)
+            return f"Not undone, nothing changed: {e}"
+        bot_store.mark_undone(card, root)
+        if skipped:
+            return "Undone, except " + ", ".join(f"#{n} (it has messages: delete it from the sidebar)"
+                                                 for n in skipped) + "."
+        return None
+
+
+def _is_setting(key):
+    return key.partition(":")[0] in ("bots", "models", "access")
+
+
+def _undo_snapshot(root, ops):
+    paths = {config._file(root)} | {Path(root) / e["file"] for e in ops}
+    paths |= {bot_store._file(root, e["target"]) for e in ops if e["op"] == "create"}
+    out = {}
+    for p in paths:
+        try:
+            out[p] = p.read_bytes()
+        except OSError:
+            out[p] = None
+    return out
+
+
+def _undo_ops(ops, created, root, skipped):
+    bot_fields = {}
+    for e in reversed(ops):
+        kind, target, key = e["op"], e["target"], e["key"]
+        if (kind == "create" and key == "create") or (target in created and kind != "channel"):
+            continue
+        if _is_setting(key):
+            table, _, scope = key.partition(":")
+            config.set_choice(table, e["before"] or "", scope, root)
+        elif kind == "update":
+            bot_fields.setdefault(target, {})[key] = e["before"]
+        elif kind == "switch":
+            _set_state(Path(root) / e["file"], target, e["before"])
+        elif kind == "channel":
+            _undo_channel(e, root, skipped)
+    for bot, fields in bot_fields.items():
+        bot_store.update(bot, fields, root)
+    for bot in sorted(created):
+        bot_store.delete(bot, root, _workspaces(root))
+
+
+def _undo_channel(e, root, skipped):
+    ws, name = _ws_of_file(e["file"]), e["target"][2:]
+    rows = rooms._load_topics(ws, root)
+    if e["key"] == "create":
+        if _channel_used(ws, name, root):
+            skipped.append(name)
+            return
+        rooms._save_topics(ws, root, [r for r in rows if r["name"] != name])
+        return
+    for r in rows:
+        if r["name"] == name:
+            r[e["key"]] = e["before"]
+    rooms._save_topics(ws, root, rows)

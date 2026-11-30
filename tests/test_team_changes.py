@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from core import bot_store, bots, team_changes as tc
+from core import bot_store, bots, memory, rooms, team_changes as tc
 from dashboard.engines import config
 from dashboard.engines.claude_code import ClaudeCodeEngine
 
@@ -273,6 +273,138 @@ class Checks(Base):
         out = self.check(self.block("switch: support | on: no", "update: cmo | model: nope"))
         self.assertEqual(len(out), 1)
         self.assertTrue(out[0].startswith("op 2:"), out)
+
+
+class ApplyUndo(Base):
+    def run_card(self, *lines, card="c:1", proposer="cos"):
+        change = tc.parse(self.block(*lines))
+        return tc.apply(change, proposer, "acme", self.root, False, lambda b: "full", card=card)
+
+    def hist(self):
+        return bot_store.history(self.root)
+
+    def test_apply_all_or_nothing(self):
+        change = tc.parse(self.block("create: data-analyst | name: DA", "update: cmo | model: fast",
+                                     "switch: support | on: no"))
+        # the bot is gone between drafting and Approve: nothing is written
+        change = tc.Change(change.title, change.why, change.ops + (tc.Op("update", "ghost", {"name": "X"}),))
+        out = tc.apply(change, "cos", "acme", self.root, False, lambda b: "full", card="c:1")
+        self.assertIsInstance(out, str)
+        self.assertFalse((self.root / "team" / "bots" / "data-analyst.md").exists())
+        self.assertFalse((self.root / "team" / "engines.json").exists())
+        self.assertFalse((self.root / "projects" / "acme" / "team" / "state.json").exists())
+        self.assertEqual(self.hist(), [])
+
+    def test_write_error_restores_files(self):
+        real = bot_store.update
+        calls = []
+
+        def boom(bot, fields, root):
+            calls.append(bot)
+            raise OSError("disk")
+        with mock.patch.object(bot_store, "update", boom):
+            out = self.run_card("update: cmo | model: fast | name: Mk", "update: cmo | title: T")
+        self.assertIsInstance(out, str)
+        self.assertEqual(config.load(self.root)["models"], {})
+        self.assertEqual(self.hist(), [])
+
+    def test_stale_second_card_refused(self):
+        a = self.run_card("create: data-analyst | name: DA", card="c:1")
+        self.assertIsInstance(a, list)
+        b = self.run_card("create: data-analyst | name: Other", card="c:2")
+        self.assertIsInstance(b, str)
+        self.assertIn("already exists", b)
+        self.assertEqual(len(self.hist()), 1)
+
+    def test_undo_restores_each_store(self):
+        before_body = bots.load_defs(data=self.root)["cmo"].body
+        out = self.run_card("update: cmo | instructions+: Keep posts short.",
+                            "update: cmo | model: fast",
+                            "switch: social | on: no",
+                            "channel: t-launch | lead: gtm | members: gtm, cmo")
+        self.assertIsInstance(out, list)
+        self.assertTrue(bots.load_defs(data=self.root)["cmo"].body.endswith("Keep posts short."))
+        self.assertEqual(config.load(self.root)["models"], {"acme/cmo": "fast"})
+        self.assertFalse(bots.load_state(self.root, "acme", {})["social"])
+        self.assertEqual([r["name"] for r in rooms._load_topics("acme", self.root)], ["launch"])
+        for o in out:
+            self.assertEqual(set(o), {"op", "target", "file", "key", "before", "after"})
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(bots.load_defs(data=self.root)["cmo"].body, before_body)
+        self.assertFalse((self.root / "team" / "bots" / "cmo.md").exists())
+        self.assertEqual(config.load(self.root)["models"], {})
+        self.assertEqual(rooms._load_topics("acme", self.root), [])
+        raw = json.loads((self.root / "projects" / "acme" / "team" / "state.json").read_text())
+        self.assertNotIn("social", raw["active"])
+        self.assertIn("already", tc.undo("c:1", self.root))
+
+    def test_undo_refused_after_later_change(self):
+        self.run_card("update: cmo | model: fast", card="c:1")
+        config.set_choice("models", "strong", "acme/cmo", self.root)
+        out = tc.undo("c:1", self.root)
+        self.assertIsInstance(out, str)
+        self.assertIn("cmo", out)
+        self.assertEqual(config.load(self.root)["models"], {"acme/cmo": "strong"})
+        self.assertIsNone(bot_store.history(self.root)[0].get("undone"))
+
+    def test_undo_create_only_while_unused(self):
+        self.run_card("create: data-analyst | name: DA | model: fast", card="c:1")
+        self.run_card("create: demo | name: Demo", card="c:2")
+        self.assertIsNone(tc.undo("c:2", self.root))
+        self.assertFalse((self.root / "team" / "bots" / "demo.md").exists())
+        mem = memory.memory_path("data-analyst", "acme", self.root)
+        mem.parent.mkdir(parents=True, exist_ok=True)
+        mem.write_text("- fact: x\n")
+        out = tc.undo("c:1", self.root)
+        self.assertIn("Delete", out)
+        self.assertTrue((self.root / "team" / "bots" / "data-analyst.md").exists())
+        mem.unlink()
+        chats = self.root / "chats"
+        chats.mkdir()
+        (chats / "a.json").write_text(json.dumps({"id": "a", "messages": [{"role": "assistant", "bot": "data-analyst", "content": "hi"}]}))
+        self.assertIn("Delete", tc.undo("c:1", self.root))
+        (chats / "a.json").unlink()
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertFalse((self.root / "team" / "bots" / "data-analyst.md").exists())
+        self.assertEqual(config.load(self.root)["models"], {})
+
+    def test_undo_new_channel_only_while_empty(self):
+        self.run_card("channel: t-launch | lead: gtm | members: gtm, cmo",
+                      "update: cmo | model: fast", card="c:1")
+        chats = self.root / "chats"
+        chats.mkdir()
+        (chats / "a.json").write_text(json.dumps({"id": "a", "room": "acme/t-launch",
+                                                  "messages": [{"role": "user", "content": "hi"}]}))
+        out = tc.undo("c:1", self.root)
+        self.assertIn("launch", out)
+        self.assertEqual([r["name"] for r in rooms._load_topics("acme", self.root)], ["launch"])
+        self.assertEqual(config.load(self.root)["models"], {})  # the other op still restored
+        (chats / "a.json").unlink()
+        self.run_card("channel: t-two | lead: gtm", card="c:2")
+        self.assertIsNone(tc.undo("c:2", self.root))
+        self.assertEqual([r["name"] for r in rooms._load_topics("acme", self.root)], ["launch"])
+
+    def test_channel_update_undo(self):
+        rooms.save_topic("acme", "launch", ["gtm"], "gtm", self.root)
+        self.run_card("channel: t-launch | members: gtm, cmo", card="c:1")
+        self.assertEqual(rooms._load_topics("acme", self.root)[0]["members"], ["gtm", "cmo"])
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(rooms._load_topics("acme", self.root)[0]["members"], ["gtm"])
+
+    def test_skill_move_needs_no_source_overlay(self):
+        owner = next(b.id for b in bots.load_defs(data=self.root).values() if "market-sizing" in b.skills)
+        out = self.run_card("create: a-one | name: A | skills: market-sizing")
+        self.assertIsInstance(out, list)
+        self.assertFalse((self.root / "team" / "bots" / f"{owner}.md").exists())
+        self.assertEqual(bots.load_defs(data=self.root)["a-one"].skills, ("market-sizing",))
+
+    def test_access_scope_every_and_undo(self):
+        config.set_choice("access", "full", "*/cos", self.root)
+        out = self.run_card("access: cmo | level: edits | scope: every", card="c:1")
+        self.assertIsInstance(out, list, out)
+        self.assertEqual(config.load(self.root)["access"], {"*/cos": "full", "*/cmo": "edits"})
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertEqual(config.load(self.root)["access"], {"*/cos": "full"})
 
 
 if __name__ == "__main__":
