@@ -105,9 +105,7 @@ def _read_data_bot(f):
     return _parse(text)
 
 
-def _known_skills(fm):
-    from core import skill_loads
-    known = set(skill_loads.names())
+def _known_skills(fm, known):
     return tuple(s for s in (x.strip() for x in fm.get("skills", "").split(",")) if s in known)
 
 
@@ -129,6 +127,7 @@ def load_defs(root=paths.CODE, data=None):
     folder = Path(ROOT if data is None else data) / BOTS_DIR
     files = sorted(folder.glob("*.md")) if folder.is_dir() else []
     reserved = None
+    known_skills = None
     for f in files:
         got = _read_data_bot(f)
         if got is None:
@@ -145,7 +144,10 @@ def load_defs(root=paths.CODE, data=None):
             if "addon" in fm:
                 b.addon = fm["addon"].lower() in ("yes", "true")
             if "skills" in fm:
-                b.skills = _known_skills(fm)
+                if known_skills is None:
+                    from core import skill_loads
+                    known_skills = set(skill_loads.names())
+                b.skills = _known_skills(fm, known_skills)
                 b.data_skills = bool(b.skills)
                 if b.default_skill not in b.skills:
                     b.default_skill = b.skills[0] if b.skills else ""
@@ -159,7 +161,10 @@ def load_defs(root=paths.CODE, data=None):
         reserved = _reserved_ids() if reserved is None else reserved
         if f.stem in reserved:
             continue
-        skills = _known_skills(fm)
+        if known_skills is None:
+            from core import skill_loads
+            known_skills = set(skill_loads.names())
+        skills = _known_skills(fm, known_skills)
         out[f.stem] = Bot(
             id=f.stem, name=fm.get("name") or f.stem, handle=f.stem, icon=fm.get("icon") or "●",
             reports_to=fm.get("reports_to") or CEO, skills=skills,

@@ -14,7 +14,9 @@ it.
 """
 import dataclasses
 import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -209,12 +211,22 @@ def parse(block):
 
 # ---- the check ------------------------------------------------------------ #
 
-def _engine_problem(engine_id, root):
+def engine_ready(engine_id, root):
+    """Whether `engine_id` resolves to a configured, live engine. Shells out (15s timeout):
+    call this before taking any lock, never while holding one."""
     from dashboard.engines import registry
     try:
-        ok = registry.get(engine_id, root).status().get("ok")
+        return bool(registry.get(engine_id, root).status().get("ok"))
     except Exception:  # EngineRefused, or a provider row that no longer builds
-        ok = False
+        return False
+
+
+def _engine_problem(engine_id, root, status_cache=None):
+    """Whether `engine_id` is configured and ready. `status_cache`, a {engine_id: ready} map
+    from `engine_ready` probed before any lock was taken, is used when given; else this probes
+    live itself (fine when `problems` is not called under TEAM_LOCK/config._LOCK)."""
+    ok = status_cache[engine_id] if status_cache is not None and engine_id in status_cache \
+        else engine_ready(engine_id, root)
     return None if ok else f"engine {engine_id} is not set up"
 
 
@@ -233,10 +245,13 @@ def _store_fields(fields, bot):
     return out
 
 
-def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str], root=None):
+def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str], root=None,
+             engine_status=None):
     """One line per reason `change` cannot be shown or applied; [] when it holds up. `team`: a
     bots.Team (never changed here); `access_of(bot)`: a bot's level in `ws`; `outside`: the thread
-    has read outside content; `root`: the data folder (default bots.ROOT)."""
+    has read outside content; `root`: the data folder (default bots.ROOT); `engine_status`: a
+    {engine_id: ready} map from `engine_ready`, probed before any lock the caller holds (default
+    None: probe live here, fine when this call is not made under TEAM_LOCK/config._LOCK)."""
     root = bots.ROOT if root is None else root
     out = []
     ops = change.ops
@@ -244,7 +259,8 @@ def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str
         out.append(f"at most {MAX_OPS} operations in one block")
     if sum(o.kind == "create" for o in ops) > MAX_CREATE:
         out.append(f"at most {MAX_CREATE} new bots in one block")
-    if outside and any(o.kind in ("access", "create") or {"body", "body_append"} & o.fields.keys()
+    if outside and any(o.kind in ("access", "create")
+                       or {"body", "body_append", "skills", "reports_to"} & o.fields.keys()
                        for o in ops):
         out.append(FRESH_THREAD)
     defs = {k: dataclasses.replace(b) for k, b in team.bots.items()}
@@ -260,7 +276,7 @@ def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str
             out.append(f"unknown workspace: {ws}")
     caps = (cap, _every_cap(proposer, cap, root))
     for n, op in enumerate(ops, 1):
-        found = _op_problems(op, proposer, defs, active, stored_def, caps, ws, root)
+        found = _op_problems(op, proposer, defs, active, stored_def, caps, ws, root, engine_status)
         out += [f"op {n}: {p}" for p in found]
     return out
 
@@ -301,18 +317,18 @@ def _rights(op, proposer):
     return None
 
 
-def _op_problems(op, proposer, defs, active, stored_def, caps, ws, root):
+def _op_problems(op, proposer, defs, active, stored_def, caps, ws, root, engine_status=None):
     why = _rights(op, proposer)
     if why:
         return [why]
     if op.kind == "create":
-        return _create(op, defs, active, stored_def, root)
+        return _create(op, defs, active, stored_def, root, engine_status)
     if op.kind == "channel":
         return _channel(op, defs, active, ws, root)
     if op.target not in defs:
         return [f"@{op.target} is not on the team"]
     if op.kind == "update":
-        return _update(op, defs, stored_def, root)
+        return _update(op, defs, stored_def, root, engine_status)
     if op.kind == "access":
         if op.fields["level"] not in config.ACCESS:
             return [f"access level: one of {', '.join(config.ACCESS)}"]
@@ -329,12 +345,14 @@ def _op_problems(op, proposer, defs, active, stored_def, caps, ws, root):
     return [f"unknown operation {op.kind}"]
 
 
-def _setting_problems(fields, root):
+def _setting_problems(fields, root, engine_status=None):
     out = []
     if "model" in fields and _model_problem(fields["model"]):
         out.append(_model_problem(fields["model"]))
-    if "engine" in fields and _engine_problem(fields["engine"], root):
-        out.append(_engine_problem(fields["engine"], root))
+    if "engine" in fields:
+        p = _engine_problem(fields["engine"], root, engine_status)
+        if p:
+            out.append(p)
     return out
 
 
@@ -352,13 +370,13 @@ def _apply_memory(bot, fields):
         bot.default_skill = new["default_skill"]
 
 
-def _create(op, defs, active, stored_def, root):
+def _create(op, defs, active, stored_def, root, engine_status=None):
     why = bot_store.id_problem(op.target, defs, root)
     if why:
         return [why]
     fields = _store_fields(op.fields, None)
     fields.setdefault("reports_to", bots.ROOT_BOT)
-    out = bot_store.field_problems(op.target, fields, defs) + _setting_problems(op.fields, root)
+    out = bot_store.field_problems(op.target, fields, defs) + _setting_problems(op.fields, root, engine_status)
     if not out:
         bot = bots.Bot(id=op.target, name=fields.get("name") or op.target, handle=op.target,
                        icon=fields.get("icon") or "●", reports_to=fields["reports_to"], skills=(),
@@ -369,11 +387,11 @@ def _create(op, defs, active, stored_def, root):
     return out
 
 
-def _update(op, defs, stored_def, root):
+def _update(op, defs, stored_def, root, engine_status=None):
     bot = defs[op.target]
     fields = _store_fields(op.fields, bot)
     stored = stored_def[op.target] if op.target in stored_def else bot_store.stored_default(root, op.target)
-    out = bot_store.field_problems(op.target, fields, defs, stored) + _setting_problems(op.fields, root)
+    out = bot_store.field_problems(op.target, fields, defs, stored) + _setting_problems(op.fields, root, engine_status)
     if not out:
         _apply_memory(bot, fields)
         if "default_skill" in fields:
@@ -400,6 +418,16 @@ _TABLES = {"engine": "bots", "model": "models"}  # op field -> engines.json tabl
 
 def _rel(path, root):
     return Path(path).relative_to(Path(root)).as_posix()
+
+
+def _history_path(root, rel):
+    """Path(root)/rel, refused (ValueError) when `rel` (a "file" value from a history row) does
+    not resolve inside root: defense in depth should history.jsonl ever hold a tampered row."""
+    root_r = Path(root).resolve()
+    full = (root_r / rel).resolve()
+    if full != root_r and root_r not in full.parents:
+        raise ValueError(f"invalid path in history: {rel}")
+    return full
 
 
 def _project(ws):
@@ -468,7 +496,11 @@ def _restore(snap):
             if raw is None:
                 p.unlink(missing_ok=True)
             elif not p.exists() or p.read_bytes() != raw:
-                bots._atomic_write(p, raw.decode("utf-8"))
+                p.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(dir=p.parent, suffix=".tmp")
+                with os.fdopen(fd, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, p)
         except OSError:
             pass
 
@@ -494,6 +526,11 @@ def _do_op(op, ws, root):
         if op.kind == "create":
             bot_store.create(op.target, fields, root)
             out.append(_entry(root, "create", op.target, path, "create", None, "created"))
+            state_path = bots.ws_dir(ws, root) / "state.json"
+            before_active = _state_value(state_path, op.target)
+            _set_state(state_path, op.target, True)
+            out.append(_entry(root, "create", op.target, state_path, f"active:{op.target}",
+                              before_active, True))
         elif fields:
             before = bot_store.update(op.target, fields, root)
             out += [_entry(root, "update", op.target, path, k, before.get(k), _after_value(k, v))
@@ -547,9 +584,13 @@ def apply(change, proposer, ws, root, outside, access_of, card="", project=None)
     on by default where the state file has no entry), a plain venture when None outside HQ."""
     if not card:
         return "Not applied: no card id to keep the history under."
+    # Probed before any lock: the live status check shells out, up to 15s.
+    engines = {o.fields["engine"] for o in change.ops if "engine" in o.fields}
+    engine_status = {e: engine_ready(e, root) for e in engines}
     with bot_store._LOCK, config._LOCK:
         team = bots.team(root, ws, project if project is not None else ({} if _project(ws) else None))
-        found = problems(change, proposer, team, ws, outside, access_of, root=root)
+        found = problems(change, proposer, team, ws, outside, access_of, root=root,
+                         engine_status=engine_status)
         if found:
             return "Not applied: " + "; ".join(found)
         try:
@@ -625,7 +666,7 @@ def _still_holds(e, root, created, later=None):
         now = now.strip() if isinstance(now, str) else now
         return None if now == after else f"@{target} {key} was changed"
     if kind == "switch":
-        now = _state_value(Path(root) / e["file"], target)
+        now = _state_value(_history_path(root, e["file"]), target)
         return None if now == after else f"@{target} on/off was changed"
     if kind == "channel":
         ws, name = _ws_of_file(e["file"]), target[2:]
@@ -644,7 +685,9 @@ def undo(card, root):
     """Put back what card `card` changed. None when restored; else the line saying why not (what
     changed since, a new bot already in use) or what was left (a channel that has messages). A card
     trimmed out of the history (newest 500 lines) answers "No applied team change found"."""
-    with bot_store._LOCK, config._LOCK:
+    from dashboard import chat_store
+    # chat_store.locked() too: no chat save can slip in between the in-use check and the delete.
+    with bot_store._LOCK, config._LOCK, chat_store.locked():
         rows = [r for r in bot_store.history(root) if r.get("card") == card]
         if not rows:
             return "No applied team change found for this card."
@@ -653,7 +696,10 @@ def undo(card, root):
             return "This team change was already undone."
         ops = [e for e in row.get("ops") or [] if isinstance(e, dict)]
         created = {e["target"] for e in ops if e["op"] == "create"}
-        changed = [w for w in _all_hold(ops, root, created) if w]
+        try:
+            changed = [w for w in _all_hold(ops, root, created) if w]
+        except (KeyError, ValueError):
+            return "Cannot undo: the history for this change is malformed."
         if changed:
             return "Cannot undo, changed since: " + "; ".join(dict.fromkeys(changed)) + "."
         for bot in sorted(created):
@@ -661,7 +707,10 @@ def undo(card, root):
                 return (f"Cannot undo: @{bot} has memory or chat messages already. "
                         "Delete it on the Team screen instead.")
         skipped = []
-        snap = _undo_snapshot(root, ops)
+        try:
+            snap = _undo_snapshot(root, ops)
+        except (KeyError, ValueError):
+            return "Cannot undo: the history for this change is malformed."
         try:
             _undo_ops(ops, created, root, skipped)
         except Exception as e:
@@ -699,7 +748,8 @@ def _is_setting(key):
 
 
 def _undo_snapshot(root, ops):
-    paths = {config._file(root), bots._instructions_file(root)} | {Path(root) / e["file"] for e in ops}
+    paths = {config._file(root), bots._instructions_file(root)} | {_history_path(root, e["file"])
+                                                                     for e in ops}
     created = [e["target"] for e in ops if e["op"] == "create" and e["key"] == "create"]
     paths |= {bot_store._file(root, b) for b in created}
     if created:  # bot_store.delete rewrites these
@@ -741,7 +791,7 @@ def _undo_ops(ops, created, root, skipped):
         elif kind == "update":
             bot_fields.setdefault(target, {})[key] = e["before"]
         elif kind == "switch":
-            _set_state(Path(root) / e["file"], target, e["before"])
+            _set_state(_history_path(root, e["file"]), target, e["before"])
         elif kind == "channel":
             _undo_channel(e, root, skipped)
     for bot, fields in bot_fields.items():

@@ -87,10 +87,10 @@ You can change your team yourself, or ask @cos to propose the change in chat. No
 ### On the Team screen
 
 - **New bot**: a name and role text are enough. The rest has defaults, and the new bot starts at the Ask access level.
-- Open a bot's Details to edit its identity (name, handle, icon, title line), its role text, who it reports to and its skills. A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
+- Open a bot's Details to edit its identity (name, icon, title line), its role text, who it reports to and its skills. A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
 - A shipped bot you edited shows "Edited". **Reset to shipped** brings back the original.
 - **Duplicate** and **Delete** are on bots you made yourself.
-- **History** lists the applied changes per bot, each with Undo.
+- **History** lists the applied changes per bot. Changes you asked a bot for, in chat, can be undone from here.
 
 ### Changes proposed in chat
 
@@ -98,7 +98,7 @@ Ask @cos in your own private thread, for example "add a data analyst bot that re
 
 - One card holds the whole change: new bots, edits to a bot, access levels, switching a bot on or off in this workspace, and a channel with its lead and members. A card holds at most 12 changes and 4 new bots.
 - Each change shows a before and after line. A new bot shows its full role text. Access raises and skill moves are marked.
-- **Approve** applies every change together. If something changed since the draft (a bot renamed or deleted), nothing is applied and the card says so. The card works once, then shows "Applied" with **Undo**.
+- **Approve** applies every change together. If a bot was deleted since the draft, or a check now fails (access above the proposer's level, an engine or skill no longer valid), nothing is applied and the card says so. A plain field someone else changed in between is not checked for and gets overwritten. The card works once, then shows "Applied" with **Undo**.
 - **Reject** takes an optional note. It goes to the bot as your next message.
 - **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete on the Team screen. A new channel with messages stays, and the rest is undone.
 - A block that fails its checks shows "The team change did not hold up" with the reason, and no card.
@@ -109,7 +109,7 @@ Ask @cos in your own private thread, for example "add a data analyst bot that re
 - Only @cos proposes changes to other bots or to channels.
 - Any bot can propose changes to itself, but only its name, icon, title, role text and model. Never its access, skills or who it reports to.
 - Access never goes above the level of the bot that proposed it.
-- After a conversation has read outside content (a web page, mail, app data), no card may raise access, create a bot or change role text. The card says to start a fresh thread. Model changes, switching bots on or off and channel changes still work.
+- After a conversation has read outside content (a web page, mail, app data), no card may raise access, create a bot, change role text, move a skill to another bot, or change who a bot reports to. The card says to start a fresh thread. Model changes, switching bots on or off and channel changes still work.
 - Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
 
 ### A bot that sets itself up

@@ -619,6 +619,14 @@ class ItemOneFixes(unittest.TestCase):
         self.assertEqual(workflows.verdict("WEAK: thin at first\nOn reflection:\nPASS"), ("pass", ""))
         self.assertEqual(workflows.verdict("PASS\nASK: Which city?"), ("ask", "Which city?"))
 
+    def test_quoted_pass_at_the_end_does_not_win(self):
+        # A checker quoting another reply at the end must not hand it the deciding line.
+        self.assertEqual(workflows.verdict("WEAK: thin\n> quoting the draft:\n> PASS"), ("weak", "thin"))
+        self.assertEqual(workflows.verdict("WEAK: thin\n```\nPASS\n```"), ("weak", "thin"))
+        self.assertEqual(workflows.maker_question("ASK: real question\n> PASS"), "real question")
+        self.assertEqual(workflows.maker_question("stuff\n> ASK: quoted?\nASK: real question"),
+                         "real question")
+
     def test_continue_clears_the_question(self):
         run = workflows.advance(CHECKED, self.run_of(CHECKED), out(), 0)
         asked = workflows.advance(CHECKED, run, out(replies=[("product", "ASK: Which city?")]), 0)

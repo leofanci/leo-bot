@@ -170,7 +170,8 @@ class Checks(Base):
         bad = tc.problems(change, "cos", self.team(), "acme", True, lambda b: "full", root=self.root)
         self.assertIn(tc.FRESH_THREAD, bad)
         for line in ("access: gtm | level: ask", "update: cmo | instructions: x",
-                     "update: cmo | instructions+: x"):
+                     "update: cmo | instructions+: x", "update: cmo | skills: market-sizing",
+                     "update: cmo | reports_to: ceo"):
             self.assertIn(tc.FRESH_THREAD, self.check(self.block(line), outside=True), line)
         for line in ("update: cmo | model: fast", "switch: support | on: no"):
             self.assertEqual(self.check(self.block(line), outside=True), [], line)
@@ -310,8 +311,27 @@ class ApplyUndo(Base):
         self.assertEqual((state.read_bytes(), eng.read_bytes()), before)
         self.assertEqual(self.hist(), [])
 
+    def test_create_card_starts_active(self):
+        self.run_card("create: data-analyst | name: DA", card="c:1")
+        state = json.loads((self.root / "projects" / "acme" / "team" / "state.json").read_text())
+        self.assertTrue(state["active"].get("data-analyst"))
+        self.assertTrue(bots.team(self.root, "acme", {}).bots["data-analyst"].active)
+        self.assertIsNone(tc.undo("c:1", self.root))
+        self.assertFalse((self.root / "team" / "bots" / "data-analyst.md").exists())
+
     def test_empty_card_refused(self):
         self.assertIsInstance(self.run_card("switch: social | on: no", card=""), str)
+
+    def test_undo_malformed_row_refused_not_crashed(self):
+        # Owner-write history rows are shaped {"op","target","after"}, with no "file"/"key": if one
+        # ever reached undo() (e.g. a stale card id), it must refuse cleanly, never raise.
+        bot_store.record("owner", [{"op": "create", "target": "data-analyst", "after": {}}], self.root)
+        self.assertEqual(tc.undo("owner", self.root), "Cannot undo: the history for this change is malformed.")
+
+    def test_undo_rejects_path_traversal_in_history_file(self):
+        bot_store.record("c:2", [{"op": "switch", "target": "cmo", "file": "../../etc/passwd",
+                                  "key": "active:cmo", "before": True, "after": False}], self.root)
+        self.assertEqual(tc.undo("c:2", self.root), "Cannot undo: the history for this change is malformed.")
 
     def test_undo_same_key_twice(self):
         self.run_card("update: cmo | model: fast", "update: cmo | model: strong", card="c:1")

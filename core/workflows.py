@@ -378,11 +378,26 @@ def objection(text):
     return None
 
 
+def _unquoted_lines(text):
+    """`text`'s lines, dropping markdown blockquotes and fenced code blocks: a checker quoting
+    another reply at the end must not hand that quoted text the final, deciding verdict line."""
+    out, fenced = [], False
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or stripped.startswith(">"):
+            continue
+        out.append(line)
+    return out
+
+
 def verdict(text):
     """(state, notes) from a checker's last verdict line: "pass", "weak" with what is missing, or "ask"
     with the one question only the owner can answer. No verdict line counts as weak: the checker
     defaults to rejecting."""
-    for line in reversed((text or "").splitlines()):  # the last verdict line wins: earlier ones may quote
+    for line in reversed(_unquoted_lines(text)):  # the last verdict line wins: earlier ones may quote
         line = line.strip().strip("*`").strip()
         if _PASS_RE.match(line):
             return "pass", ""
@@ -399,7 +414,7 @@ def verdict(text):
 
 def maker_question(text):
     """The question in a maker reply's last line `ASK: <q>`, or None."""
-    lines = [x for x in (text or "").splitlines() if x.strip()]
+    lines = [x for x in _unquoted_lines(text) if x.strip()]
     if not lines:
         return None
     m = _ASK_RE.match(lines[-1].strip().lstrip("-> ").strip("*`_ ").strip())

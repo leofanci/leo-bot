@@ -49,7 +49,9 @@ def _csv(value):
 def _skill_list(value):
     if isinstance(value, str):
         value = value.split(",")
-    return [s.strip() for s in value or [] if str(s).strip()]
+    elif not isinstance(value, (list, tuple)):
+        value = []
+    return [str(s).strip() for s in value if str(s).strip()]
 
 
 def _workflow_names(root):

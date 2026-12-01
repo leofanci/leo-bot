@@ -136,7 +136,7 @@ A bot cannot change the team by itself. The team files are owner-only. A bot can
 
 - Only @cos changes other bots or channels. A bot may change only its own name, icon, title, role text and model.
 - A change never gives a bot more access than the proposing bot has. New bots start at the Ask level.
-- After outside content in a thread, a card may not raise access, create a bot or change role text. The owner starts a fresh thread.
+- After outside content in a thread, a card may not raise access, create a bot, change role text, move a skill to another bot, or change who a bot reports to. The owner starts a fresh thread.
 - Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
 
 ## Where data goes

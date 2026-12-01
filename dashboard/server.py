@@ -2303,7 +2303,7 @@ def _bots_owner_write(path, body):
         shipped = bots.shipped_defs().get(bot_id)
         if shipped:  # a value equal to the shipped one drops its overlay key: overlays hold real differences only
             same = lambda k, v: (sorted(bot_store._skill_list(v)) == sorted(shipped.skills) if k == "skills"
-                                 else (v or "").strip() == (getattr(shipped, k, "") or "").strip())
+                                 else str(v or "").strip() == (getattr(shipped, k, "") or "").strip())
             fields = {k: (None if k in bot_store.FIELDS and v is not None and same(k, v) else v)
                       for k, v in fields.items()}
         moved = []
@@ -2919,7 +2919,11 @@ def _team_card_action(verb, chat, msg):
             if card is not None and status != "applied":
                 return 409, {"error": TEAM_DONE.get(status) if status in ("rejected", "undone") else TEAM_NOT_APPLIED}
             # A thread deleted since still undoes from the history (the Team screen's Undo).
-            why = team_changes.undo((card or {}).get("card") or f"{chat}:{msg}", ROOT)
+            try:
+                why = team_changes.undo((card or {}).get("card") or f"{chat}:{msg}", ROOT)
+            except Exception:
+                traceback.print_exc()
+                return 409, {"error": "Not undone: the history for this change is malformed."}
             if why is not None and not why.startswith("Undone"):
                 return 409, {"error": why}
             card = _set_team(chat, msg, status="undone", **({"note": why} if why else {})) if card else None
