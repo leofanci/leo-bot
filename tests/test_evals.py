@@ -266,6 +266,28 @@ class Compare(unittest.TestCase):
         got = compare.drive(lambda p: [{"error": "internal error"}], {"messages": []})
         self.assertEqual((got["status"], got["ticks"]), ("failed", 0))
 
+    def test_drive_answers_an_open_question_then_continues(self):
+        # A step paused on a clarifying question: no owner here, so it gets a generic go-ahead
+        # instead of stopping the run with nothing to judge.
+        sent = []
+        replies = [[{"chat_id": "c1"}, {"workflow": {"chat": "c1", "next": False, "status": "paused",
+                                                     "asked": "Which city?", "label": "",
+                                                     "why": "Step 1 asks you: Which city?"}}],
+                   [{"workflow": {"chat": "c1", "next": True, "status": "running", "label": "@gtm Step 1",
+                                  "why": ""}}],
+                   [{"workflow": {"chat": "c1", "next": False, "status": "paused", "label": "",
+                                  "why": "Waiting for your approval."}}]]
+
+        def post(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+        got = compare.drive(post, {"messages": [{"role": "user", "content": "/x go"}], "room_id": "acme/general"})
+        self.assertEqual(got, {"chat": "c1", "status": "paused", "why": "Waiting for your approval.", "ticks": 2})
+        self.assertNotIn("workflow", sent[1])
+        self.assertNotIn("approval", sent[1])
+        self.assertEqual(sent[1]["messages"][0]["content"], compare.AUTO_ANSWER)
+        self.assertEqual((sent[1]["chat_id"], sent[1]["room_id"]), ("c1", "acme/general"))
+
     def test_drive_approves_a_step_card_while_steps_remain(self):
         # The owner approves a middle step's save card and the run goes on; the last step's card ends it.
         sent = []

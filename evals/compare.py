@@ -39,6 +39,8 @@ OPTIONAL = {"baseline"}  # needs `workflow`
 ARMS = ("workflow", "single")
 RIVALS = ("single", "baseline")  # each judged against the workflow
 APPROVED = "Yes, approved."  # what the browser sends for Approve on a card
+# A step's open question, answered generically: no real owner is here to ask.
+AUTO_ANSWER = "Use your best judgment and a reasonable assumption; proceed."
 OWN_ANSWER = "Answer this yourself in this reply, with no plan."
 DRAFTED_INSTEAD = "Drafted a plan instead of answering."
 TICKS_PER_STEP = 6  # a plan step can take a stage, consults, a check, a revise, a recheck and a save card
@@ -145,6 +147,8 @@ def arm_order(case, with_plan=False):
 def drive(post, first, limit=12):
     """Send `first`, then the browser's next ticks while the run says next, at most `limit`. A middle
     step's save card is approved as the owner would (the run goes on); the last step's card ends it.
+    A step paused on an open question is answered with a generic go-ahead (AUTO_ANSWER): there is no
+    real owner here to ask, and leaving it unanswered would stop the run with nothing to judge.
     `post(payload)` returns the turn's events. Returns {"chat", "status", "why", "ticks"}, plus the
     run's "step" and "total" when the server reports them."""
     events, ticks, chat, status, why, at = post(first), 0, first.get("chat_id"), "failed", "", {}
@@ -161,12 +165,15 @@ def drive(post, first, limit=12):
         middle_card = (wf.get("phase") == "approve" and status == "paused"
                        and isinstance(wf.get("step"), int) and isinstance(wf.get("total"), int)
                        and wf["step"] < wf["total"])
-        if not (wf.get("next") or middle_card) or ticks >= limit:
+        asked = status == "paused" and bool(wf.get("asked"))
+        if not (wf.get("next") or middle_card or asked) or ticks >= limit:
             break
         ticks += 1
         if middle_card:
             events = post({**base, "messages": [{"role": "user", "content": APPROVED}], "chat_id": chat,
                            "approval": "approved"})
+        elif asked:
+            events = post({**base, "messages": [{"role": "user", "content": AUTO_ANSWER}], "chat_id": chat})
         else:
             events = post({**base, "messages": [{"role": "user", "content": wf.get("label") or "Continue"}],
                            "chat_id": chat, "workflow": "next"})
