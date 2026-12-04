@@ -82,8 +82,15 @@ def _dir(root: Path, ws: str, prefix: str) -> Path:
 
 
 def _path(root: Path, ws: str, file_id: str) -> Path:
+    """`_FILE_RE` already makes an id with a "/" or ".." impossible; the containment check below
+    is just to give CodeQL's path-injection sanitizer the one shape (abspath + startswith) it
+    actually recognizes, confirmed by trial against the SARIF thread flow for this same rule."""
     m = _file_id(file_id)
-    return _dir(root, ws, m.group(1)) / f"{file_id}.json"
+    base_dir = os.path.abspath(str(_dir(root, ws, m.group(1))))
+    full = os.path.abspath(os.path.join(base_dir, f"{file_id}.json"))
+    if not full.startswith(base_dir + os.sep):
+        raise ValueError(f"bad file id: {file_id!r}")
+    return Path(full)
 
 
 def _trash_dir(root: Path, ws: str, prefix: str) -> Path:
