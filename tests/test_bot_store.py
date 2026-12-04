@@ -176,6 +176,17 @@ class Store(unittest.TestCase):
         with self.assertRaises(ValueError):
             bot_store.delete("cmo", self.root, [])
 
+    def test_path_traversal_id_refused_everywhere(self):
+        evil = "../../../../tmp/evil"
+        for call in (lambda: bot_store.create(evil, {}, self.root),
+                     lambda: bot_store.update(evil, {"name": "x"}, self.root),
+                     lambda: bot_store.reset(evil, self.root),
+                     lambda: bot_store.delete(evil, self.root, []),
+                     lambda: bot_store.duplicate(evil, "fresh", self.root),
+                     lambda: bot_store.duplicate("cmo", evil, self.root)):
+            with self.assertRaises(ValueError):
+                call()
+
     def test_delete_cleans_memory_settings_and_channels(self):
         proj = self.root / "projects" / "acme"
         proj.mkdir(parents=True)
