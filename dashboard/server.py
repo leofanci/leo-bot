@@ -128,6 +128,7 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_TOTAL_BYTES = 256 * 1024 * 1024  # all pasted images of one server run
 MAX_WS_PAYLOAD = 1024 * 1024
 UPLOAD_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "gif", "webp"})
+UPLOAD_SUFFIX = {e: f".{e}" for e in UPLOAD_EXTENSIONS}  # a literal per ext, not the checked string itself
 VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
@@ -6516,7 +6517,7 @@ class Handler(BaseHTTPRequestHandler):
                 if _dir_bytes(upload_dir()) + len(data) > MAX_UPLOAD_TOTAL_BYTES:
                     raise ValueError("too many uploads this session; restart Leo Bot to clear them")
                 up_ws = _known_ws(body.get("ws"), db.tree()) or bots.HQ
-                fd, fpath = tempfile.mkstemp(suffix=f".{ext}", prefix="workspace_img_",
+                fd, fpath = tempfile.mkstemp(suffix=UPLOAD_SUFFIX[ext], prefix="workspace_img_",
                                              dir=upload_dir(up_ws))
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
