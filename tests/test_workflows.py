@@ -248,12 +248,12 @@ class Runs(unittest.TestCase):
         self.assertIn("still none", run["why"])
 
     def test_checker_without_verdict_is_weak(self):
-        self.assertEqual(workflows.verdict("PASS"), (True, ""))
-        self.assertEqual(workflows.verdict("ok\nPASS - good"), (True, ""))
-        self.assertEqual(workflows.verdict("WEAK: thin"), (False, "thin"))
-        self.assertFalse(workflows.verdict("Looks great!")[0])
-        self.assertFalse(workflows.verdict("")[0])
-        self.assertFalse(workflows.verdict("PASSABLE")[0])
+        self.assertEqual(workflows.verdict("PASS"), ("pass", ""))
+        self.assertEqual(workflows.verdict("ok\nPASS - good"), ("pass", ""))
+        self.assertEqual(workflows.verdict("WEAK: thin"), ("weak", "thin"))
+        self.assertEqual(workflows.verdict("Looks great!")[0], "weak")
+        self.assertEqual(workflows.verdict("")[0], "weak")
+        self.assertEqual(workflows.verdict("PASSABLE")[0], "weak")
         run = workflows.advance(CHECKED, self.run_of(CHECKED), out(), 0)
         run = workflows.advance(CHECKED, run, out(replies=[("product", "Great work")]), 0)
         self.assertEqual((run["phase"], run["retried"]), ("stage", True))
@@ -513,6 +513,125 @@ class TeamSteps(unittest.TestCase):
         self.assertEqual((got["status"], got["why"]), ("paused", "No step ran for 30 minutes."))
         self.assertEqual(run["status"], "running")
         self.assertEqual(workflows.idle(dict(run, status="paused", why="x"), 10 ** 10)["why"], "x")
+
+
+class ItemOneFixes(unittest.TestCase):
+    """Checkers ask instead of stalling; self-checkers in drafted plans become the maker's manager."""
+
+    def run_of(self, wf):
+        return workflows.new_run(wf, "an idea", "acme", "dm-self")
+
+    def team_with(self, off=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "projects" / "acme").mkdir(parents=True)
+            for b in off:
+                bots.set_active(b, False, root, "acme", VENTURE)
+            return bots.team(root, "acme", VENTURE)
+
+    def test_plan_self_checker_becomes_manager(self):
+        from core import plans
+        team = self.team_with()
+        self.assertEqual(team.manager("gtm"), "cmo")
+        wf = plans.parse("PLAN: T\nbrief: b\n1. bot: research | output: x\n"
+                         "2. bot: gtm | output: y | gate: approval | checker: gtm", team)
+        self.assertEqual((wf.steps[1].checker, wf.steps[1].fixed_checker), ("cmo", True))
+        self.assertFalse(wf.steps[0].fixed_checker)
+        self.assertIn("checker: cmo", wf.lines[1])
+        # The stored lines rebuild the same plan without the fix (of_run, Approve).
+        again = workflows.parse_lines(list(wf.lines), need_skill=False)
+        self.assertEqual(again[1].checker, "cmo")
+
+    def test_plan_self_checker_on_cos_becomes_none(self):
+        from core import plans
+        team = self.team_with()
+        wf = plans.parse("PLAN: T\nbrief: b\n1. bot: cos | output: y | checker: cos", team)
+        self.assertEqual((wf.steps[0].checker, wf.steps[0].fixed_checker), (None, True))
+        self.assertIn("checker: none", wf.lines[0])
+        self.assertIsNone(workflows.parse_lines(list(wf.lines), need_skill=False)[0].checker)
+        # A manager that is switched off checks nothing either.
+        off = self.team_with(off=("cmo",))
+        wf = plans.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: y | checker: gtm", off)
+        self.assertEqual((wf.steps[0].checker, wf.steps[0].fixed_checker), (None, True))
+        # A manager already consulted on the step is not also its checker.
+        wf = plans.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: y | checker: gtm | consult: cmo", team)
+        self.assertIsNone(wf.steps[0].checker)
+
+    def test_workflow_file_self_checker_still_refused(self):
+        from core import plans
+        with self.assertRaises(ValueError) as e:
+            workflows.parse(wf_text(["1. skill: launch-plan | bot: gtm | output: x | checker: gtm"]), "demo-flow")
+        self.assertIn("checker must be a different bot", str(e.exception))
+        with self.assertRaises(ValueError):  # no team, no fix: today's refusal
+            plans.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: y | checker: gtm")
+
+    def test_verdict_reads_ask(self):
+        self.assertEqual(workflows.verdict("PASS"), ("pass", ""))
+        self.assertEqual(workflows.verdict("WEAK: thin"), ("weak", "thin"))
+        self.assertEqual(workflows.verdict("Hmm.\n**ASK: Which city?**"), ("ask", "Which city?"))
+        self.assertEqual(workflows.verdict("Nothing here")[0], "weak")
+
+    def test_check_ask_pauses_without_retry(self):
+        wf = CHECKED
+        run_in_check = workflows.advance(wf, self.run_of(wf), out(replies=[("research", "x")]), 0)
+        self.assertEqual(run_in_check["phase"], "check")
+        run = workflows.advance(wf, run_in_check, {"replies": [("product", "ASK: Which city?")]}, 0)
+        self.assertEqual((run["status"], run["asked"], run["retried"]), ("paused", "Which city?", False))
+        self.assertEqual(run["phase"], "check")
+        self.assertIn("Which city?", run["why"])
+
+    def test_maker_ask_pauses_like_check(self):
+        run = workflows.advance(PLAIN, self.run_of(PLAIN), out(replies=[("product", "Draft.\nASK: Which market?")]), 0)
+        self.assertEqual((run["status"], run["asked"], run["retried"], run["phase"], run["step"]),
+                         ("paused", "Which market?", False, "stage", 0))
+        # ASK in the middle of the work is just text: the step goes on.
+        run = workflows.advance(PLAIN, self.run_of(PLAIN), out(replies=[("product", "ASK: x?\nThe verdict.")]), 0)
+        self.assertEqual((run["step"], run.get("asked") or ""), (1, ""))
+
+    def test_answer_goes_back_to_work_phase(self):
+        run = workflows.advance(CHECKED, self.run_of(CHECKED), out(), 0)
+        asked = workflows.advance(CHECKED, run, out(replies=[("product", "ASK: Which city?")]), 0)
+        got = workflows.answer(asked, "Lisbon")
+        self.assertEqual((got["status"], got["phase"], got["asked"], got["retried"]), ("running", "stage", "", False))
+        self.assertTrue(got["brief"].endswith('Owner\'s answer to "Which city?": Lisbon'))
+        self.assertEqual(asked["asked"], "Which city?")  # pure
+        # A maker that asked reruns its own phase.
+        made = workflows.advance(PLAIN, self.run_of(PLAIN), out(replies=[("product", "ASK: Which market?")]), 0)
+        self.assertEqual(workflows.answer(made, "EU")["phase"], "stage")
+
+    def test_answers_cap_the_brief_oldest_answer_first(self):
+        cap = 2 * workflows.BRIEF_MAX
+        run = dict(self.run_of(CHECKED), brief="B" * workflows.BRIEF_MAX)
+        for i in range(5):
+            run = workflows.answer(dict(run, asked=f"q{i}?", ask_phase="stage"), f"a{i} " + "x" * 900)
+        self.assertLessEqual(len(run["brief"]), cap)
+        self.assertTrue(run["brief"].startswith("B" * workflows.BRIEF_MAX))  # the original brief stays
+        self.assertIn('answer to "q4?"', run["brief"])  # the newest answer stays
+        self.assertNotIn('answer to "q0?"', run["brief"])  # the oldest went first
+        # One answer longer than the room left is cut to fit, the brief kept whole.
+        big = workflows.answer(dict(run, asked="q?", ask_phase="stage"), "y" * 5000)
+        self.assertLessEqual(len(big["brief"]), cap)
+        self.assertTrue(big["brief"].startswith("B" * workflows.BRIEF_MAX))
+
+    def test_last_verdict_line_wins(self):
+        self.assertEqual(workflows.verdict('The draft says:\n> ASK: which city?\nWEAK: no budget'),
+                         ("weak", "no budget"))
+        self.assertEqual(workflows.verdict("WEAK: thin at first\nOn reflection:\nPASS"), ("pass", ""))
+        self.assertEqual(workflows.verdict("PASS\nASK: Which city?"), ("ask", "Which city?"))
+
+    def test_quoted_pass_at_the_end_does_not_win(self):
+        # A checker quoting another reply at the end must not hand it the deciding line.
+        self.assertEqual(workflows.verdict("WEAK: thin\n> quoting the draft:\n> PASS"), ("weak", "thin"))
+        self.assertEqual(workflows.verdict("WEAK: thin\n```\nPASS\n```"), ("weak", "thin"))
+        self.assertEqual(workflows.maker_question("ASK: real question\n> PASS"), "real question")
+        self.assertEqual(workflows.maker_question("stuff\n> ASK: quoted?\nASK: real question"),
+                         "real question")
+
+    def test_continue_clears_the_question(self):
+        run = workflows.advance(CHECKED, self.run_of(CHECKED), out(), 0)
+        asked = workflows.advance(CHECKED, run, out(replies=[("product", "ASK: Which city?")]), 0)
+        again = workflows.resume(asked)
+        self.assertEqual((again["status"], again["phase"], again["asked"]), ("running", "check", ""))
 
 
 if __name__ == "__main__":

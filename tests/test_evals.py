@@ -31,6 +31,14 @@ class OfflineTurns(unittest.TestCase):
         cats = {c.get("category") for c, _ in self.results}
         self.assertTrue({"routing", "model", "gate", "apps", "shape", "memory"} <= cats)
 
+    def test_team_cases_pass(self):
+        team = [c for c in turns.load() if c.get("category") == "team"]
+        self.assertGreaterEqual(len(team), 7)
+        bad = [f"{c['id']}: {'; '.join(f)}" for c, f in turns.run_all(team) if f]
+        self.assertEqual(bad, [])
+        self.assertTrue(any(c["expect"].get("team_card") for c in team))
+        self.assertTrue(any(c["expect"].get("team_card") is False for c in team))
+
     def test_a_wrong_expectation_fails(self):
         case = {"id": "x", "msg": "what should I look at today?", "expect": {"bot": "cmo", "prompt_has": "zzz"}}
         fails = turns.check(case, turns.run(case))
@@ -257,6 +265,28 @@ class Compare(unittest.TestCase):
         self.assertEqual((got["ticks"], got["status"], len(sent)), (4, "running", 5))
         got = compare.drive(lambda p: [{"error": "internal error"}], {"messages": []})
         self.assertEqual((got["status"], got["ticks"]), ("failed", 0))
+
+    def test_drive_answers_an_open_question_then_continues(self):
+        # A step paused on a clarifying question: no owner here, so it gets a generic go-ahead
+        # instead of stopping the run with nothing to judge.
+        sent = []
+        replies = [[{"chat_id": "c1"}, {"workflow": {"chat": "c1", "next": False, "status": "paused",
+                                                     "asked": "Which city?", "label": "",
+                                                     "why": "Step 1 asks you: Which city?"}}],
+                   [{"workflow": {"chat": "c1", "next": True, "status": "running", "label": "@gtm Step 1",
+                                  "why": ""}}],
+                   [{"workflow": {"chat": "c1", "next": False, "status": "paused", "label": "",
+                                  "why": "Waiting for your approval."}}]]
+
+        def post(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+        got = compare.drive(post, {"messages": [{"role": "user", "content": "/x go"}], "room_id": "acme/general"})
+        self.assertEqual(got, {"chat": "c1", "status": "paused", "why": "Waiting for your approval.", "ticks": 2})
+        self.assertNotIn("workflow", sent[1])
+        self.assertNotIn("approval", sent[1])
+        self.assertEqual(sent[1]["messages"][0]["content"], compare.AUTO_ANSWER)
+        self.assertEqual((sent[1]["chat_id"], sent[1]["room_id"]), ("c1", "acme/general"))
 
     def test_drive_approves_a_step_card_while_steps_remain(self):
         # The owner approves a middle step's save card and the run goes on; the last step's card ends it.

@@ -121,6 +121,11 @@ def save_topic(ws, name, members, lead, root=bots.ROOT, *, replace=None, private
         raise ValueError("channel name: lowercase letters, digits, dashes (max 40)")
     if name in _RESERVED:
         raise ValueError(f"#{name} is already a channel")
+    with bots.TEAM_LOCK:
+        return _save_topic_locked(ws, name, members, lead, root, replace, private, people)
+
+
+def _save_topic_locked(ws, name, members, lead, root, replace, private, people):
     defs = bots.load_defs()
     members = [m for m in dict.fromkeys(members or []) if m in defs]
     if lead not in defs:
@@ -149,6 +154,11 @@ def save_topic(ws, name, members, lead, root=bots.ROOT, *, replace=None, private
 def forget_person(ws, pid, root=bots.ROOT):
     """Take a removed person off every private channel of `ws` in one write. No re-check of
     the channel's bots: a removal must never stop half way over a bot switched off since."""
+    with bots.TEAM_LOCK:
+        return _forget_person(ws, pid, root)
+
+
+def _forget_person(ws, pid, root):
     rows = _load_topics(ws, root)
     changed = False
     for r in rows:
@@ -161,11 +171,12 @@ def forget_person(ws, pid, root=bots.ROOT):
 
 
 def delete_topic(ws, name, root=bots.ROOT):
-    rows = _load_topics(ws, root)
-    keep = [r for r in rows if r["name"] != name]
-    if len(keep) == len(rows):
-        raise ValueError(f"unknown channel: #{name}")
-    _save_topics(ws, root, keep)
+    with bots.TEAM_LOCK:
+        rows = _load_topics(ws, root)
+        keep = [r for r in rows if r["name"] != name]
+        if len(keep) == len(rows):
+            raise ValueError(f"unknown channel: #{name}")
+        _save_topics(ws, root, keep)
 
 
 def room_of_chat(rec, room_ids, workspaces):

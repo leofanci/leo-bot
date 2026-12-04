@@ -11,7 +11,7 @@ Approve on the card starts the usual runner with these steps (dashboard/workflow
 """
 import re
 
-from core import workflows
+from core import bots, workflows
 
 BRIEF_MAX = 2000
 TITLE_MAX = 80
@@ -63,9 +63,25 @@ def extract(text):
     return clean, first
 
 
-def parse(block):
+def self_checker_fix(team, members=None):
+    """maker -> the bot that checks a drafted step whose checker is its own maker: the maker's
+    manager, or None when the maker is cos or the manager is switched off (or, in a topic channel,
+    not among `members`)."""
+    def fix(maker):
+        if maker == bots.ROOT_BOT:
+            return None
+        up = team.manager(maker)
+        b = team.get(up) if up else None
+        if not b or not b.active or up == maker or (members is not None and up not in members):
+            return None
+        return up
+    return fix
+
+
+def parse(block, team=None, members=None):
     """The plan as a Workflow (`plan=True`, steps parsed with `skill:` optional); ValueError with a
-    one-line reason when it does not hold up."""
+    one-line reason when it does not hold up. With a `team`, a step that names its own bot as
+    checker is corrected (see `self_checker_fix`) and its line rewritten; without one it is refused."""
     title, brief, lines = "", "", []
     for line in (block or "").splitlines():
         head, b, step = _HEAD_RE.match(line), _BRIEF_RE.match(line), workflows._STEP_LINE_RE.match(line)
@@ -79,5 +95,7 @@ def parse(block):
         raise ValueError("no title")
     if not brief:
         raise ValueError("no brief")
-    steps = workflows.parse_lines(lines, need_skill=False)
+    fix = self_checker_fix(team, members) if team is not None else None
+    steps = workflows.parse_lines(lines, need_skill=False, fix_self_checker=fix)
+    lines = [workflows.with_checker(line, s.checker) if s.fixed_checker else line for line, s in zip(lines, steps)]
     return workflows.Workflow(title[:TITLE_MAX], brief[:BRIEF_MAX], steps, "", plan=True, lines=tuple(lines))

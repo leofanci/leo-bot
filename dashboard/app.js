@@ -347,6 +347,7 @@ let STATE = {view:"calendar", project:null, section:null, profile:null, channelG
 let _TREE = [];
 let _POSTS = [];   // flat post index for @-mentions, refreshed in renderRail
 let _SKILLS = [];  // [{name, description}] for the manual skill picker (/ and +)
+let _BOT_WARN = [];  // skill clashes between custom bots (owner only)
 let _BOTS = [];    // team roster from /api/bots (@handle teammates that own skills)
 const botById = id => _BOTS.find(b => b.id === id);
 // Identity hues shared by bots, profiles and project tiles (--ui-id-<hue>-*).
@@ -2298,6 +2299,105 @@ async function renderTeam(){
         `<div class="ts-row"><span>${esc(d)}</span><span>${tsLine(v)}</span></div>`).join("")}</div>` : ""}
       ${lines}</details>`;
   };
+  // Owner edits of a bot: identity, role, reports-to, skills, reset / duplicate / delete, history.
+  const botEditHtml = b => {
+    const mine = new Set(b.skills);
+    const skills = _SKILLS.filter(x => x.kind !== "workflow" || mine.has(x.name));
+    return `<div class="td-sec bot-edit" data-edit="${esc(b.id)}"><h4>Identity and role</h4>
+      <div class="eng-choice"><label><span>Name</span> <input data-f="name" maxlength="60" value="${esc(b.name)}"></label></div>
+      <div class="eng-choice"><label><span>Icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label></div>
+      <div class="eng-choice"><label><span>Title</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
+      <div class="eng-choice"><label><span>Role</span> <textarea data-f="body" rows="5" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
+      ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
+        <option value="ceo"${b.reports_to === "ceo" ? " selected" : ""}>You (CEO)</option>
+        ${_BOTS.filter(x => x.id !== b.id && x.id !== "cos").map(x => `<option value="${esc(x.id)}"${b.reports_to === x.id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>`}
+      <div class="eng-choice"><label><span>Skills</span> <select data-f="skills" multiple size="6">
+        ${skills.map(x => `<option value="${esc(x.name)}"${mine.has(x.name) ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+        <small>A skill has one owner: ticking one another bot holds moves it here.</small></div>
+      <div class="rowc"><button class="go" data-edit-save>Save</button>
+        ${b.edited ? `<button class="more" data-edit-reset>Reset to shipped</button>` : ""}
+        <button class="more" data-edit-dup>Duplicate</button>
+        ${b.custom ? `<button class="more" data-edit-del>Delete</button>` : ""}</div>
+      <small class="edit-note" aria-live="polite">${b.edited ? "Edited from the shipped bot." : ""}</small>
+      <h4>History</h4><div class="hist-box"></div></div>`;
+  };
+  const botHistory = async (row, id) => {
+    const box = row.querySelector(".hist-box");
+    if (!box) return;
+    const rows = (await api(`/api/bots/history?bot=${encodeURIComponent(id)}`).catch(() => ({}))).history || [];
+    // A card a bot proposed ("<chat>:<msg>", never the owner's own edits) undoes from here too.
+    const cardRef = r => { const g = /^([0-9a-f-]+):(\d+)$/.exec(r.card || ""); return g ? { chat: g[1], msg: +g[2] } : null; };
+    const shown = rows.slice(-8).reverse();
+    box.innerHTML = shown.length ? shown.map((r, i) => {
+      const op = (r.ops || []).find(o => o.target === id) || {};
+      const undo = cardRef(r) && !r.undone ? ` <button class="link-btn" type="button" data-hist-undo="${i}">Undo</button>` : "";
+      return `<small>${esc((r.at || "").slice(0, 16).replace("T", " "))} · ${esc(op.op || "change")} · ${esc(r.card)}${r.undone ? " · undone" : ""}</small>${undo}`;
+    }).join("<br>") + `<small class="hist-note" aria-live="polite"></small>` : "<small>No changes yet.</small>";
+    box.querySelectorAll("[data-hist-undo]").forEach(b => b.onclick = async () => {
+      try {
+        const got = await jpost("/api/team-change/undo", cardRef(shown[+b.dataset.histUndo]));
+        _BOTS = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).bots || _BOTS;
+        renderRail().catch(() => {});
+        await botHistory(row, id);
+        if (got.note) box.querySelector(".hist-note").textContent = got.note;
+      } catch (e) { box.querySelector(".hist-note").textContent = "✗ " + e.message; }
+    });
+  };
+  const wireBotEdit = () => {
+    const box = $("#team-list");
+    const after = async d => { _BOTS = d.bots || _BOTS;
+      _BOT_WARN = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).warnings || []; draw(); renderRail().catch(() => {}); };
+    box.querySelectorAll(".bot-edit").forEach(sec => {
+      const id = sec.dataset.edit, note = sec.querySelector(".edit-note");
+      sec.querySelectorAll("[data-f]").forEach(el => {
+        el.dataset.init = JSON.stringify(el.multiple ? [...el.selectedOptions].map(o => o.value).sort() : el.value);
+      });
+      const act = async (verb, body, done) => {
+        try { const d = await jpost(`/api/bots/${id}/${verb}`, { ws: _WS, ...body }); done?.(d); after(d); }
+        catch (e) { note.textContent = "✗ " + e.message; }
+      };
+      sec.querySelector("[data-edit-save]").onclick = () => {
+        const fields = {};
+        sec.querySelectorAll("[data-f]").forEach(el => {
+          const v = el.multiple ? [...el.selectedOptions].map(o => o.value).sort() : el.value;
+          if (JSON.stringify(v) !== el.dataset.init) fields[el.dataset.f] = el.multiple ? [...el.selectedOptions].map(o => o.value) : v;
+        });
+        if (!Object.keys(fields).length) { note.textContent = "No changes"; return; }
+        act("edit", { fields }, d => {
+          const moved = (d.moved || []).map(m => `${m.skill} moved from @${m.from}${m.templates?.length ? `; templates that use it: ${m.templates.join(", ")}` : ""}`);
+          toast(moved.length ? "Saved ✓ " + moved.join(" | ") : "Saved ✓");
+        });
+      };
+      const reset = sec.querySelector("[data-edit-reset]");
+      if (reset) reset.onclick = () => act("reset", {}, () => toast("Reset to shipped ✓"));
+      sec.querySelector("[data-edit-dup]").onclick = () => {
+        const nid = (prompt("Id for the copy (lowercase letters, digits, dashes)") || "").trim();
+        if (nid) act("duplicate", { new_id: nid }, () => toast("Duplicated ✓"));
+      };
+      const del = sec.querySelector("[data-edit-del]");
+      if (del) del.onclick = () => {
+        const disarm = () => { del.classList.remove("armed"); del.textContent = "Delete"; };
+        if (!del.classList.contains("armed")) {
+          del.classList.add("armed"); del.textContent = "Click again to delete";
+          del.addEventListener("blur", disarm, { once: true });
+          setTimeout(disarm, 4000);
+          return;
+        }
+        act("delete", {}, () => { opened.delete(id); toast("Deleted ✓"); });
+      };
+    });
+    const add = $("#bot-new-go");
+    if (add) add.onclick = async () => {
+      const id = $("#bot-new-id").value.trim(), name = $("#bot-new-name").value.trim(), body = $("#bot-new-role").value.trim();
+      try { after(await jpost("/api/bots/new", { ws: _WS, id, name, body })); toast("Bot created ✓"); }
+      catch (e) { toast("✗ " + e.message); }
+    };
+  };
+  const newBotHtml = () => `<details class="team-spend"><summary>New bot</summary>
+      <div class="eng-choice"><label><span>Id</span> <input id="bot-new-id" maxlength="30" placeholder="data-analyst"></label></div>
+      <div class="eng-choice"><label><span>Name</span> <input id="bot-new-name" maxlength="60" placeholder="Data Analyst"></label></div>
+      <div class="eng-choice"><label><span>Role</span> <textarea id="bot-new-role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
+      <button class="go" id="bot-new-go">Create</button> <small>Starts switched on here, at the Ask access level, reporting to you.</small></details>`;
   const draw = () => {
     const wsApps = Object.keys(integ.picked?.[_WS] || {}).sort();  // apps with an account ticked here
     const appName = slug => integ.apps_meta?.[slug]?.name || slug;
@@ -2334,6 +2434,7 @@ async function renderTeam(){
             <label>Level <select data-brw-bot="${esc(b.id)}" data-brw-k="level">${browserOptionsHtml(brw.levels || ["off", "read", "write", "act"], browserLevelLabel, web.level)}</select></label>
             <label>Opens in <select data-brw-bot="${esc(b.id)}" data-brw-k="mode">${browserOptionsHtml(brw.modes || ["bot", "my_chrome"], browserModeLabel, web.mode)}</select></label></div>
             <small>${browserLevelHelp()}</small>${browserEngineNote(brw.engine, web)}</div>` : ""}
+          ${person ? "" : botEditHtml(b)}
           ${person ? "" : `<div class="td-sec"><h4>Memory</h4><div class="mem-box" hidden></div></div>`}
         </div>
       </div>`;
@@ -2348,12 +2449,14 @@ async function renderTeam(){
     const noApps = !person && integ.configured && (integ.connected || []).length && !wsApps.length
       ? `<div class="help">No app account is ticked for this workspace yet. Tick one in Settings, Integrations.</div>` : "";
     $("#team-list").innerHTML = peopleSection(pv, link) + noApps
+      + (person ? "" : newBotHtml() + (_BOT_WARN || []).map(w => `<div class="help">${esc(w)}</div>`).join(""))
       + `${!person && t.turns ? `<div class="team-total">${_WS === "hq" ? "All workspaces, last" : "Last"} ${costs.days} days: ${t.turns} ${t.turns === 1 ? "reply" : "replies"} · ${fmtUsage(t.tokens, t.cost)} (est.)</div>${spendDetails(costs)}` : ""}
         <div class="rowc">${on.map(onRow).join("")}</div>
         ${off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}${pv ? "</section>" : ""}
         ${person ? "" : jobsSection()}${person ? "" : chainSection()}`;
     wirePeople();
     wireChain();
+    wireBotEdit();
     $("#team-list").querySelectorAll("[data-bot-more]").forEach(btn => btn.onclick = () => {
       const row = btn.closest(".team-row"), detail = row.querySelector(".team-detail"), id = btn.dataset.botMore;
       const open = detail.hidden;
@@ -2362,10 +2465,11 @@ async function renderTeam(){
       open ? opened.add(id) : opened.delete(id);
       const mem = row.querySelector(".mem-box");
       if (mem && open && mem.hidden) toggleMemory(row, id);
+      if (open) botHistory(row, id);
     });
     // Details left open survive a redraw: refill their memory.
     $("#team-list").querySelectorAll(".team-row[data-bot]").forEach(row => {
-      if (opened.has(row.dataset.bot) && row.querySelector(".mem-box")) toggleMemory(row, row.dataset.bot);
+      if (opened.has(row.dataset.bot) && row.querySelector(".mem-box")) { toggleMemory(row, row.dataset.bot); botHistory(row, row.dataset.bot); }
     });
     wireBotSetup($("#team-list"), view => { eng = view; });
     $("#team-list").querySelectorAll("[data-grant-bot]").forEach(sel => sel.onchange = async () => {
@@ -2458,7 +2562,11 @@ async function renderTeam(){
       : `${_WS === "hq" ? "HQ's bots. People join project workspaces, never HQ." : "People you invited and this workspace's bots."} Tag a teammate with @handle in chat. A switched-off bot's skills go to its manager.`}</div><div id="team-list"></div>${person ? `<div id="team-runners"></div>` : ""}</div>`;
   if (person) drawRunners($("#team-runners"), stillOn);
   $("#team-list").addEventListener("error", e => { if (e.target.matches?.(".integ-logo img")) e.target.remove(); }, true);
-  if (!_BOTS.length) _BOTS = (await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}))).bots || [];
+  if (!person || !_BOTS.length) {
+    const r = await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}));
+    if (r.bots) _BOTS = r.bots;
+    _BOT_WARN = r.warnings || [];
+  }
   pv = _WS === "hq" ? null : await api(`/api/people?ws=${encodeURIComponent(_WS)}`).catch(() => null);
   if (!person) {
     costs = await api(`/api/costs?ws=${encodeURIComponent(_WS)}`).catch(() => costs);
@@ -6115,7 +6223,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     wfView = v && v.name && !["done", "stopped"].includes(v.status) ? v : null;
     wfBar.hidden = !wfView;
     if (!wfView) { wfBar.innerHTML = ""; return; }
-    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue") : `paused: ${wfView.why || "waiting"}`;
+    // A step that asked the owner a question: the next message in this thread is the answer.
+    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue")
+      : wfView.asked ? `asks: ${wfView.asked} (reply here to answer, or Continue without one)`
+      : `paused: ${wfView.why || "waiting"}`;
     wfBar.innerHTML = `<span class="wf-sum"><b>${wfView.plan ? "" : "/"}${esc(wfView.name)}</b> · step ${wfView.step} of ${wfView.total} · ${esc(state)}</span>
       <span class="wf-btns">${!busy ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
       <button class="btn sm" type="button" data-wf="stop">Stop workflow</button></span>`;
@@ -6600,6 +6711,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       main.appendChild(bar);
     }
     if (m.plan?.title) main.appendChild(planCard(div, m));
+    if (m.team?.title) main.appendChild(teamCard(div, m));
     if (m.approval && _APPROVALS.some(a => a.id === (m.approval.id || m.approval))) {
       const a = typeof m.approval === "object" ? m.approval : _APPROVALS.find(x => x.id === m.approval);
       const bar = document.createElement("div");
@@ -6633,7 +6745,11 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const p = m.plan, owner = !isPerson();
     const box = document.createElement("div");
     box.className = "approval-bar plan-card";   // not .app-card: renderAppCards clears those
-    const steps = (p.lines || []).map(l => `<li>${esc(planStepLine(l))}</li>`).join("");
+    // A step that named its own bot as checker was corrected by the server (core/plans.py).
+    const steps = (p.lines || []).map((l, i) => {
+      const fix = (p.fixed || [])[i];
+      return `<li>${esc(planStepLine(l))}${fix ? ` <small class="plan-fix">(${esc(fix)})</small>` : ""}</li>`;
+    }).join("");
     let foot = "";
     if (owner && p.status === "offered") {
       foot = `<div class="app-btns"><button class="btn sm primary" type="button" data-plan="approve">Approve</button>
@@ -6693,6 +6809,76 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     return box;
   }
 
+  // A bot's proposed team change (core/team_changes.py): per operation its before/after rows, the
+  // role-text diff (full text for a new bot), access raises and skill moves marked. Approve applies it
+  // once (the server reads the block from the saved message), Reject sends the bot your note, Undo
+  // restores what it set. The server works the rows out; this only draws them. Owner-only buttons.
+  function teamOpHtml(o){
+    const head = o.op === "channel" ? `#${o.target}` : `@${o.target}`;
+    const marks = (o.marks || []).map(x => `<span class="tag">${esc(x)}</span>`).join(" ");
+    const rows = (o.rows || []).map(r => `<div>${esc(r)}</div>`).join("");
+    const diff = o.diff?.length ? `<pre class="team-diff">${esc(o.diff.join("\n"))}</pre>` : "";
+    const full = o.full ? `<pre class="team-diff">${esc(o.full)}</pre>` : "";
+    const tpl = o.templates?.length ? `<small>Saved templates this move breaks: ${esc(o.templates.map(t => "/" + t).join(", "))}</small>` : "";
+    return `<li><b>${esc(o.op)} ${esc(head)}</b> ${marks}${rows}${diff}${full}${tpl}</li>`;
+  }
+  function teamCard(row, m){
+    const t = m.team, owner = !isPerson();
+    const box = document.createElement("div");
+    box.className = "approval-bar plan-card team-card";   // not .app-card: renderAppCards clears those
+    let foot = "";
+    if (owner && t.status === "offered") {
+      foot = `<div class="app-btns"><button class="btn sm primary" type="button" data-team="approve">Approve</button>
+        <button class="btn sm" type="button" data-team="reject">Reject</button></div>
+        <div class="app-edit" hidden><label>What should change? (optional)<input type="text" maxlength="500" data-team-note></label>
+        <div class="app-btns"><button class="btn sm" type="button" data-team="send-reject">Send</button></div></div>`;
+    } else if (t.status === "applied") {
+      foot = `<div class="app-result">Applied${owner ? ` · <button class="link-btn" type="button" data-team="undo">Undo</button>` : ""}</div>`;
+    } else if (t.status === "rejected") {
+      foot = `<div class="app-result">Rejected</div>`;
+    } else if (t.status === "undone") {
+      foot = `<div class="app-result">Undone${t.note ? `: ${esc(t.note)}` : ""}</div>`;
+    }
+    box.innerHTML = `<div class="app-card-h"><b>Team change: ${esc(t.title)}</b><small>${esc(t.why || "")}</small></div>
+      <ol class="plan-steps">${(t.lines || []).map(teamOpHtml).join("")}</ol>${foot}<div class="app-result" data-team-msg hidden></div>`;
+    const say = x => { const el = box.querySelector("[data-team-msg]"); el.textContent = x; el.hidden = !x; };
+    const ref = () => {
+      const i = Number(row.dataset.i);
+      if (!activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
+      return { chat: activeChatId, msg: i };
+    };
+    box.querySelectorAll("[data-team]").forEach(b => b.onclick = async () => {
+      const what = b.dataset.team;
+      if (busy) return busyNote();
+      if (what === "reject") { box.querySelector(".app-edit").hidden = false; box.querySelector("[data-team-note]").focus(); return; }
+      const r = ref();
+      if (!r) return;
+      try {
+        if (what === "send-reject") {
+          const got = await jpost("/api/team-change/reject", r);
+          t.status = "rejected"; decorateReply(row, m);
+          const note = box.querySelector("[data-team-note]")?.value.trim();
+          const handle = botById(got.bot)?.handle || got.bot;
+          send(`@${handle} ${note || "No team change: leave the team as it is."}`);
+        } else {
+          const got = await jpost(`/api/team-change/${what}`, r);
+          Object.assign(t, got.team || {}, got.team ? {} : { status: what === "approve" ? "applied" : "undone" });
+          decorateReply(row, m);
+          await refreshBots();
+        }
+      } catch (e) { say(e.message); }
+    });
+    return box;
+  }
+  // After a team change: the roster (names, on/off, skills) as the server now has it.
+  async function refreshBots(){
+    try {
+      const d = await api(`/api/bots?ws=${encodeURIComponent(_WS)}`);
+      if (d.bots) _BOTS = d.bots;
+      renderRail().catch(() => {});
+    } catch {}
+  }
+
   // One left-aligned row per message. Returns the body element (.b), which
   // streaming fills; the row is its closest(".msg").
   // Who wrote a user message: `by` = an invited person (none = the owner).
@@ -6747,7 +6933,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     row.querySelector(".msg-main").appendChild(box);
   }
   // Function declarations only (hoisted): showChat, defined above, calls these.
-  function rowHasBody(m){ return m.role === "user" || !!(m.content || m.approval || m.deliverables?.length || m.notices?.length || m.workflow_offer || m.plan); }
+  function rowHasBody(m){ return m.role === "user" || !!(m.content || m.approval || m.deliverables?.length || m.notices?.length || m.workflow_offer || m.plan || m.team); }
   function reactPicker(){   // built on first use; its row and anchor live on the function
     if (reactPicker.el) return reactPicker.el;
     const el = reactPicker.el = document.createElement("div");
@@ -6842,7 +7028,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   const REACT_LINE_RE = /^[ \t>*_-]*REACT[*_ \t]*:(?:[ \t,*_]|\p{Extended_Pictographic}|\p{Emoji_Component}|‍)+$/gimu;
   // core/plans.py: a PLAN block ends the reply, so everything from its head line on is hidden.
   const PLAN_BLOCK_RE = /^[ \t>#*_-]*PLAN[*_ \t]*:[\s\S]*$/m;
-  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").trimEnd();
+  // Only a TEAM block that ends the text (head, why/numbered lines, an optional closing fence), as the
+  // server cuts it (core/team_changes.extract): a TEAM line mid-reply stays visible.
+  const TEAM_BLOCK_RE = /(^|\n)(?:[ \t]*(?:```|~~~)[\w-]*[ \t]*\n)?[ \t>#*_-]*TEAM[*_ \t]*:[^\n]*(?:\n[ \t>*_-]*(?:[Ww][Hh][Yy][*_ \t]*:|\d)[^\n]*|\n[ \t]*)*(?:\n[ \t]*(?:```|~~~)[ \t]*)?\s*$/;
+  const hideMarkers = text => text.replace(APPROVAL_LINE_RE, "").replace(CONSULT_LINE_RE, "").replace(REACT_LINE_RE, "").replace(PLAN_BLOCK_RE, "").replace(TEAM_BLOCK_RE, "$1").trimEnd();
   const CONTINUATION_RE = /\b(yes|yep|yeah|ok|okay|sure|go ahead|save|commit|do it|approved|looks good|next tab|proceed|continue|save all)\b/i;
   const CTX_PORTFOLIO_KW = /\b(all posts|other posts|how many posts|list posts|what posts|calendar|timeline|projects?|profiles?|portfolio)\b/i;
 
@@ -7202,6 +7391,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
             if (obj.workflow) wfNext = obj.workflow;
             if (obj.workflow_live) paintWorkflow(obj.workflow_live);   // step under way: Stop workflow works now
             if (obj.plan) { const r = replyAt(obj.msg); r.meta.plan = obj.plan; r.bubble.closest(".msg").hidden = false; }
+            if (obj.team) { const r = replyAt(obj.msg); r.meta.team = obj.team; r.bubble.closest(".msg").hidden = false; }
             if (obj.approval) {
               const r = replyAt(obj.msg);
               _APPROVALS.unshift(obj.approval); r.meta.approval = obj.approval; r.bubble.closest(".msg").hidden = false;

@@ -14,6 +14,7 @@ import argparse
 import base64
 import dataclasses
 import binascii
+import difflib
 import fcntl
 import hashlib
 import hmac
@@ -48,14 +49,14 @@ import chat_store        # noqa: E402
 import self_chat         # noqa: E402
 import tokensave_bridge  # noqa: E402
 import deliverables      # noqa: E402
-from core import bots, datadir, general, memory, paths, updater, version  # noqa: E402
+from core import bot_store, bots, datadir, general, memory, paths, updater, version  # noqa: E402
 from core import rooms   # noqa: E402
 from core import folders  # noqa: E402
 from core import own_checks  # noqa: E402
 from core import action_log, approvals, destinations, halt, jobs, skill_loads  # noqa: E402
 from core import avatars, canvases  # noqa: E402
 from core import chain  # noqa: E402
-from core import plans, workflows  # noqa: E402
+from core import plans, team_changes, workflows  # noqa: E402
 from core import loop_templates  # noqa: E402
 from core import canvas_store  # noqa: E402
 from core import app_rules, browser, browser_engine, composio, integrations, people, ws_logos  # noqa: E402
@@ -1375,7 +1376,8 @@ def _teammate_prompt(team, bot_id, asked_by, question, lead_said, projects, proj
 
 def _followup_prompt(team, answers, ask=None):
     def clean(text):
-        text = _extract_consults(approvals.extract(text)[0], team)[0]
+        # A teammate's TEAM block never reaches the lead: it could copy it into its own reply.
+        text = _extract_consults(approvals.extract(team_changes.extract(text)[0])[0], team)[0]
         return _HANDOFF_RE.sub("", text).strip()
     lines = [f"@{team.get(b).handle} ({team.get(b).name}): {clean(text) or '(no answer)'}"
              for b, text in answers]
@@ -2273,6 +2275,67 @@ def _costs(ws, projects, days=30):
     return costs.summarize(ws, _spend_records(), {w["id"] for w in _workspaces(projects)}, days)
 
 
+def _owner_rows(team):
+    """Team rows for the owner: the shared rows plus each bot's role text (never sent to invited people)."""
+    return [{**row, "body": team.bots[row["id"]].body} for row in team.to_api()]
+
+
+def _bots_owner_write(path, body):
+    """Owner writes to the bot store (create, edit, reset, duplicate, delete), each recorded in
+    the history as card "owner". ValueError carries the refusal line (the route answers 400)."""
+    if body.get("ws") and not _known_ws(str(body["ws"]), db.tree()):
+        raise ValueError("unknown workspace")
+    ws, record = _resolve_workspace(body.get("ws"), db.tree())
+    if path == "/api/bots/new":
+        bot_id, verb = str(body.get("id") or ""), "new"
+    else:
+        bot_id, verb = path[len("/api/bots/"):].rsplit("/", 1)
+    out = {"ok": True, "id": bot_id}
+    if verb == "new":
+        fields = {k: body[k] for k in bot_store.FIELDS if k in body}
+        bot_store.create(bot_id, fields, ROOT)
+        bots.set_active(bot_id, True, ROOT, ws, record)
+        ops = [{"op": "create", "target": bot_id, "after": fields}]
+    elif verb == "edit":
+        fields = body.get("fields")
+        if not isinstance(fields, dict) or not fields:
+            raise ValueError("no fields to change")
+        shipped = bots.shipped_defs().get(bot_id)
+        if shipped:  # a value equal to the shipped one drops its overlay key: overlays hold real differences only
+            same = lambda k, v: (sorted(bot_store._skill_list(v)) == sorted(shipped.skills) if k == "skills"
+                                 else str(v or "").strip() == (getattr(shipped, k, "") or "").strip())
+            fields = {k: (None if k in bot_store.FIELDS and v is not None and same(k, v) else v)
+                      for k, v in fields.items()}
+        moved = []
+        if "skills" in fields:
+            team = bots.team(ROOT, ws, record)
+            mine = set(team.bots[bot_id].skills) if bot_id in team.bots else set()
+            for skill in bot_store._skill_list(fields["skills"]):
+                old = team.owner(skill)
+                if skill not in mine and old != bot_id and skill in team.skills_of(old):
+                    moved.append({"skill": skill, "from": old,
+                                  "templates": bot_store.templates_broken_by_move(skill, old, ROOT)})
+        before = bot_store.update(bot_id, fields, ROOT)
+        out.update(moved=moved, moved_from=moved[0]["from"] if moved else None,
+                   templates=moved[0]["templates"] if moved else [])
+        ops = [{"op": "edit", "target": bot_id, "before": before, "after": fields}]
+    elif verb == "reset":
+        bot_store.reset(bot_id, ROOT)
+        ops = [{"op": "reset", "target": bot_id}]
+    elif verb == "duplicate":
+        new_id = str(body.get("new_id") or "")
+        bot_store.duplicate(bot_id, new_id, ROOT)
+        bots.set_active(new_id, True, ROOT, ws, record)
+        out["id"] = new_id
+        ops = [{"op": "create", "target": new_id, "after": {"duplicate_of": bot_id}}]
+    else:
+        bot_store.delete(bot_id, ROOT, [w["id"] for w in _workspaces(db.tree())])
+        ops = [{"op": "delete", "target": bot_id}]
+    bot_store.record("owner", ops, ROOT)
+    out["bots"] = _owner_rows(bots.team(ROOT, ws, record))
+    return out
+
+
 def _known_ws(value, projects):
     """The workspace id from our own list that equals `value` (None if none):
     file paths are built from that, never from the request."""
@@ -2698,6 +2761,194 @@ def _jobs_view(ws):
         out.append({**jobs.view(j), "room": f"{jws}/dm-{j.get('bot')}",
                     "cost_7d": round(float((spent.get(j["id"]) or {}).get("cost") or 0), 6)})
     return {"ws": ws, "jobs": out}
+
+
+# -- team changes (core/team_changes.py) --------------------------------------------------- #
+# A TEAM block ending the turn's own bot's reply, on the owner's own private turn, becomes a card
+# on that message. Approve applies it once (the block is read back from the saved message), Undo
+# restores what the card set while nothing changed since.
+
+NEW_BOT_RULE = ("Before a create, ask up to three short questions (purpose, who it reports to, "
+                "what it may touch) unless already answered.\n")
+TEAM_RULE = (
+    "## Team changes\n"
+    "Only when the owner asks to change the team, end your reply with one block; nothing changes until "
+    "the owner approves the card.\n" + NEW_BOT_RULE +
+    "TEAM: <short title>\n"
+    "why: <one line>\n"
+    "1. create: <new-id> | name: <Name> | reports_to: <bot> | skills: <a, b> | "
+    "instructions: <role text>\n"
+    "2. update: <bot> | model: fast | instructions+: <added to its role text>\n"
+    "3. access: <bot> | level: ask\n"
+    "4. switch: <bot> | on: no\n"
+    "5. channel: t-<name> | lead: <bot> | members: <bot>, <bot>\n"
+    "update fields: name, icon, title, reports_to, skills, default_skill, model, engine, instructions, "
+    "instructions+.\n"
+    "One op per line, role text on one line; instructions: replaces it. model: auto/fast/strong. "
+    "access, model, engine take scope: every; access never above yours. At most "
+    f"{team_changes.MAX_OPS} operations and {team_changes.MAX_CREATE} new bots.")
+SETUP_RULE = (
+    "## Setup\n"
+    "This bot needs its setup, or the owner asked for it. Ask the owner a few short questions (what you "
+    "are for, who you report to, tone, what you may touch), then end your reply with a block for yourself, "
+    "one op on one line; the owner approves it on a card.\n"
+    "TEAM: <short title>\n"
+    "1. update: {bot} | name: <...> | title: <...> | model: auto, fast or strong | instructions: <role text>")
+SELF_RULE = (
+    "## Changing yourself\n"
+    "Only when the owner asks you to change yourself, end your reply with this block, listing only "
+    "the fields that change; the owner approves it on a card.\n"
+    "TEAM: <short title>\n"
+    "1. update: {bot} | name: <...> | icon: <...> | title: <...> | model: auto, fast or strong | "
+    "instructions+: <text added to your role text> (instructions: replaces it)")
+TEAM_NONE = "No team change here."
+TEAM_DONE = {"applied": "This team change was already applied.",
+             "rejected": "This team change was rejected.",
+             "undone": "This team change was undone."}
+TEAM_NOT_APPLIED = "This team change has not been applied."
+TEAM_GONE = "This thread's workspace no longer exists."
+TEAM_DIFF_MAX = 40  # role-text diff lines on a card
+_TEAM_CARD_LOCK = threading.Lock()  # one Approve, Reject or Undo at a time: a card works once
+
+
+def _team_value(value):
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(value)
+    return str(value) if value not in (None, "") else "(none)"
+
+
+def _team_row(key, before, after, new=False):
+    return f"{key}: {_team_value(after)}" if new else f"{key}: {_team_value(before)} → {_team_value(after)}"
+
+
+def _team_card_lines(change, team, ws):
+    """What each operation changes, for the card: before/after rows, the role-text diff (the full
+    text for a new bot), marks for access raises and skill moves, and the saved templates a move
+    breaks. Worked out when the card is made, so the browser only draws it."""
+    cfg = engine_config.load(ROOT)
+
+    def setting(table, op):
+        rows = cfg.get(table) or {}
+        every = rows.get(f"{engine_config.EVERY}/{op.target}")
+        return every if op.fields.get("scope") == "every" else (rows.get(f"{ws}/{op.target}") or every)
+
+    out = []
+    for op in change.ops:
+        f, row = op.fields, {"op": op.kind, "target": op.target, "rows": [], "marks": [], "diff": [],
+                             "full": "", "templates": []}
+        old = team.get(op.target) if op.kind != "create" else None
+        new = op.kind == "create"
+        every = " (every workspace)" if f.get("scope") == "every" else ""
+        if op.kind in ("create", "update"):
+            for key in ("name", "icon", "title", "reports_to", "default_skill", "skills"):
+                if key in f:
+                    row["rows"].append(_team_row(key, getattr(old, key, None), f[key], new))
+            for skill in f.get("skills") or ():
+                holder = team.owner(skill)
+                if holder != op.target and skill in team.skills_of(holder) and not (old and skill in old.skills):
+                    row["marks"].append(f"moves /{skill} from @{holder}")
+                    row["templates"] += [t for t in bot_store.templates_broken_by_move(skill, holder, ROOT)
+                                         if t not in row["templates"]]
+            for key, table, unset in (("model", "models", "auto"), ("engine", "bots", "default")):
+                if key in f:
+                    row["rows"].append(_team_row(key + every, setting(table, op) or unset, f[key], new))
+            if "body" in f or "body_append" in f:
+                before = (old.body if old else "") or ""
+                after = f["body"] if "body" in f else (before.rstrip() + "\n\n" + f["body_append"]).strip()
+                if new:
+                    row["full"] = after
+                else:
+                    diff = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1))[2:]
+                    row["diff"] = diff[:TEAM_DIFF_MAX - 1] + ["…"] if len(diff) > TEAM_DIFF_MAX else diff
+        elif op.kind == "access":
+            before = setting("access", op) or "ask"
+            row["rows"].append(_team_row("access" + every, before, f.get("level")))
+            if (f.get("level") in engine_config.ACCESS and before in engine_config.ACCESS
+                    and engine_config.ACCESS.index(f["level"]) > engine_config.ACCESS.index(before)):
+                row["marks"].append("access raise")
+        elif op.kind == "switch":
+            row["rows"].append(_team_row("on", "yes" if old and old.active else "no", "yes" if f.get("on") else "no"))
+        elif op.kind == "channel":
+            room = rooms.get_room(f"{ws}/{op.target}", team, ROOT)
+            if room is None:
+                row["marks"].append("new channel")
+            for key in ("lead", "members"):
+                if key in f:
+                    row["rows"].append(_team_row(key, (room or {}).get(key), f[key], room is None))
+        out.append(row)
+    return out
+
+
+def _team_ref(chat, msg):
+    """(chat, msg) when both are well formed, else None."""
+    if not isinstance(chat, str) or not skill_loads._CHAT_RE.match(chat):
+        return None
+    if not isinstance(msg, int) or isinstance(msg, bool) or msg < 1:
+        return None
+    return chat, msg
+
+
+def _stored_team(chat, msg):
+    """(thread record, team card) on message `msg` of thread `chat`, or None."""
+    rec = chat_store.load(chat)
+    msgs = (rec or {}).get("messages") or []
+    m = msgs[msg] if msg < len(msgs) and isinstance(msgs[msg], dict) else None
+    card = m.get("team") if m and m.get("role") == "assistant" else None
+    return (rec, card) if isinstance(card, dict) else None
+
+
+def _set_team(chat, msg, **fields):
+    """Update the team card on a saved message in place (under the chat store's lock)."""
+    with chat_store.locked():
+        rec = chat_store.load(chat)
+        msgs = (rec or {}).get("messages") or []
+        if msg < len(msgs) and isinstance(msgs[msg].get("team"), dict):
+            msgs[msg]["team"].update(fields)
+            chat_store.save(rec)
+            return msgs[msg]["team"]
+    return None
+
+
+def _team_card_action(verb, chat, msg):
+    """The owner's Approve, Reject or Undo on the team card at (chat, msg): (http code, body)."""
+    with _TEAM_CARD_LOCK:
+        got = _stored_team(chat, msg)
+        rec, card = got if got else (None, None)
+        status = (card or {}).get("status")
+        if verb == "undo":
+            if card is not None and status != "applied":
+                return 409, {"error": TEAM_DONE.get(status) if status in ("rejected", "undone") else TEAM_NOT_APPLIED}
+            # A thread deleted since still undoes from the history (the Team screen's Undo).
+            try:
+                why = team_changes.undo((card or {}).get("card") or f"{chat}:{msg}", ROOT)
+            except Exception:
+                traceback.print_exc()
+                return 409, {"error": "Not undone: the history for this change is malformed."}
+            if why is not None and not why.startswith("Undone"):
+                return 409, {"error": why}
+            card = _set_team(chat, msg, status="undone", **({"note": why} if why else {})) if card else None
+            return 200, {"ok": True, "team": card, **({"note": why} if why else {})}
+        if card is None:
+            return 400, {"error": TEAM_NONE}
+        if status != "offered":
+            return 409, {"error": TEAM_DONE.get(status, TEAM_NONE)}
+        if verb == "reject":
+            card = _set_team(chat, msg, status="rejected")
+            return 200, {"ok": True, "bot": card.get("bot")}
+        try:
+            change = team_changes.parse(card.get("block") or "")
+        except ValueError as e:
+            return 409, {"error": team_changes.NOTICE.format(why=e)}
+        ws, record = _resolve_workspace(_chat_workspace(rec), db.tree())
+        if ws != (_chat_workspace(rec) or bots.HQ):
+            return 409, {"error": TEAM_GONE}
+        card_id = f"{chat}:{msg}"
+        done = team_changes.apply(change, str(card.get("bot") or ""), ws, ROOT,
+                                  bool(card.get("outside")) or bool(rec.get("outside")),
+                                  lambda b: engine_config.access(ws, b, ROOT), card=card_id, project=record)
+        if isinstance(done, str):
+            return 409, {"error": done}
+        return 200, {"ok": True, "team": _set_team(chat, msg, status="applied", card=card_id)}
 
 
 def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice):
@@ -4124,6 +4375,17 @@ class Handler(BaseHTTPRequestHandler):
             got = workflow_turns.save_plan(ROOT, ws, chat, msg, body.get("name"))
         return self._send(200, got) if isinstance(got, dict) else self._send(400, {"error": got})
 
+    def _team_change_post(self, path, body):
+        """Approve, Reject or Undo on a team card: owner only (an invited person never reaches here).
+        Approve reads the block from the saved message, never from the request."""
+        if not self._authorized(require_origin=True):
+            return self._send(403, {"error": "forbidden"})
+        ref = _team_ref(body.get("chat"), body.get("msg"))
+        if not ref:
+            return self._send(400, {"error": TEAM_NONE})
+        code, data = _team_card_action(path.rsplit("/", 1)[-1], *ref)
+        return self._send(code, data)
+
     def _sse_message(self, text):
         """A zero-model reply: one line in the thread, no model turn spent."""
         self.send_response(200)
@@ -4149,6 +4411,10 @@ class Handler(BaseHTTPRequestHandler):
             if plan_asked and not re.sub(r"@[\w-]+", "", user_msg).strip():
                 return self._sse_message(workflow_turns.PLAN_EMPTY)
 
+        setup_asked = False
+        if plan_turn and viewer.get("kind") == "owner" and isinstance(user_msg, str) and not plan_asked:
+            setup_msg, setup_asked = workflow_turns.slash_setup(user_msg)
+
         # Per-turn routing: explicit @bot or /skill tags; untagged turns load skills themselves.
         context = (body.get("context") or "").strip()
         projects = db.tree()
@@ -4158,6 +4424,10 @@ class Handler(BaseHTTPRequestHandler):
         team = bots.team(ROOT, ws, project_record)
         room = (rooms.get_room(str(body.get("room_id") or ""), team, ROOT)
                 or rooms.get_room(f"{ws}/general", team, ROOT))
+        if setup_asked and (room or {}).get("kind") == "dm":
+            user_msg = setup_msg  # /setup in a DM: the rest is the owner's request
+        else:
+            setup_asked = False
         # A company's rooms are bound to it; HQ (the holding) binds none.
         project_slug = ws if project_record else ""
         project_record = next(
@@ -4333,6 +4603,9 @@ class Handler(BaseHTTPRequestHandler):
                                                editing=bool(may_edit and edit_dirs))
             if plan_asked and route_[0] == route[0]:  # /plan: drafting the plan is the hard part
                 model, reason = chat_session.ESCALATED_MODEL, "plan"
+            # A workflow's check turn reads one reply and answers one line: the fast tier.
+            if wf_ctx and wf_ctx.get("kind") == "check" and route_[0] == route[0]:
+                model, reason = chat_session.CHAT_MODEL, "check-turn"
             # The owner pinned this bot's model (Team, Details; Settings, Bots): no tiering.
             pinned = engine_config.model(ws, bot_id, ROOT)
             if pinned:
@@ -4462,12 +4735,24 @@ class Handler(BaseHTTPRequestHandler):
                                  compaction.last_context(saved_rec, engine.id))
         if plan_turn:
             context = "\n\n".join(x for x in (context, workflow_turns.plan_rule(team, plan_asked, members)) if x)
+        # Team changes: the owner's own private turn only (never a job, a workflow step, an invited
+        # person, a thread they can read or a locked runner turn). cos may change the team, any other
+        # bot only itself. The rule rides on the lead's own prompt only, never a hop's.
+        team_turn = plan_turn and not job and not shared and not locked
+        lead_context = context
+        if team_turn:
+            rule = TEAM_RULE if bot_id == bots.ROOT_BOT else SELF_RULE.format(bot=bot_id)
+            lb = team.get(bot_id)
+            # A bot with no role text yet, or a DM that starts with /setup, asks its setup questions.
+            if lb and (not (lb.body or "").strip() or (setup_asked and bot_id == (room or {}).get("lead"))):
+                rule += "\n\n" + SETUP_RULE.format(bot=bot_id)
+            lead_context = "\n\n".join(x for x in (context, rule) if x)
         # /plan: the ask rides in the owner's own message too; the rule in the context alone let
         # a bot answer the request itself.
         asked_msg = f"{user_msg}\n\n{workflow_turns.PLAN_ASK_LINE}" if plan_asked else user_msg
         text = compose_turn_prompt(
             user_msg=(_speaker_note(person, ws) + asked_msg) if person else asked_msg,
-            context=context,
+            context=lead_context,
             skill=skill,
             session=sess,
             projects=projects,
@@ -4905,7 +5190,7 @@ class Handler(BaseHTTPRequestHandler):
                 last_i = max((i for e, i in thread_runs if e == eid), default=None)
                 lines = [] if last_i is not None else [chat_store.recap(saved_rec, eid)]
                 for m in msgs[(last_i + 1 if last_i is not None else 0):]:
-                    said = approvals.extract(_extract_reacts(m.get("content") or "")[0])[0].strip()
+                    said = approvals.extract(team_changes.extract(_extract_reacts(m.get("content") or "")[0])[0])[0].strip()
                     if said:
                         lines.append(f"@{team.get(m['bot']).handle} just replied: {said[:1500]}")
                 return [x for x in lines if x]
@@ -5065,6 +5350,39 @@ class Handler(BaseHTTPRequestHandler):
                     reacts.extend((m["bot"], e) for e in got)
             if reacts:
                 emit({"reactions": [{"emoji": e, "bot": b} for b, e in dict.fromkeys(reacts)]})
+            # A TEAM block is cut from every reply (before PLAN: it ends the reply); only the turn's own
+            # bot's first one, on the owner's private turn, becomes a card (or a notice when it does
+            # not hold up). Teammates, consulted bots, jobs, steps and shared threads: dropped.
+            carded = False
+            for i, m in enumerate(msgs):
+                clean, block = team_changes.extract(m["content"])
+                if block is None:
+                    continue
+                m["content"] = clean
+                emit({"clean": clean, "msg": i})
+                if carded or not team_turn or m["bot"] != bot_id or m.get("asked_by"):
+                    continue
+                carded = True
+                seen_outside = bool(turn.outside) or bool((saved_rec or {}).get("outside"))
+                try:
+                    change = team_changes.parse(block)
+                    bad = team_changes.problems(change, bot_id, team, ws, seen_outside,
+                                                lambda b: engine_config.access(ws, b, ROOT), root=ROOT)
+                except ValueError as e:
+                    change, bad = None, [str(e)]
+                if bad:
+                    note = team_changes.NOTICE.format(why="; ".join(bad[:3]))
+                    m.setdefault("notices", []).append(note)
+                    emit({"notice": note, "msg": i})
+                    continue
+                try:
+                    lines = _team_card_lines(change, team, ws)
+                except Exception:  # noqa: BLE001 - the card shows without its rows; the turn still saves
+                    traceback.print_exc()
+                    lines = []
+                m["team"] = {"title": change.title, "why": change.why, "block": block, "bot": bot_id,
+                             "status": "offered", "outside": seen_outside, "card": None, "lines": lines}
+                emit({"team": m["team"], "msg": i})
             # A PLAN block is cut from every reply; only the turn's own bot's first one, on a turn
             # that is not a workflow step, becomes a card (or a notice when it does not hold up).
             planned = False
@@ -5078,7 +5396,7 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 planned = True
                 try:
-                    wf = plans.parse(block)
+                    wf = plans.parse(block, team, members)  # a self-checker becomes the maker's manager
                     bad = workflow_turns.plan_problems(wf, team, members)
                 except ValueError as e:
                     bad = [str(e)]
@@ -5088,6 +5406,7 @@ class Handler(BaseHTTPRequestHandler):
                     emit({"notice": note, "msg": i})
                     continue
                 m["plan"] = {"title": wf.name, "brief": wf.description[:plans.BRIEF_MAX], "lines": list(wf.lines),
+                             "fixed": workflow_turns.plan_fixes(wf),
                              "bot": bot_id, "status": "offered", "run_chat": None, "outside": bool(turn.outside)}
                 emit({"plan": m["plan"], "msg": i})
             if job:  # the job's own bot says its stop condition holds; a consulted teammate never ends it
@@ -5217,6 +5536,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     for m in msgs:  # a stopped turn: no marker line is ever saved
                         m["content"], got = _extract_reacts(m["content"])
+                        m["content"] = team_changes.extract(m["content"])[0]
                         reacts.extend((m["bot"], e) for e in got)
                     head = msgs[0]
                     chat_store.record_turn(
@@ -5548,12 +5868,17 @@ class Handler(BaseHTTPRequestHandler):
                 team_scope = bool(record) and (qs.get("scope") or [""])[0] == "team"
                 text = bots.read_memory(bot_id, record and ws, ROOT, tail=0, shared=team_scope)
                 return self._send(200, {"ws": ws, "bot": bot_id, "lines": text.splitlines() if text else []})
+            if path == "/api/bots/history":
+                if not self._authorized():
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, {"history": bot_store.history(ROOT, (parse_qs(urlparse(self.path).query).get("bot") or [""])[0] or None)})
             if path in ("/api/bots", "/api/rooms"):
                 ws, record = _resolve_workspace(
                     (parse_qs(urlparse(self.path).query).get("ws") or [None])[0], db.tree())
                 team = bots.team(ROOT, ws, record)
                 if path == "/api/bots":
-                    return self._send(200, {"ws": ws, "bots": team.to_api()})
+                    return self._send(200, {"ws": ws, "bots": _owner_rows(team),
+                                            "warnings": bots.skill_clashes(bots.load_defs(data=ROOT))})
                 return self._send(200, {"ws": ws, "rooms": rooms.list_rooms(team, ws, ROOT)})
             if path == "/api/schemas":
                 return self._send(200, schemas_for_api())
@@ -6148,11 +6473,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if path in ("/api/rooms", "/api/rooms/delete"):
                 return self._rooms_post(path, body, OWNER)
+            if path == "/api/bots/new" or (path.startswith("/api/bots/") and path.rsplit("/", 1)[1] in (
+                    "edit", "reset", "delete", "duplicate")):
+                if not self._authorized(require_origin=True):
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, _bots_owner_write(path, body))
             if path.startswith("/api/bots/") and path.endswith("/active"):
                 bot_id = path[len("/api/bots/"):-len("/active")]
                 ws, record = _resolve_workspace(body.get("ws"), db.tree())
                 team = bots.set_active(bot_id, bool(body.get("active")), ROOT, ws, record)
-                return self._send(200, {"ws": ws, "bots": team.to_api()})
+                return self._send(200, {"ws": ws, "bots": _owner_rows(team)})
             if path in ("/api/workspace-logo", "/api/workspace-logo/remove"):
                 if not self._authorized(require_origin=True):
                     return self._send(403, {"error": "forbidden"})
@@ -6193,6 +6523,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"path": fpath})
             if path in ("/api/workflow/plan/reject", "/api/workflow/plan/save"):
                 return self._plan_post(path, body)
+            if path in ("/api/team-change/approve", "/api/team-change/reject", "/api/team-change/undo"):
+                return self._team_change_post(path, body)
             if path == "/api/workflow/stop":  # the run ends where it is; the thread stays
                 got = workflow_turns.stop(ROOT, body.get("chat") if isinstance(body.get("chat"), str) else "")
                 return self._send(200, got) if got else self._send(404, {"error": "no workflow in this thread"})

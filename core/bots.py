@@ -22,12 +22,14 @@ import json
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from core import paths
 
 ROOT = paths.DATA  # user data; bot definitions ship in paths.CODE
+TEAM_LOCK = threading.RLock()  # one team write at a time: bot files, on/off state, channel rows, history
 ROOT_BOT = "cos"
 CEO = "ceo"  # the user; top of the org chart, not a bot
 HQ = "hq"    # the holding's own workspace (CEO office); every other workspace is a project
@@ -51,6 +53,15 @@ class Bot:
     active: bool = True
     covering: list = field(default_factory=list)
     addon: bool = False
+    title: str = ""
+    custom: bool = False  # a full record in the data folder (team/bots/<id>.md with `custom: yes`)
+    edited: bool = False  # a shipped bot with an overlay in the data folder
+    data_skills: bool = False  # its skills come from the data folder, so they beat a shipped card's
+
+
+BOTS_DIR = "team/bots"  # under the data root: custom bots and overlays of shipped bots
+# Ids a custom bot never takes (skill and workflow names are checked on top of these).
+RESERVED_IDS = frozenset({CEO, HQ, ROOT_BOT, "all", "everyone", "here", "plan", "setup"})
 
 
 def _parse(text):
@@ -66,25 +77,131 @@ def _parse(text):
     return fm, body
 
 
-def load_defs(root=paths.CODE):
-    """{id: Bot} from bots/*.md. Definitions ship with the code, so callers
-    pass a data root only for state/memory; defs default to the code folder."""
-    out = {}
-    for f in sorted((Path(root) / "bots").glob("*.md")):
-        fm, body = _parse(f.read_text(encoding="utf-8"))
-        skills = tuple(s.strip() for s in fm.get("skills", "").split(",") if s.strip())
+def _shipped(f):
+    fm, body = _parse(f.read_text(encoding="utf-8"))
+    skills = tuple(s.strip() for s in fm.get("skills", "").split(",") if s.strip())
+    return Bot(
+        id=f.stem,
+        name=fm.get("name", f.stem),
+        handle=fm.get("handle", f.stem),
+        icon=fm.get("icon", "●"),
+        reports_to=fm.get("reports_to", CEO),
+        skills=skills,
+        default_skill=fm.get("default_skill") or (skills[0] if skills else ""),
+        body=body,
+        addon=fm.get("addon", "").lower() in ("yes", "true"),
+        title=fm.get("title", ""),
+    )
+
+
+def _read_data_bot(f):
+    """(frontmatter, body) of a data-folder bot file, or None when unreadable or without frontmatter."""
+    try:
+        text = f.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not text.startswith("---") or "\x00" in text or len(text.split("---", 2)) < 3:
+        return None
+    return _parse(text)
+
+
+def _known_skills(fm, known):
+    return tuple(s for s in (x.strip() for x in fm.get("skills", "").split(",")) if s in known)
+
+
+def _reserved_ids():
+    from core import skill_loads, workflows
+    try:
+        wf = set(workflows.names())
+    except Exception:  # a broken saved workflow never blocks the team
+        wf = set()
+    return RESERVED_IDS | set(skill_loads.names()) | wf
+
+
+def load_defs(root=paths.CODE, data=None):
+    """{id: Bot}: shipped bots from `root`/bots/*.md (ship with the code), then the owner's data
+    folder `data` (default ROOT): team/bots/<id>.md overlays a shipped bot (only the keys present
+    replace; a non-empty body replaces the body) or, with `custom: yes`, is a custom bot.
+    A bot's handle is always its id."""
+    out = {f.stem: _shipped(f) for f in sorted((Path(root) / "bots").glob("*.md"))}
+    folder = Path(ROOT if data is None else data) / BOTS_DIR
+    files = sorted(folder.glob("*.md")) if folder.is_dir() else []
+    reserved = None
+    known_skills = None
+    for f in files:
+        got = _read_data_bot(f)
+        if got is None:
+            continue
+        fm, body = got
+        if f.stem in out:
+            b = out[f.stem]
+            b.edited = True
+            if "name" in fm:
+                b.name = fm["name"] or b.name
+            for key in ("icon", "reports_to", "title"):
+                if fm.get(key):
+                    setattr(b, key, fm[key])
+            if "addon" in fm:
+                b.addon = fm["addon"].lower() in ("yes", "true")
+            if "skills" in fm:
+                if known_skills is None:
+                    from core import skill_loads
+                    known_skills = set(skill_loads.names())
+                b.skills = _known_skills(fm, known_skills)
+                b.data_skills = bool(b.skills)
+                if b.default_skill not in b.skills:
+                    b.default_skill = b.skills[0] if b.skills else ""
+            if fm.get("default_skill") in b.skills:
+                b.default_skill = fm["default_skill"]
+            if body:
+                b.body = body
+            continue
+        if fm.get("custom", "").lower() not in ("yes", "true") or not _SLUG_RE.fullmatch(f.stem):
+            continue
+        reserved = _reserved_ids() if reserved is None else reserved
+        if f.stem in reserved:
+            continue
+        if known_skills is None:
+            from core import skill_loads
+            known_skills = set(skill_loads.names())
+        skills = _known_skills(fm, known_skills)
         out[f.stem] = Bot(
-            id=f.stem,
-            name=fm.get("name", f.stem),
-            handle=fm.get("handle", f.stem),
-            icon=fm.get("icon", "●"),
-            reports_to=fm.get("reports_to", CEO),
-            skills=skills,
-            default_skill=fm.get("default_skill") or (skills[0] if skills else ""),
-            body=body,
-            addon=fm.get("addon", "").lower() in ("yes", "true"),
+            id=f.stem, name=fm.get("name") or f.stem, handle=f.stem, icon=fm.get("icon") or "●",
+            reports_to=fm.get("reports_to") or CEO, skills=skills,
+            default_skill=fm.get("default_skill") if fm.get("default_skill") in skills
+            else (skills[0] if skills else ""),
+            body=body, addon=fm.get("addon", "").lower() in ("yes", "true"),
+            title=fm.get("title", ""), custom=True, data_skills=bool(skills),
         )
     return out
+
+
+def shipped_defs(root=paths.CODE):
+    """{id: Bot} of the shipped bots only: no overlays, no custom bots."""
+    return {f.stem: _shipped(f) for f in sorted((Path(root) / "bots").glob("*.md"))}
+
+
+def _holders(defs):
+    """{skill: bot id} the bot that holds each skill before roll-up: data bots first (lowest id
+    wins a clash), then shipped cards for skills still free."""
+    held = {}
+    for pool in (sorted(b.id for b in defs.values() if b.data_skills),
+                 sorted(b.id for b in defs.values() if not b.data_skills)):
+        for bid in pool:
+            for s in defs[bid].skills:
+                held.setdefault(s, bid)
+    return held
+
+
+def skill_clashes(defs):
+    """One line per skill two data bots both list; the lowest id wins."""
+    by = {}
+    for b in defs.values():
+        if b.data_skills:
+            for s in b.skills:
+                by.setdefault(s, []).append(b.id)
+    return [f"skill {s} is on {', '.join('@' + i for i in sorted(ids))}: @{min(ids)} keeps it"
+            for s, ids in sorted(by.items()) if len(ids) > 1]
 
 
 def ws_dir(ws=HQ, root=ROOT):
@@ -120,7 +237,7 @@ def default_active(project=None):
 def load_state(root=ROOT, ws=HQ, project=None):
     """{bot_id: on} for a workspace: saved choices over the smart defaults."""
     defaults = default_active(project)
-    state = {b: b in defaults for b in load_defs()}
+    state = {b: b in defaults for b in load_defs(data=root)}
     try:
         data = json.loads((ws_dir(ws, root) / "state.json").read_text())
         saved = data.get("active") if isinstance(data, dict) else None
@@ -139,13 +256,14 @@ def _atomic_write(path, text):
 
 
 def set_active(bot_id, active, root=ROOT, ws=HQ, project=None):
-    if bot_id not in load_defs():
+    if bot_id not in load_defs(data=root):
         raise ValueError(f"unknown bot: {bot_id}")
     if bot_id == ROOT_BOT and not active:
         raise ValueError("Chief of Staff is always on (other bots roll up to it)")
-    state = load_state(root, ws, project)
-    state[bot_id] = bool(active)
-    _atomic_write(ws_dir(ws, root) / "state.json", json.dumps({"active": state}, indent=2) + "\n")
+    with TEAM_LOCK:
+        state = load_state(root, ws, project)
+        state[bot_id] = bool(active)
+        _atomic_write(ws_dir(ws, root) / "state.json", json.dumps({"active": state}, indent=2) + "\n")
     return team(root, ws, project)
 
 
@@ -155,15 +273,20 @@ class Team:
         for b in defs.values():
             b.active = b.id == ROOT_BOT or state.get(b.id, True)
         self._owner = {}
-        for b in defs.values():
+        self._held = _holders(defs)
+        for s, bid in self._held.items():
+            b = defs[bid]
             if b.addon and not b.active:  # off add-on: no menu carries its skills (owner() → cos)
                 continue
-            for s in b.skills:
-                self._owner[s] = self._roll_up(b.id)
+            self._owner[s] = self._roll_up(bid)
         for b in defs.values():
             b.covering = [o.id for o in defs.values()
-                          if not o.active and not o.addon and o.skills
+                          if not o.active and not o.addon and self._own(o)
                           and self._roll_up(o.id) == b.id]
+
+    def _own(self, b):
+        """The skills on b's card that b actually holds (a data bot may have taken some)."""
+        return [s for s in b.skills if self._held.get(s) == b.id]
 
     def manager(self, bot_id):
         b = self.bots.get(bot_id)
@@ -195,14 +318,14 @@ class Team:
 
     def hidden_skills(self):
         """Skills of switched-off add-on bots: on no card, matched by no wording."""
-        return frozenset(s for b in self.bots.values() if b.addon and not b.active for s in b.skills)
+        return frozenset(s for b in self.bots.values() if b.addon and not b.active for s in self._own(b))
 
     def skills_of(self, bot_id):
         """Effective skills: own first, then those covered for switched-off reports."""
         b = self.bots.get(bot_id)
         if not b or not b.active:
             return []
-        own = [s for s in b.skills]
+        own = self._own(b)
         extra = [s for s, o in self._owner.items() if o == bot_id and s not in own]
         return own + extra
 
@@ -231,7 +354,8 @@ class Team:
             "active": b.active, "locked": b.id == ROOT_BOT,
             "skills": list(b.skills), "effective_skills": self.skills_of(b.id),
             "covering": b.covering, "default_skill": b.default_skill,
-            "about": b.body.split("\n", 1)[0],
+            "about": b.title or b.body.split("\n", 1)[0],
+            "title": b.title, "custom": b.custom, "edited": b.edited,
             "recommended": b.id in getattr(self, "recommended", ()),
         } for b in self.ordered()]
 
@@ -258,7 +382,7 @@ class Team:
 def team(root=ROOT, ws=HQ, project=None):
     """One workspace's team: on/off read from data `root` (smart defaults
     from the `project` record until the user changes them)."""
-    t = Team(load_defs(), load_state(root, ws, project))
+    t = Team(load_defs(data=root), load_state(root, ws, project))
     t.ws = ws or HQ
     t.recommended = default_active(project)
     return t
@@ -295,7 +419,7 @@ def set_instructions(scope, text, root=ROOT):
     """Save one scope's text ("" clears it). `scope` = "*/bot" or "slug/bot"; the caller checks
     the workspace exists."""
     ws, sep, bot_id = str(scope or "").partition("/")
-    if not sep or bot_id not in load_defs() or not (ws == EVERY or _SLUG_RE.fullmatch(ws)):
+    if not sep or bot_id not in load_defs(data=root) or not (ws == EVERY or _SLUG_RE.fullmatch(ws)):
         raise ValueError("unknown workspace or bot")
     text = str(text or "").replace("\r\n", "\n").strip()
     if len(text) > INSTRUCTIONS_MAX:

@@ -28,7 +28,7 @@ _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SAVED_DIR = paths.DATA / "team" / "workflows"  # templates saved from a plan; never skills/ (updates replace it)
-RESERVED = frozenset({"plan"})  # /plan asks a bot for a plan
+RESERVED = frozenset({"plan", "setup"})  # /plan asks a bot for a plan, /setup for its setup questions
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,7 @@ class Step:
     consult: tuple = ()  # bots that advise on the draft, in order, before the maker revises
     team: bool = False   # the step's bot picks its consultants itself; `consult` is then a hint
     debate: int = 0      # rounds in which consultants AGREE or OBJECT to the revised output
+    fixed_checker: bool = False  # a drafted plan named the maker as its own checker: corrected
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,7 @@ def _is_workflow_file(name):
 NO_CHECKER = ("none", "no", "-", "n/a")
 
 
-def _parse_step(n, line, need_skill=True):
+def _parse_step(n, line, need_skill=True, fix_self_checker=None):
     fields = {}
     for part in line.split("|"):
         k, sep, v = part.partition(":")
@@ -110,8 +111,12 @@ def _parse_step(n, line, need_skill=True):
     checker = (fields.get("checker") or "").lower().lstrip("@") or None
     if checker in NO_CHECKER:  # a drafted plan's way of saying nobody checks this step
         checker = None
+    fixed = False
     if checker == bot:
-        raise ValueError(f"step {n}: the checker must be a different bot from the maker")
+        if fix_self_checker is None:
+            raise ValueError(f"step {n}: the checker must be a different bot from the maker")
+        checker, fixed = fix_self_checker(bot), True
+        checker = None if checker in (None, "", bot) else checker
     consult = tuple(c.strip().lower().lstrip("@") for c in fields.get("consult", "").split(","))
     consult = () if consult == ("",) else consult
     if any(not c for c in consult):
@@ -120,6 +125,8 @@ def _parse_step(n, line, need_skill=True):
         raise ValueError(f"step {n}: consult names more than {MAX_CONSULTS} bots")
     if len(set(consult)) != len(consult):
         raise ValueError(f"step {n}: consult names a bot twice")
+    if fixed and checker in consult:  # a consultant never also checks the step it advised on
+        checker = None
     if bot in consult or (checker and checker in consult):
         raise ValueError(f"step {n}: consult must name bots other than the maker and the checker")
     team = fields.get("team", "no").lower()
@@ -130,7 +137,8 @@ def _parse_step(n, line, need_skill=True):
         raise ValueError(f"step {n}: debate must be 0 to {MAX_DEBATE}")
     if int(debate) and team == "no" and not consult:
         raise ValueError(f"step {n}: debate needs team: yes or a consult list")
-    return Step(skill, bot, fields["output"], gate == "approval", checker, consult, team == "yes", int(debate))
+    return Step(skill, bot, fields["output"], gate == "approval", checker, consult, team == "yes", int(debate),
+                fixed)
 
 
 def parse(text, name, need_skill=True):
@@ -149,13 +157,26 @@ def parse(text, name, need_skill=True):
     return Workflow(fm.get("name", name) or name, fm.get("description", ""), steps, clean, lines=tuple(lines))
 
 
-def parse_lines(lines, need_skill=True):
-    """Steps from raw step lines (no `N. ` prefix); ValueError with a one-line reason."""
+def parse_lines(lines, need_skill=True, fix_self_checker=None):
+    """Steps from raw step lines (no `N. ` prefix); ValueError with a one-line reason.
+    `fix_self_checker` (drafted plans only, never a workflow file): maker -> the checker that replaces
+    a step's own bot as its checker, or None for no checker. Without it that step is refused."""
     if not lines:
         raise ValueError("the Steps list is empty")
     if len(lines) > MAX_STEPS:
         raise ValueError(f"more than {MAX_STEPS} steps")
-    return tuple(_parse_step(i, line, need_skill) for i, line in enumerate(lines, 1))
+    return tuple(_parse_step(i, line, need_skill, fix_self_checker) for i, line in enumerate(lines, 1))
+
+
+def with_checker(line, checker):
+    """The step line with its `checker:` field set to `checker` (`none` for None)."""
+    parts = line.split("|")
+    for i, part in enumerate(parts):
+        k, sep, _ = part.partition(":")
+        if sep and k.strip().lower() == "checker":
+            parts[i] = f" checker: {checker or 'none'}" + (" " if i < len(parts) - 1 else "")
+            return "|".join(parts)
+    return f"{line.rstrip()} | checker: {checker or 'none'}"
 
 
 def load(name):
@@ -259,7 +280,7 @@ def run_problem(run, team):
 #   revise  the step's bot rewrites its draft with the advice
 #   debate  one turn per bot in `panel`: AGREE or OBJECT: <problem> on the revised output
 #   answer  the step's bot rewrites the output answering the objections (and a weak check's notes)
-#   check   the checker bot answers PASS or WEAK: <notes>
+#   check   the checker bot answers PASS, WEAK: <notes>, or ASK: <question> (the run waits for the owner)
 #   save    approval gate with a checker: the step's bot proposes the save once the check passed
 #   approve waiting on a card raised in `card_phase`
 
@@ -276,7 +297,8 @@ def new_run(wf, brief, ws, room):
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
-            "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": ""}
+            "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
+            "ask_phase": ""}
 
 
 def get(root, chat):
@@ -333,6 +355,11 @@ def cost_cap():
 
 _PASS_RE = re.compile(r"^PASS\b")
 _WEAK_RE = re.compile(r"^WEAK:\s*(.+)")
+_ASK_RE = re.compile(r"^ASK\b[*_ ]*:[*_ ]*(.+)")
+ASK_MAX = 500
+ANSWER_MAX = 2000
+BRIEF_MAX = 2000  # a run's brief as started (dashboard/workflow_turns.py, core/plans.py)
+_ANSWER_HEAD = "Owner's answer to "
 _BLOCKED_RE = re.compile(r"^BLOCKED:\s*(.+)", re.M)
 _AGREE_RE = re.compile(r"^AGREE\b")
 _OBJECT_RE = re.compile(r"^OBJECT\b[*_ ]*:[*_ ]*(.+)")
@@ -351,17 +378,48 @@ def objection(text):
     return None
 
 
-def verdict(text):
-    """(passed, notes) from a checker's reply. No PASS or WEAK line counts as weak: the checker
-    defaults to rejecting."""
+def _unquoted_lines(text):
+    """`text`'s lines, dropping markdown blockquotes and fenced code blocks: a checker quoting
+    another reply at the end must not hand that quoted text the final, deciding verdict line."""
+    out, fenced = [], False
     for line in (text or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or stripped.startswith(">"):
+            continue
+        out.append(line)
+    return out
+
+
+def verdict(text):
+    """(state, notes) from a checker's last verdict line: "pass", "weak" with what is missing, or "ask"
+    with the one question only the owner can answer. No verdict line counts as weak: the checker
+    defaults to rejecting."""
+    for line in reversed(_unquoted_lines(text)):  # the last verdict line wins: earlier ones may quote
         line = line.strip().strip("*`").strip()
         if _PASS_RE.match(line):
-            return True, ""
+            return "pass", ""
         m = _WEAK_RE.match(line)
         if m:
-            return False, m.group(1).strip()
-    return False, "The checker gave no PASS or WEAK line."
+            return "weak", m.group(1).strip()
+        m = _ASK_RE.match(line)
+        if m:
+            q = m.group(1).strip().strip("*`_ ").strip()
+            if q:
+                return "ask", q[:ASK_MAX]
+    return "weak", "The checker gave no PASS or WEAK line."
+
+
+def maker_question(text):
+    """The question in a maker reply's last line `ASK: <q>`, or None."""
+    lines = [x for x in _unquoted_lines(text) if x.strip()]
+    if not lines:
+        return None
+    m = _ASK_RE.match(lines[-1].strip().lstrip("-> ").strip("*`_ ").strip())
+    q = m.group(1).strip().strip("*`_ ").strip() if m else ""
+    return q[:ASK_MAX] or None
 
 
 def _last_reply(out, bot_id):
@@ -371,9 +429,16 @@ def _last_reply(out, bot_id):
 
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
-               status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="")
+               status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
+               ask_phase="")
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
+
+
+def _ask(run, n, question, back_to):
+    """The run waits for the owner's answer: no retry is used and the phase stays as it is;
+    `back_to` is the phase the answer reruns."""
+    run.update(status="paused", asked=question, ask_phase=back_to, why=f"Step {n} asks you: {question}")
 
 
 def _weak(run, n, notes, phase="stage"):
@@ -467,8 +532,12 @@ def advance(wf, run, out, cap):
     elif out.get("card"):
         run.update(phase="approve", card_phase=phase, status="paused", why="Waiting for your approval.")
     elif phase in ("stage", "revise", "answer"):
-        m = _BLOCKED_RE.search(_last_reply(out, step.bot))
-        if m:
+        reply = _last_reply(out, step.bot)
+        m = _BLOCKED_RE.search(reply)
+        q = maker_question(reply)
+        if q:
+            _ask(run, n, q, phase)
+        elif m:
             _weak(run, n, m.group(1).strip(), phase)
         else:
             if phase == "stage" and step.team:
@@ -491,8 +560,10 @@ def advance(wf, run, out, cap):
         run["consulted"] = int(run.get("consulted") or 0) + 1
         _go(wf, run, step, phase)
     elif phase == "check":
-        ok, notes = verdict(_last_reply(out, step.checker))
-        if not ok:
+        state, notes = verdict(_last_reply(out, step.checker))
+        if state == "ask":
+            _ask(run, n, notes, weak_phase(step))
+        elif state == "weak":
             _weak(run, n, notes, weak_phase(step))
         else:
             _go(wf, run, step, phase)
@@ -507,9 +578,40 @@ def resume(run):
     """A paused run made ready for its next turn; a stopped or done run is returned unchanged."""
     if run.get("status") != "paused":
         return dict(run)
-    run = dict(run, status="running", why="")
+    run = dict(run, status="running", why="", asked="", ask_phase="")  # Continue without an answer
     if run["phase"] == "approve":  # its card was answered no: Continue redoes that turn
         run.update(phase=run.get("card_phase") or "stage", card_phase="")
     elif run["phase"] in ("stage", "revise", "answer") and run.get("retried") and run.get("notes"):
         run["retried"] = False  # paused still weak: Continue gives the step a fresh retry
     return run
+
+
+def answer(run, text):
+    """The owner's reply to the run's open question: added to the brief, and the step goes back to
+    the maker's work phase (the one a weak check retries; a maker that asked reruns its own phase),
+    then on to its check. No retry is used. Pure: `run` is not changed."""
+    run = dict(run)
+    q = str(run.get("asked") or "")
+    said = " ".join(str(text or "").split())[:ANSWER_MAX]
+    phase = run.get("ask_phase") or run.get("phase")
+    run.update(brief=_with_answer(str(run.get("brief") or ""), f'{_ANSWER_HEAD}"{q}": {said}'), asked="",
+               ask_phase="", phase=phase,
+               status="running", why="")
+    return run
+
+
+def _with_answer(brief, line):
+    """The brief with one more owner's answer, at most 2 * BRIEF_MAX long: the oldest answers go
+    first, then the new one is cut; the original brief is never cut."""
+    cap = 2 * BRIEF_MAX
+    sep = "\n\n" + _ANSWER_HEAD
+    head, *old = brief.split(sep) if brief else [""]
+    answers = [_ANSWER_HEAD + a for a in old] + [line]
+    def joined():
+        return "\n\n".join(([head] if head else []) + answers)
+    while len(answers) > 1 and len(joined()) > cap:
+        answers.pop(0)
+    over = len(joined()) - cap
+    if over > 0:
+        answers[-1] = answers[-1][:max(len(_ANSWER_HEAD), len(answers[-1]) - over)]
+    return joined()
