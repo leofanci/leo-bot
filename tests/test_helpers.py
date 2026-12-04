@@ -167,5 +167,12 @@ class Flow(unittest.TestCase):
         self.assertFalse(any("approval" in e for e in events))
 
 
+class Rail(unittest.TestCase):
+    def test_the_rail_teaches_the_marker_and_the_cap(self):
+        from dashboard import ai_rules
+        self.assertIn("FIND /<skill>:", ai_rules.TEAMMATE)
+        self.assertIn("max 3", ai_rules.TEAMMATE)
+
+
 if __name__ == "__main__":
     unittest.main()
