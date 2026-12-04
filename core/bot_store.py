@@ -9,6 +9,7 @@ history. Reads go through bots.load_defs(); nothing here is reachable by a bot.
 `fields` removes the key, so Undo is one call with the returned dict.
 """
 import json
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,10 +37,11 @@ def _file(root, bot_id):
     here before (or instead of) an id/membership check."""
     if not isinstance(bot_id, str) or not _ID_RE.fullmatch(bot_id):
         raise ValueError(f"invalid bot id: {bot_id}")
-    base, full = _dir(root), _dir(root) / f"{bot_id}.md"
-    if full.parent != base:
+    base = str(_dir(root))
+    full = os.path.normpath(os.path.join(base, f"{bot_id}.md"))
+    if full != base and not full.startswith(base + os.sep):
         raise ValueError(f"invalid bot id: {bot_id}")
-    return full
+    return Path(full)
 
 
 def _history_file(root):
