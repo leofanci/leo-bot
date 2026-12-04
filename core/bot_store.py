@@ -37,9 +37,9 @@ def _file(root, bot_id):
     here before (or instead of) an id/membership check."""
     if not isinstance(bot_id, str) or not _ID_RE.fullmatch(bot_id):
         raise ValueError(f"invalid bot id: {bot_id}")
-    base = str(_dir(root))
-    full = os.path.normpath(os.path.join(base, f"{bot_id}.md"))
-    if full != base and not full.startswith(base + os.sep):
+    base = os.path.abspath(str(_dir(root)))
+    full = os.path.abspath(os.path.join(base, f"{bot_id}.md"))
+    if not full.startswith(base + os.sep):
         raise ValueError(f"invalid bot id: {bot_id}")
     return Path(full)
 
