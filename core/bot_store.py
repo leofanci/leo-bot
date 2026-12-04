@@ -31,13 +31,15 @@ def _dir(root):
 
 
 def _file(root, bot_id):
-    """`root`'s file for `bot_id`. Refused (ValueError) when `bot_id` isn't a bare id: defense in
-    depth against a path-traversal id reaching here before (or instead of) an id/membership check."""
-    if not isinstance(bot_id, str):
+    """`root`'s file for `bot_id`. Refused (ValueError) when `bot_id` isn't a bare id or the
+    result would land outside the bots dir: defense in depth against a path-traversal id reaching
+    here before (or instead of) an id/membership check."""
+    if not isinstance(bot_id, str) or not _ID_RE.fullmatch(bot_id):
         raise ValueError(f"invalid bot id: {bot_id}")
-    if not _ID_RE.fullmatch(bot_id):
+    base, full = _dir(root), _dir(root) / f"{bot_id}.md"
+    if full.parent != base:
         raise ValueError(f"invalid bot id: {bot_id}")
-    return _dir(root) / f"{bot_id}.md"
+    return full
 
 
 def _history_file(root):
