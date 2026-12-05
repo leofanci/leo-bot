@@ -42,6 +42,7 @@ class Step:
     team: bool = False   # the step's bot picks its consultants itself; `consult` is then a hint
     debate: int = 0      # rounds in which consultants AGREE or OBJECT to the revised output
     fixed_checker: bool = False  # a drafted plan named the maker as its own checker: corrected
+    lean: str = ""      # a drafted plan's step trimmed to save turns (core/plans.py): how, for the card
 
 
 @dataclass(frozen=True)
@@ -168,15 +169,20 @@ def parse_lines(lines, need_skill=True, fix_self_checker=None):
     return tuple(_parse_step(i, line, need_skill, fix_self_checker) for i, line in enumerate(lines, 1))
 
 
-def with_checker(line, checker):
-    """The step line with its `checker:` field set to `checker` (`none` for None)."""
+def with_field(line, key, value):
+    """The step line with its `key:` field set to `value`, added at the end when missing."""
     parts = line.split("|")
     for i, part in enumerate(parts):
         k, sep, _ = part.partition(":")
-        if sep and k.strip().lower() == "checker":
-            parts[i] = f" checker: {checker or 'none'}" + (" " if i < len(parts) - 1 else "")
+        if sep and k.strip().lower() == key:
+            parts[i] = (" " if i else "") + f"{key}: {value}" + (" " if i < len(parts) - 1 else "")
             return "|".join(parts)
-    return f"{line.rstrip()} | checker: {checker or 'none'}"
+    return f"{line.rstrip()} | {key}: {value}"
+
+
+def with_checker(line, checker):
+    """The step line with its `checker:` field set to `checker` (`none` for None)."""
+    return with_field(line, "checker", checker or "none")
 
 
 def load(name):

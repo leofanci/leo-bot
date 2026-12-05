@@ -159,6 +159,7 @@ You do not need a workflow file for a request that needs several teammates. The 
 - **Reject** takes an optional note. It goes to the bot as your next message: the bot redrafts the plan, or answers the request alone.
 - A plan that names a bot not on the team (or not in this channel), or a switched-off bot shows "The plan did not hold up" with the reason, and no card.
 - In a drafted plan, a step whose checker is its own bot is corrected: the checker becomes that bot's manager, or none. The card marks the change. Workflow files stay strict and refuse it.
+- A drafted plan is also trimmed, because every step and every check is a paid model turn. A checker stays only on the last step and on steps that save; back-to-back steps by the same bot with the same skill run as one step, unless the earlier one saves or either asks other bots for advice. The card marks each trimmed step, and Save as template keeps the trimmed plan. Workflow files run as written.
 - A plan's step may leave out `skill:`: the bot then works from its own instructions.
 - **Save as template**, on a started plan's card: give a name and press Save. The plan becomes `~/.leobot/data/team/workflows/<name>.md`, and `/<name> <brief>` starts it like any workflow. Shipped workflows and skills keep their names: a saved one cannot take a name in use, nor `plan`.
 - A scheduled job's bot may also end with a plan. It waits as a card for you; it never starts by itself.
