@@ -10,6 +10,7 @@ The server cuts the block out of the reply like its other control lines, and the
 Approve on the card starts the usual runner with these steps (dashboard/workflow_turns.py).
 """
 import re
+from dataclasses import replace
 
 from core import bots, workflows
 
@@ -18,6 +19,8 @@ TITLE_MAX = 80
 _HEAD_RE = re.compile(r"^[ \t>#*_-]*PLAN[*_ \t]*:[*_ \t]*(.*)$")
 _BRIEF_RE = re.compile(r"^[ \t>*_-]*brief[*_ \t]*:[*_ \t]*(.*)$", re.I)
 _FENCE_RE = re.compile(r"^\s*(```|~~~)[\w-]*\s*$")
+LEAN_CHECK = "checker removed: only the last step and saving steps are checked"
+LEAN_MERGED = "merged with the same bot's next step"
 
 
 def _block_end(lines, start):
@@ -98,4 +101,30 @@ def parse(block, team=None, members=None):
     fix = self_checker_fix(team, members) if team is not None else None
     steps = workflows.parse_lines(lines, need_skill=False, fix_self_checker=fix)
     lines = [workflows.with_checker(line, s.checker) if s.fixed_checker else line for line, s in zip(lines, steps)]
+    lines, steps = lean(lines, steps)
     return workflows.Workflow(title[:TITLE_MAX], brief[:BRIEF_MAX], steps, "", plan=True, lines=tuple(lines))
+
+
+def _joins(a, b):
+    """True when step `b` can run in the same turn as step `a` before it: same bot and skill, no
+    approval between them, and no advice (consult, team, debate) on either."""
+    advice = a.consult or a.team or a.debate or b.consult or b.team or b.debate
+    return a.bot == b.bot and a.skill == b.skill and not a.gate and not advice
+
+
+def lean(lines, steps):
+    """(lines, steps) of a drafted plan with fewer turns: a bot's back-to-back steps merged into one,
+    and a checker kept only on the last step and on steps that save (gate: approval). Each step and
+    each check is a model turn; leads drafting plans name more of both than the request needs."""
+    out = []
+    for line, step in zip(lines, steps):
+        if out and _joins(out[-1][1], step):
+            output = f"{out[-1][1].output}, then {step.output}"
+            out[-1] = (workflows.with_field(line, "output", output), replace(step, output=output, lean=LEAN_MERGED))
+        else:
+            out.append((line, step))
+    for i, (line, step) in enumerate(out[:-1]):
+        if step.checker and not step.gate:
+            note = "; ".join(x for x in (step.lean, LEAN_CHECK) if x)
+            out[i] = (workflows.with_checker(line, None), replace(step, checker=None, fixed_checker=False, lean=note))
+    return [line for line, _ in out], tuple(step for _, step in out)

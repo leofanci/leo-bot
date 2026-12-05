@@ -44,6 +44,7 @@ PLAN_RULE = (
     f"{workflows.MAX_STEPS} steps.\n"
     "Keep it lean: the fewest steps that cover the request (four or fewer unless it needs more), "
     "a checker only on a gated step or the last step, and consult only when a step crosses areas. "
+    "The server drops any other checker and runs a bot's back-to-back steps as one. "
     "When the request leaves out a fact every step needs, ask the owner first, or state an assumption in the brief.\n"
     "Bots you may name: {bots}.")
 PLAN_ASK_LINE = "(I ask for a plan: reply with one PLAN block, not the work itself.)"
@@ -65,9 +66,10 @@ def plan_problems(wf, team, members=None):
 
 
 def plan_fixes(wf):
-    """Per step, how the plan card marks a corrected self-checker ("" when the step is as drafted)."""
-    return [("" if not s.fixed_checker else f"checker changed to @{s.checker}" if s.checker else "checker removed")
-            for s in wf.steps]
+    """Per step, how the plan card marks a corrected self-checker or a trimmed step ("" when as drafted)."""
+    fixes = [("" if not s.fixed_checker else f"checker changed to @{s.checker}" if s.checker else "checker removed")
+             for s in wf.steps]
+    return ["; ".join(x for x in (fix, s.lean) if x) for fix, s in zip(fixes, wf.steps)]
 
 
 def slash_plan(text):
