@@ -21,6 +21,7 @@ _BRIEF_RE = re.compile(r"^[ \t>*_-]*brief[*_ \t]*:[*_ \t]*(.*)$", re.I)
 _FENCE_RE = re.compile(r"^\s*(```|~~~)[\w-]*\s*$")
 LEAN_CHECK = "checker removed: only the last step and saving steps are checked"
 LEAN_MERGED = "merged with the same bot's next step"
+_STEP_REF_RE = re.compile(r"\bsteps?\s+\d", re.I)  # "built on steps 1 and 2": a merge would renumber them
 
 
 def _block_end(lines, start):
@@ -115,10 +116,11 @@ def _joins(a, b):
 def lean(lines, steps):
     """(lines, steps) of a drafted plan with fewer turns: a bot's back-to-back steps merged into one,
     and a checker kept only on the last step and on steps that save (gate: approval). Each step and
-    each check is a model turn; leads drafting plans name more of both than the request needs."""
-    out = []
+    each check is a model turn; leads drafting plans name more of both than the request needs.
+    No merge when an output names a step by number: merging would shift what it points at."""
+    out, numbered = [], any(_STEP_REF_RE.search(s.output) for s in steps)
     for line, step in zip(lines, steps):
-        if out and _joins(out[-1][1], step):
+        if out and not numbered and _joins(out[-1][1], step):
             output = f"{out[-1][1].output}, then {step.output}"
             out[-1] = (workflows.with_field(line, "output", output), replace(step, output=output, lean=LEAN_MERGED))
         else:
