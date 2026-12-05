@@ -129,6 +129,11 @@ class Lean(unittest.TestCase):
                 wf = plans.parse("PLAN: T\nbrief: b\n" + steps)
                 self.assertEqual(len(wf.steps), len(steps.splitlines()))
 
+    def test_no_merge_when_an_output_names_a_step_number(self):
+        wf = plans.parse("PLAN: T\nbrief: b\n1. bot: research | output: a\n2. bot: research | output: b\n"
+                         "3. bot: gtm | output: the plan, built on steps 1 and 2 | checker: product")
+        self.assertEqual(len(wf.steps), 3)
+
     def test_lean_plan_is_marked_on_the_card(self):
         from dashboard import workflow_turns
         wf = plans.parse("PLAN: T\nbrief: b\n1. bot: research | output: a | checker: cmo\n"
