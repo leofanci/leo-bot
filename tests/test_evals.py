@@ -502,7 +502,9 @@ class ComparePlans(unittest.TestCase):
 
     def test_lead_cases_load(self):
         leads = [c for c in compare.load() if "lead" in c]
-        self.assertEqual(sorted(c["id"] for c in leads), ["acme-first-hire", "acme-price-change", "acme-vendor-pick"])
+        self.assertEqual(sorted(c["id"] for c in leads),
+                         ["acme-channel-pick", "acme-first-hire", "acme-price-change",
+                          "acme-rival-price-check", "acme-stack-choice", "acme-vendor-pick"])
         for c in leads:
             self.assertEqual(set(c), {"id", "lead", "brief", "intake"})
             self.assertIn("acme", (c["brief"] + c["intake"]).lower())

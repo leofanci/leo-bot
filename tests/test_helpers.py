@@ -174,5 +174,19 @@ class Rail(unittest.TestCase):
         self.assertIn("max 3", ai_rules.TEAMMATE)
 
 
+class CompareArm(unittest.TestCase):
+    def test_find_pairs_and_arm_order(self):
+        from evals import compare
+        case = {"id": "price-check", "lead": "cmo", "brief": "b"}
+        self.assertEqual(compare.pairs(case, with_find=True), [("find", "single")])
+        self.assertEqual(sorted(compare.arm_order(case, with_find=True)), ["find", "single"])
+
+    def test_the_single_arm_is_told_not_to_look_things_up(self):
+        from evals import compare
+        msg = compare.alone({"id": "x", "lead": "cmo", "brief": "b"}, with_find=True)
+        self.assertIn(compare.NO_LOOKUPS, msg)
+        self.assertNotIn(compare.NO_LOOKUPS, compare.alone({"id": "x", "lead": "cmo", "brief": "b"}))
+
+
 if __name__ == "__main__":
     unittest.main()
