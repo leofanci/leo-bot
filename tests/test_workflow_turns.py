@@ -1116,6 +1116,12 @@ class WorkflowTurns(unittest.TestCase):
         _, rec = self.tick(["PASS"])
         self.assertEqual(self.last_bot_message(rec)["reason"], "bot-strong")
 
+    def test_find_lines_are_dropped_in_a_workflow_turn(self):
+        out, rec = self.ask("/idea-to-experiment an idea",
+                            ["The problem is real.\nFIND /competitor-scan: rivals?"])
+        self.assertEqual(len(self.runs), 1)  # no helper run
+        self.assertNotIn("FIND", [m.get("content") for m in rec["messages"]][-1])
+
     def test_plan_self_checker_card_marks_the_change(self):
         out, rec = self.ask("@gtm change our price", [
             "Two areas.\n\nPLAN: Price\nbrief: New price for acme.\n1. bot: research | output: rival prices\n"

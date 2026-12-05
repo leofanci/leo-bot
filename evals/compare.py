@@ -42,6 +42,7 @@ APPROVED = "Yes, approved."  # what the browser sends for Approve on a card
 # A step's open question, answered generically: no real owner is here to ask.
 AUTO_ANSWER = "Use your best judgment and a reasonable assumption; proceed."
 OWN_ANSWER = "Answer this yourself in this reply, with no plan."
+NO_LOOKUPS = "Do not send any FIND lookups: answer from what you have."
 DRAFTED_INSTEAD = "Drafted a plan instead of answering."
 TICKS_PER_STEP = 6  # a plan step can take a stage, consults, a check, a revise, a recheck and a save card
 CRITERIA = ("specific", "grounded", "risks", "doable", "consistent")
@@ -120,11 +121,15 @@ def rivals(case):
     return [r for r in RIVALS if r == "single" or r in case]
 
 
-def pairs(case, with_plan=False):
-    """(subject, rival) pairs judged in this case: the workflow against its rivals, and the drafted
-    plan against the single bot and the workflow (with `--plan`; always for a lead case)."""
+def pairs(case, with_plan=False, with_find=False):
+    """(subject, rival) pairs judged in this case: the workflow against its rivals, the drafted
+    plan against the single bot and the workflow (with `--plan`; always for a lead case), or, with
+    `--find`, the lead's read-only lookups against the lead alone."""
     if "workflow" not in case:
-        return [("plan", "single")]
+        if not with_find:
+            return [("plan", "single")]
+        # Both flags: the lookup arm is the headline, and a plan asked for is still judged.
+        return [("find", "single")] + ([("plan", "single")] if with_plan else [])
     out = [("workflow", r) for r in rivals(case)]
     return out + ([("plan", "single"), ("plan", "workflow")] if with_plan else [])
 
@@ -134,9 +139,9 @@ def pair_key(subject, rival):
     return rival if subject == "workflow" else f"{subject}:{rival}"
 
 
-def arm_order(case, with_plan=False):
+def arm_order(case, with_plan=False, with_find=False):
     """Every arm of a case, in the order they run: rotated by a seed per case, the same every run."""
-    arms = list(dict.fromkeys(a for p in pairs(case, with_plan) for a in p))
+    arms = list(dict.fromkeys(a for p in pairs(case, with_plan, with_find) for a in p))
     if "workflow" in arms:  # as before plans: the workflow first, then its rivals, then the plan
         arms.remove("workflow")
         arms.insert(0, "workflow")
@@ -265,13 +270,14 @@ def judge_pair(case, arms, rival, judge, subject="workflow"):
     return {**combine(*calls), "order": order, "judge_cost": round(cost, 6), "judge_replies": replies}
 
 
-def judge_case(case, arms, judge, with_plan=False):
+def judge_case(case, arms, judge, with_plan=False, with_find=False):
     """One case's result. `judge(prompt)` returns (text, cost). A pair with an arm that has no plan
     is marked and not judged. The top-level verdict is the workflow (or, in a lead case, the drafted
-    plan) against the single bot."""
+    plan, or its lookups with `--find`) against the single bot."""
     kept = {arm: dict(row, plan=(row.get("plan") or "")[:live.REPLY_KEEP]) for arm, row in arms.items()}
-    got = {pair_key(sub, r): judge_pair(case, arms, r, judge, sub) for sub, r in pairs(case, with_plan)}
-    head = got["single" if "workflow" in case else "plan:single"]
+    got = {pair_key(sub, r): judge_pair(case, arms, r, judge, sub)
+           for sub, r in pairs(case, with_plan, with_find)}
+    head = got["single" if "workflow" in case else ("find:single" if with_find else "plan:single")]
     out = {"id": case["id"], "workflow": case.get("workflow"), "baseline": case.get("baseline"),
            "order": head["order"], "arms": kept, "better": head["better"], "scores": head["scores"],
            "why": head["why"], "pairs": got, "judge_cost": round(sum(p["judge_cost"] for p in got.values()), 6)}
@@ -466,12 +472,14 @@ def plan_arm(post, case, lead, thread=None):
             "seconds": round(time.time() - started, 1)}
 
 
-def alone(case):
-    """The single arm's message: the workflow's maker with its skill, or the lead asked for its own answer."""
+def alone(case, with_find=False):
+    """The single arm's message: the workflow's maker with its skill, or the lead asked for its own
+    answer. Against the lookup arm it is also told to look nothing up, so the arms differ in one thing."""
     if "workflow" in case:
         step = _one_step(case["workflow"]).steps[0]
         return f"@{step.bot} /{step.skill} {case['brief']}"
-    return f"@{case['lead']} {case['brief']}\n\n{OWN_ANSWER}"
+    ask = f"{OWN_ANSWER} {NO_LOOKUPS}" if with_find else OWN_ANSWER
+    return f"@{case['lead']} {case['brief']}\n\n{ask}"
 
 
 def _arm(post, first, maker, workflow):
@@ -490,6 +498,8 @@ def _arm(post, first, maker, workflow):
         (m.get("content") or "" for m in reversed(msgs) if m.get("bot") == maker), "")
     return {**got, "plan": plan, "cost": round(sum(m.get("cost") or 0 for m in msgs), 6),
             "turns": sum(1 for m in msgs if m.get("role") != "user"),
+            # The replies a helper or a consulted teammate gave: how often the lead fanned out.
+            "helpers": sum(1 for m in msgs if m.get("asked_by")),
             "seconds": round(time.time() - started, 1)}
 
 
@@ -531,16 +541,21 @@ def _child(args):
             # the single bot: the workflow's maker with its skill, or the case's lead
             lead = _one_step(case["workflow"]).steps[0].bot if "workflow" in case else case["lead"]
             runs = {"single": lambda lead=lead, case=case: _arm(
-                client.post, {"messages": [{"role": "user", "content": alone(case)}], "room_id": ROOM}, lead, False),
-                "plan": lambda case=case, lead=lead: plan_arm(client.post, case, lead)}
+                client.post, {"messages": [{"role": "user", "content": alone(case, args.find)}],
+                              "room_id": ROOM}, lead, False),
+                "plan": lambda case=case, lead=lead: plan_arm(client.post, case, lead),
+                # The lookup arm: the lead asked plainly, free to send its own FIND lines.
+                "find": lambda lead=lead, case=case: _arm(
+                    client.post, {"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}],
+                                  "room_id": ROOM}, lead, False)}
             if "workflow" in case:
                 runs["workflow"] = flow(case["workflow"])
             if case.get("baseline"):
                 runs["baseline"] = flow(case["baseline"])
             try:
-                order = arm_order(case, args.plan)
+                order = arm_order(case, args.plan, args.find)
                 arms = run_arms(order, {a: runs[a] for a in order})
-                result = judge_case(case, arms, _judge(root, lead), args.plan)
+                result = judge_case(case, arms, _judge(root, lead), args.plan, args.find)
             except Exception as e:  # noqa: BLE001 - one broken case must not lose the others
                 result = {"id": case["id"], "workflow": case.get("workflow"), "better": "none", "scores": {},
                           "why": f"crashed: {type(e).__name__}: {e}", "arms": {}, "judge_cost": 0.0}
@@ -562,6 +577,8 @@ def main(argv=None):
     ap.add_argument("--case", action="append", help="run only this case id (repeatable)")
     ap.add_argument("--plan", action="store_true",
                     help="also run a plan the lead bot drafts (/plan), against the single bot and the workflow")
+    ap.add_argument("--find", action="store_true",
+                    help="also run the lead with read-only lookups against the lead alone")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
     ap.add_argument("--yes", action="store_true", help="do not ask before spending")
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
@@ -584,9 +601,12 @@ def main(argv=None):
         return 2
     engine = args.engine or registry.default_id(config.load(paths.DATA))
     if not args.yes:
-        plan = any("lead" in c for c in cases) or args.plan
+        lead_cases = any("lead" in c for c in cases)
+        plan = (lead_cases and not args.find) or args.plan
         extra = (" plus a drafted plan run (about 3 to 12 more bot turns and 2 to 4 more judge calls)"
                  if plan else "")
+        if args.find and lead_cases:
+            extra += " plus a lookup run (up to 4 more bot turns per lead case)"
         answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
                        f"strong-model judge calls each{extra}, billed to your account. Continue? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
@@ -600,6 +620,8 @@ def main(argv=None):
             cmd += ["--case", c]
         if args.plan:
             cmd.append("--plan")
+        if args.find:
+            cmd.append("--find")
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})
         if proc.returncode != 0 or not out.exists():
             print(f"The compare run on {engine} stopped before it finished; see the error above.", file=sys.stderr)
