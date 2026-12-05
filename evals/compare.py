@@ -462,7 +462,7 @@ def plan_arm(post, case, lead, thread=None):
     msgs = [m for c in dict.fromkeys(c for c in (src, got["chat"]) if c) for m in thread(c)]
     return {**got, "plan": workflow_plan(thread(got["chat"]), maker), "reached": f"{reached}/{len(lines)}",
             "cost": round(sum(m.get("cost") or 0 for m in msgs), 6),
-            "turns": sum(1 for m in msgs if m.get("role") != "user"), "steps": len(lines),
+            "turns": sum(1 for m in msgs if m.get("role") != "user"), "steps": len(lines), "lines": lines,
             "seconds": round(time.time() - started, 1)}
 
 
