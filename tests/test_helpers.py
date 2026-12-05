@@ -165,6 +165,10 @@ class Flow(unittest.TestCase):
         for marker in ("FIND:", "APPROVAL:", "HANDOFF"):
             self.assertNotIn(marker, lead_prompts[1])
         self.assertFalse(any("approval" in e for e in events))
+        # Nor does the user read a marker: every reply after the lead's is saved without one.
+        saved = server.chat_store.load(self.SID)["messages"][2]["content"]
+        for marker in ("FIND:", "APPROVAL:", "HANDOFF"):
+            self.assertNotIn(marker, saved)
 
 
 class Rail(unittest.TestCase):
@@ -180,6 +184,14 @@ class CompareArm(unittest.TestCase):
         case = {"id": "price-check", "lead": "cmo", "brief": "b"}
         self.assertEqual(compare.pairs(case, with_find=True), [("find", "single")])
         self.assertEqual(sorted(compare.arm_order(case, with_find=True)), ["find", "single"])
+
+    def test_find_and_plan_together_keep_both_pairs(self):
+        from evals import compare
+        case = {"id": "price-check", "lead": "cmo", "brief": "b"}
+        self.assertEqual(compare.pairs(case, with_plan=True, with_find=True),
+                         [("find", "single"), ("plan", "single")])
+        self.assertEqual(sorted(compare.arm_order(case, with_plan=True, with_find=True)),
+                         ["find", "plan", "single"])
 
     def test_the_single_arm_is_told_not_to_look_things_up(self):
         from evals import compare

@@ -126,7 +126,10 @@ def pairs(case, with_plan=False, with_find=False):
     plan against the single bot and the workflow (with `--plan`; always for a lead case), or, with
     `--find`, the lead's read-only lookups against the lead alone."""
     if "workflow" not in case:
-        return [("find", "single")] if with_find else [("plan", "single")]
+        if not with_find:
+            return [("plan", "single")]
+        # Both flags: the lookup arm is the headline, and a plan asked for is still judged.
+        return [("find", "single")] + ([("plan", "single")] if with_plan else [])
     out = [("workflow", r) for r in rivals(case)]
     return out + ([("plan", "single"), ("plan", "workflow")] if with_plan else [])
 

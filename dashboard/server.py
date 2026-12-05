@@ -5478,8 +5478,8 @@ class Handler(BaseHTTPRequestHandler):
                 if loop_done is not None:
                     notice(f"This loop met its stop condition and turned itself off: {loop_done[:200].rstrip('. ')}. "
                            "Turn it back on in Loops.")
-            for m in msgs[1:]:  # a teammate never asks for approval or consults on its own
-                m["content"] = _extract_consults(approvals.extract(m["content"])[0], team)[0]
+            for m in msgs[1:]:  # a teammate never asks for approval, consults or lookups on its own
+                m["content"] = helpers.extract(_extract_consults(approvals.extract(m["content"])[0], team)[0])[0]
                 m["content"] = _HANDOFF_RE.sub("", m["content"]).rstrip() if _HANDOFF_RE.search(m["content"]) else m["content"]
         except (BrokenPipeError, ConnectionResetError):
             wf_out["stopped"] = True  # client stopped/closed; still save what streamed so far
