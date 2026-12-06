@@ -4859,9 +4859,10 @@ class Handler(BaseHTTPRequestHandler):
                 notice(text)
             return not text
 
-        def run(s_, prompt_, model_, web_, msg, skill_=None, reason_=None, **kw):
+        def run(s_, prompt_, model_, web_, msg, skill_=None, reason_=None, fresh=None, **kw):
             """Stream one bot run into `msg` (content + usage). A reply with no reported
-            cost gets one estimated from list prices; `metered` says whether it has one."""
+            cost gets one estimated from list prices; `metered` says whether it has one.
+            `fresh`: (prompt, input) of a workflow check run as one tool-free call instead."""
             parts, fin, failed = [], {}, False
             eng = getattr(s_, "engine", None)
             model_ = eng.resolve_model(model_) if eng else model_
@@ -4911,8 +4912,10 @@ class Handler(BaseHTTPRequestHandler):
                         _BROWSER_RUNS[browser_token] = {
                             "ws": ws, "bot": msg.get("bot"), "session": s_, "live": live,
                             "job": bool(job), "token": browser_token, "sender": sender}
-                for kind, payload in s_.ask(prompt_, with_web=web_, model=model_, web_domains=web_domains,
-                                            **kw, **gate_kw, **canvas_kw):
+                events = (s_.ask_fresh(*fresh, model=model_) if fresh else
+                          s_.ask(prompt_, with_web=web_, model=model_, web_domains=web_domains,
+                                 **kw, **gate_kw, **canvas_kw))
+                for kind, payload in events:
                     if live.get("stopped") or halt.halted(ROOT):
                         break
                     if kind == "spent" and isinstance(payload, dict):  # a model call ended, its tools run next
@@ -5138,6 +5141,13 @@ class Handler(BaseHTTPRequestHandler):
                 notice(f"Approved canvas action {line}")
             folder_kw = {"read_dirs": read_dirs, "edit_dirs": edit_dirs}
             lead_kw = {"skill_": skill, "reason_": reason}
+            # A check: one tool-free call on the step's reply alone (the thread's session never runs).
+            fresh = (workflow_turns.fresh_check(wf_ctx, (saved_rec or {}).get("messages"), team)
+                     if engine.kind != "runner" and "complete" in getattr(engine, "supports", ())
+                     and callable(getattr(sess, "ask_fresh", None)) else None)
+            if fresh:
+                lead_kw.update(fresh=fresh, reason_="check-fresh")
+                thread_runs[0] = (engine.id, -1)  # its session did not see this reply: the next recap has it
             lead_text = run(sess, text, model, with_web, msgs[0], **lead_kw, **folder_kw, **apps_kw)
             if not job:  # a job run keeps its record till the end: osctl reads it (Auto boundary)
                 _adopt_loaded_skill(sess)
@@ -5455,14 +5465,17 @@ class Handler(BaseHTTPRequestHandler):
                     emit({"clean": clean, "msg": i})
                     if m["bot"] == job["bot"] and not m.get("asked_by") and loop_done is None:
                         loop_done = why or "its stop condition holds"
-                offer = None  # a loop never starts a workflow: it offers the owner a Start button
+            # A loop never starts a workflow, and an owner's lead offers a saved one before planning
+            # (workflow_turns.OFFER_RULE): either gets a Start button, never a run.
+            if job or (plan_turn and not planned):
+                offer = None
                 for i, m in enumerate(msgs):
                     clean, got = _extract_workflow_start(m["content"])
                     if got is None:
                         continue
                     m["content"] = clean
                     emit({"clean": clean, "msg": i})
-                    if m["bot"] == job["bot"] and not m.get("asked_by") and offer is None:
+                    if m["bot"] == (job["bot"] if job else bot_id) and not m.get("asked_by") and offer is None:
                         offer = (i, got)
                 if offer:
                     i, (name, brief) = offer

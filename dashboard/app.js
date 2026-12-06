@@ -6705,7 +6705,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (m.workflow_offer?.name) {
       const bar = document.createElement("div");
       bar.className = "approval-bar";
-      bar.innerHTML = `<span class="ap-sum">This loop suggests a workflow: /${esc(m.workflow_offer.name)}</span>
+      bar.innerHTML = `<span class="ap-sum">${m.job ? "This loop suggests a workflow" : "Suggested workflow"}: /${esc(m.workflow_offer.name)}</span>
         <button class="btn sm primary" data-wf-offer>Start /${esc(m.workflow_offer.name)}</button>`;
       bar.querySelector("[data-wf-offer]").onclick = () => startWorkflow(m.workflow_offer);
       main.appendChild(bar);

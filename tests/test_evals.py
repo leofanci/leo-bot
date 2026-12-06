@@ -593,6 +593,74 @@ class ComparePlans(unittest.TestCase):
                              thread=lambda chat: threads.get(chat, []))
         self.assertGreaterEqual(seen["limit"], 6 * compare.TICKS_PER_STEP)
 
+    def test_auto_pairs_and_order(self):
+        wf = next(c for c in compare.load() if "workflow" in c)
+        lead = next(c for c in compare.load() if "lead" in c)
+        self.assertEqual(compare.pairs(lead, False, False, True), [("plan", "single"), ("auto", "single")])
+        self.assertEqual(compare.pairs(wf, False, False, True), compare.pairs(wf, False))  # lead cases only
+        self.assertEqual(sorted(compare.arm_order(lead, False, False, True)), ["auto", "plan", "single"])
+
+    def test_check_cost_counts_check_replies_only(self):
+        msgs = [{"role": "user", "content": "@gtm Step 1 of 1 of T"},
+                {"role": "assistant", "bot": "gtm", "content": "plan", "cost": 0.05},
+                {"role": "user", "content": "@product Check step 1 of T"},
+                {"role": "assistant", "bot": "product", "content": "PASS", "cost": 0.002},
+                {"role": "user", "content": "Check step 1 of T"},
+                {"role": "assistant", "bot": "gtm", "content": "x", "cost": 0.5}]
+        self.assertEqual(compare.check_cost(msgs), 0.002)
+
+    def test_auto_arm_answer(self):
+        sent = []
+        got = compare.auto_arm(lambda p: sent.append(p) or [{"chat_id": "c1"}, {"delta": "mine"}],
+                               {"id": "c", "lead": "cmo", "brief": "Do b.", "intake": "x"}, "cmo",
+                               thread=lambda chat: [{"role": "user", "content": "@cmo Do b."},
+                                                    {"role": "assistant", "bot": "cmo", "content": "mine", "cost": 0.03}])
+        self.assertEqual(sent[0]["messages"][0]["content"], "@cmo Do b.")
+        self.assertEqual((got["route"], got["status"], got["plan"], got["cost"], got["turns"]),
+                         ("answer", "done", "mine", 0.03, 1))
+
+    def test_auto_arm_plan_runs_as_the_plan_arm(self):
+        threads = {"c1": [{"role": "assistant", "bot": "product", "content": "why", "cost": 0.02,
+                           "plan": {"title": "T", "lines": ["bot: gtm | output: the plan"]}},
+                          {"role": "user", "content": "@gtm Step 1 of 1 of T"},
+                          {"role": "assistant", "bot": "gtm", "content": "Final.", "cost": 0.1}]}
+        replies = [self.plan_events(), [{"workflow": {"chat": "c1", "next": False, "status": "done", "why": ""}}]]
+        sent = []
+
+        def post(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+        got = compare.auto_arm(post, {"id": "c", "lead": "product", "brief": "b", "intake": "x"}, "product",
+                               thread=lambda chat: threads.get(chat, []))
+        self.assertEqual(sent[0]["messages"][0]["content"], "@product b")
+        self.assertEqual(sent[1]["workflow"], "plan")
+        self.assertEqual((got["route"], got["plan"], got["cost"]), ("plan", "Final.", 0.12))
+
+    def test_auto_arm_offer_starts_the_workflow(self):
+        threads = {"c1": [{"role": "user", "content": "@product b"},
+                          {"role": "assistant", "bot": "product", "content": "It fits.", "cost": 0.01,
+                           "workflow_offer": {"name": "hire-plan", "brief": "hire"}}],
+                   "c2": [{"role": "user", "content": "/hire-plan hire"},
+                          {"role": "assistant", "bot": "x", "content": "role", "cost": 0.04}]}
+        seen = {}
+        events = [{"chat_id": "c1"}, {"workflow_offer": {"name": "hire-plan", "brief": "hire"}, "msg": 1}]
+        with mock.patch.object(compare, "drive", side_effect=lambda post, first, limit=12: seen.update(first=first)
+                               or {"chat": "c2", "status": "done", "why": "", "ticks": 2, "step": 3, "total": 3}):
+            got = compare.auto_arm(lambda p: events, {"id": "c", "lead": "product", "brief": "b", "intake": "x"},
+                                   "product", thread=lambda chat: threads.get(chat, []))
+        self.assertEqual(seen["first"]["messages"][0]["content"], "/hire-plan hire")
+        self.assertEqual((got["route"], got["cost"], got["turns"]), ("workflow /hire-plan", 0.05, 2))
+
+    def test_summary_lists_auto_routes_and_check_cost(self):
+        rows = [{"id": "a", "lead": "cmo", "better": "auto", "pairs": {},
+                 "arms": {"auto": {"route": "answer", "cost": 0.1}, "plan": {"cost": 0.3, "check_cost": 0.01}}},
+                {"id": "b", "lead": "cmo", "better": "auto", "pairs": {},
+                 "arms": {"auto": {"route": "plan", "cost": 0.2, "check_cost": 0.02}}}]
+        text = compare.summary(rows)
+        self.assertIn("Auto routes: answer 1, plan 1.", text)
+        self.assertIn("Check turns in the plan arm: $0.0100 of $0.3000.", text)
+        self.assertIn("Check turns in the auto arm: $0.0200 of $0.3000.", text)
+
     def test_plan_arm_with_no_plan(self):
         got = compare.plan_arm(lambda p: [{"chat_id": "c1"}, {"delta": "answer"}],
                                {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo",
