@@ -40,7 +40,7 @@ from evals import live
 CASES = Path(__file__).parent / "cases" / "compare.json"
 KEYS = {"id", "brief", "intake"}
 SUBJECTS = ("workflow", "lead")  # exactly one per case
-OPTIONAL = {"baseline"}  # needs `workflow`
+OPTIONAL = {"baseline", "checker"}  # `baseline` needs `workflow`, `checker` needs `lead`
 ARMS = ("workflow", "single")
 RIVALS = ("single", "baseline")  # each judged against the workflow
 # A lead case's extra arms, highest precedence first: the first one a run asks for is its headline
@@ -53,6 +53,7 @@ APPROVED = "Yes, approved."  # what the browser sends for Approve on a card
 AUTO_ANSWER = "Use your best judgment and a reasonable assumption; proceed."
 OWN_ANSWER = "Answer this yourself in this reply, with no plan."
 NO_LOOKUPS = "Do not send any FIND lookups: answer from what you have."
+NO_CHECKER = "this case names no checker bot, and the best2 and xcheck arms need one."
 DRAFTED_INSTEAD = "Drafted a plan instead of answering."
 TICKS_PER_STEP = 6  # a plan step can take a stage, consults, a check, a revise, a recheck and a save card
 CRITERIA = ("specific", "grounded", "risks", "doable", "consistent")
@@ -100,7 +101,7 @@ def load(path=CASES):
                 or sum(k in c for k in SUBJECTS) != 1):
             got = sorted(c) if isinstance(c, dict) else type(c).__name__
             raise ValueError(f"a case has keys {got}, not {sorted(KEYS)} plus one of {list(SUBJECTS)} "
-                             f"(and optional {sorted(OPTIONAL)} with workflow)")
+                             f"(and optional {sorted(OPTIONAL)}: baseline with workflow, checker with lead)")
         if not isinstance(c["id"], str) or not _ID_RE.match(c["id"]):
             raise ValueError(f"bad case id: {c['id']!r}")
         if c["id"] in seen:
@@ -115,7 +116,14 @@ def load(path=CASES):
                 raise ValueError(f"{c['id']}: unknown lead bot {c['lead']!r}")
             if "baseline" in c:
                 raise ValueError(f"{c['id']}: a baseline needs a workflow")
+            if "checker" in c:
+                if c["checker"] not in bots.load_defs():
+                    raise ValueError(f"{c['id']}: unknown checker bot {c['checker']!r}")
+                if c["checker"] == c["lead"]:
+                    raise ValueError(f"{c['id']}: the checker is the lead itself")
             continue
+        if "checker" in c:
+            raise ValueError(f"{c['id']}: a checker needs a lead")
         _one_step(c["workflow"])
         if "baseline" in c:
             _one_step(c["baseline"])
@@ -470,9 +478,11 @@ def _fixture(root, case):
     (proj / "strategy" / "intake.md").write_text(case["intake"].strip() + "\n", encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()):
         index.build(root)
-    if case.get("lead"):  # a lead off by default (cto needs a linked folder) is switched on, as the owner would
-        from core import bots
-        bots.set_active(case["lead"], True, root, WS)
+    # a bot off by default (cto needs a linked folder) is switched on, as the owner would
+    for who in (case.get("lead"), case.get("checker")):
+        if who:
+            from core import bots
+            bots.set_active(who, True, root, WS)
 
 
 def _thread(chat):
@@ -629,6 +639,16 @@ def _judge(root, maker):
 def extra_arms(args):
     """The extra arms this run asked for, in LEAD_ARMS order."""
     return tuple(a for a in LEAD_ARMS if getattr(args, a, False))
+
+
+def skipped(case, arm, run=1):
+    """The result row of a case an arm cannot run: counted as no verdict, never as a loss, so one
+    unfit case does not lose the others."""
+    out = {"id": case["id"], "run": run, "workflow": case.get("workflow"), "better": "none", "scores": {},
+           "why": f"the {arm} arm did not run: {NO_CHECKER}", "arms": {}, "pairs": {}, "judge_cost": 0.0}
+    if "lead" in case:
+        out["lead"] = case["lead"]
+    return out
 
 
 def _child(args):

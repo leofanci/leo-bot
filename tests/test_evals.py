@@ -506,7 +506,7 @@ class ComparePlans(unittest.TestCase):
                          ["acme-channel-pick", "acme-first-hire", "acme-price-change",
                           "acme-rival-price-check", "acme-stack-choice", "acme-vendor-pick"])
         for c in leads:
-            self.assertEqual(set(c), {"id", "lead", "brief", "intake"})
+            self.assertEqual(set(c), {"id", "lead", "checker", "brief", "intake"})
             self.assertIn("acme", (c["brief"] + c["intake"]).lower())
         good = leads[0]
         wf = next(c for c in compare.load() if "workflow" in c)
@@ -815,6 +815,43 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn("Repeat agreement: 1 of 1 cases", agreed)
         once = compare.summary([row(1, "best2")])  # one run each: no agreement line
         self.assertNotIn("Repeat agreement", once)
+
+    def test_lead_cases_name_a_checker_that_is_not_the_lead(self):
+        from core import bots
+        defs = bots.load_defs()
+        leads = [c for c in compare.load() if "lead" in c]
+        self.assertEqual(len(leads), 6)
+        for c in leads:
+            self.assertEqual(set(c), {"id", "lead", "checker", "brief", "intake"})
+            self.assertIn(c["checker"], defs)
+            self.assertNotEqual(c["checker"], c["lead"])
+
+    def test_a_bad_checker_is_refused(self):
+        good, wf = self.lead(), next(c for c in compare.load() if "workflow" in c)
+        bad = {"unknown checker": [dict(good, checker="nobody")],
+               "checker is the lead": [dict(good, checker=good["lead"])],
+               "checker without a lead": [dict(wf, checker="cos")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases.json"
+            for why, data in bad.items():
+                path.write_text(json.dumps(data))
+                with self.subTest(why), self.assertRaises(ValueError):
+                    compare.load(path)
+
+    def test_fixture_switches_the_checker_on(self):
+        from core import bots
+        case = {"id": "c", "lead": "ops", "checker": "cto", "brief": "b", "intake": "# Acme\n"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("index.build"):
+            compare._fixture(Path(tmp), case)
+            team = bots.team(Path(tmp), compare.WS)
+        self.assertTrue(team.bots["cto"].active and team.bots["ops"].active)
+
+    def test_a_case_without_a_checker_is_skipped_not_lost(self):
+        row = compare.skipped({"id": "x", "lead": "cmo"}, "best2", 2)
+        self.assertEqual((row["better"], row["scores"], row["arms"], row["run"]), ("none", {}, {}, 2))
+        self.assertEqual((row["lead"], row["pairs"]), ("cmo", {}))
+        self.assertIn(compare.NO_CHECKER, row["why"])
+        self.assertIn("best2", row["why"])
 
     def test_the_repeat_count_reaches_the_child_and_the_spend_prompt(self):
         seen = {}
