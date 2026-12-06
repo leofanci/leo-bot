@@ -54,6 +54,7 @@ AUTO_ANSWER = "Use your best judgment and a reasonable assumption; proceed."
 OWN_ANSWER = "Answer this yourself in this reply, with no plan."
 NO_LOOKUPS = "Do not send any FIND lookups: answer from what you have."
 NO_CHECKER = "this case names no checker bot, and the best2 and xcheck arms need one."
+SAME_TIE = "the arm's text is the baseline's: its lever did not fire, so there is nothing to judge"
 DRAFTED_INSTEAD = "Drafted a plan instead of answering."
 TICKS_PER_STEP = 6  # a plan step can take a stage, consults, a check, a revise, a recheck and a save card
 CRITERIA = ("specific", "grounded", "risks", "doable", "consistent")
@@ -293,6 +294,9 @@ def judge_pair(case, arms, rival, judge, subject="workflow", run=1):
         return {"better": "none", "scores": {}, "order": order, "judge_cost": 0.0,
                 "why": "no plan from " + " and ".join(f"the {a} arm" for a in empty)}
     plans = {a: arms[a]["plan"] for a in pair}
+    if plans[subject].strip() == plans[rival].strip():  # a lever that did not fire: nothing to judge
+        return {"better": "tie", "scores": {}, "order": order, "judge_cost": 0.0, "same": True,
+                "why": SAME_TIE}
     calls, cost, replies = [], 0.0, []
     for o in (order, order[::-1]):
         text, c = judge(judge_prompt(case, plans, o))
@@ -334,6 +338,10 @@ def summary(results):
         cost, checks = sum(a.get("cost") or 0 for a in rows), sum(a.get("check_cost") or 0 for a in rows)
         if checks:
             lines.append(f"Check turns in the {arm} arm: ${checks:.4f} of ${cost:.4f}.")
+    picks = [((r.get("arms") or {}).get("best2") or {}).get("picked") for r in results
+             if (r.get("arms") or {}).get("best2")]
+    if picks:
+        lines.append(f"best2 picked the second draft in {picks.count(2)} of {len(picks)} runs.")
     agreement = _agreement_line(results)
     return "\n".join(lines + ([agreement] if agreement else []))
 
@@ -656,6 +664,7 @@ def _child(args):
     from http.server import ThreadingHTTPServer
     from core import paths
     import dashboard.server as server
+    from evals import arms  # imported here: arms builds on this module's helpers
     root = paths.DATA
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -684,11 +693,18 @@ def _child(args):
                 # The lookup arm: the lead asked plainly, free to send its own FIND lines.
                 "find": lambda lead=lead, case=case: _arm(
                     client.post, {"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}],
-                                  "room_id": ROOM}, lead, False)}
+                                  "room_id": ROOM}, lead, False),
+                # Built on the single arm's draft, which arm_order ran first (DEPENDENT).
+                "best2": lambda case=case, lead=lead, rows=rows, run=run: arms.best2_arm(
+                    client.post, case, lead, rows["single"], run=run, ask=alone(case, args.find))}
             if "workflow" in case:
                 runs["workflow"] = flow(case["workflow"])
             if case.get("baseline"):
                 runs["baseline"] = flow(case["baseline"])
+            if "lead" in case and not case.get("checker") and any(a in extra for a in DEPENDENT):
+                results.append(skipped(case, next(a for a in DEPENDENT if a in extra), run))
+                print(f"{'skipped':>8} {case['id']} run {run}", file=sys.stderr, flush=True)
+                continue
             try:
                 order = arm_order(case, extra, run)
                 arms = run_arms(order, {a: runs[a] for a in order}, rows)
@@ -718,6 +734,8 @@ def main(argv=None):
                     help="also run the lead with read-only lookups against the lead alone")
     ap.add_argument("--auto", action="store_true",
                     help="also run each lead case as the owner would ask it, the lead picking its route")
+    ap.add_argument("--best2", action="store_true",
+                    help="also run a second draft with the case's checker bot picking one, against the lead alone")
     ap.add_argument("--repeat", type=int, default=1,
                     help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
@@ -753,6 +771,8 @@ def main(argv=None):
             more += " plus an auto run (1 to 12 more bot turns per lead case)"
         if lead_cases and "find" in asked:
             more += " plus a lookup run (up to 4 more bot turns per lead case)"
+        if lead_cases and "best2" in asked:
+            more += " plus a second draft and a pick turn per lead case"
         times = f", {args.repeat} times each" if args.repeat > 1 else ""
         answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
                        f"strong-model judge calls each{more}{times}, billed to your account. Continue? [y/N] ")
@@ -771,6 +791,8 @@ def main(argv=None):
             cmd.append("--find")
         if args.auto:
             cmd.append("--auto")
+        if args.best2:
+            cmd.append("--best2")
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})

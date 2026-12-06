@@ -853,6 +853,102 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn(compare.NO_CHECKER, row["why"])
         self.assertIn("best2", row["why"])
 
+    def test_read_pick(self):
+        from evals import arms
+        self.assertEqual(arms.read_pick("PICK: 2\nIt names the risk."), 2)
+        self.assertEqual(arms.read_pick("**PICK: 1**"), 1)
+        for bad in ("PICK: 3", "PICK: 1\nPICK: 2", "Draft 2 is better", "", None):
+            with self.subTest(bad):
+                self.assertIsNone(arms.read_pick(bad))
+
+    def test_the_pick_label_order_is_seeded_per_case_and_run(self):
+        from evals import arms
+        self.assertEqual({arms.label_order(c["id"], 1) for c in compare.load()}, {(1, 2), (2, 1)})
+        self.assertTrue([c["id"] for c in compare.load()
+                         if arms.label_order(c["id"], 2) != arms.label_order(c["id"], 1)])
+
+    def test_best2_runs_one_more_draft_then_picks(self):
+        from evals import arms
+        sent = []
+        threads = {"c2": [{"role": "user", "content": "x"},
+                          {"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "user", "content": "x"},
+                          {"role": "assistant", "bot": "gtm", "content": "PICK: 2\nmore specific",
+                           "cost": 0.01}]}
+
+        def post(payload):
+            sent.append(payload)
+            return [{"chat_id": "c2" if len(sent) == 1 else "c3"}]
+        case = {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "Price it.", "intake": "x"}
+        draft = {"plan": "Draft one, by @research.", "cost": 0.05, "status": "done", "chat": "c1"}
+        with mock.patch.object(arms, "label_order", return_value=(1, 2)):
+            got = arms.best2_arm(post, case, "cmo", draft, thread=lambda c: threads.get(c, []))
+        self.assertEqual(sent[0]["messages"][0]["content"], compare.alone(case))
+        pick = sent[1]["messages"][0]["content"]
+        self.assertTrue(pick.startswith("@gtm "))
+        self.assertIn("Draft 1:", pick)
+        self.assertIn("the research bot", pick)  # blinded: the judge's own rule, no handles
+        self.assertNotIn("@research", pick)
+        self.assertEqual((got["plan"], got["picked"], got["same"]), ("Draft two.", 2, False))
+        self.assertEqual((got["cost"], got["drafts"], got["turns"]), (0.1, 2, 2))
+
+    def test_best2_maps_the_pick_back_through_a_swapped_label_order(self):
+        from evals import arms
+        threads = {"c2": [{"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "assistant", "bot": "gtm", "content": "PICK: 1", "cost": 0.01}]}
+        sent = []
+        with mock.patch.object(arms, "label_order", return_value=(2, 1)):  # draft B sits in slot 1
+            got = arms.best2_arm(lambda p: sent.append(p) or [{"chat_id": "c2" if len(sent) == 1 else "c3"}],
+                                 {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                 "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                                 thread=lambda c: threads.get(c, []))
+        self.assertEqual((got["plan"], got["picked"]), ("Draft two.", 2))
+        self.assertLess(sent[1]["messages"][0]["content"].index("Draft two."),
+                        sent[1]["messages"][0]["content"].index("Draft one."))
+
+    def test_best2_keeps_the_first_draft_when_the_pick_does_not_hold_up(self):
+        from evals import arms
+        threads = {"c2": [{"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "assistant", "bot": "gtm", "content": "Both are fine.", "cost": 0.01}]}
+        sent = []
+        got = arms.best2_arm(lambda p: sent.append(p) or [{"chat_id": "c2" if len(sent) == 1 else "c3"}],
+                             {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                             "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                             thread=lambda c: threads.get(c, []))
+        self.assertEqual((got["plan"], got["picked"], got["same"]), ("Draft one.", "none", True))
+
+    def test_best2_with_no_second_draft_keeps_the_first_and_says_why(self):
+        from evals import arms
+        got = arms.best2_arm(lambda p: [{"chat_id": "c2"}, {"error": "Daily cap reached."}],
+                             {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                             "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                             thread=lambda c: [])
+        self.assertEqual((got["plan"], got["picked"], got["same"], got["drafts"]), ("Draft one.", "none", True, 1))
+        self.assertEqual(got["status"], "failed")
+        self.assertIn("Daily cap reached.", got["why"])
+
+    def test_an_identical_arm_is_a_tie_and_spends_no_judge_call(self):
+        calls = []
+        rows = {"best2": {"plan": "Same text.", "cost": 0.2, "same": True},
+                "single": {"plan": "Same text.", "cost": 0.1}}
+        got = compare.judge_pair(self.lead(), rows, "single",
+                                 lambda p: calls.append(p) or ("{}", 0.06), "best2")
+        self.assertEqual((got["better"], got["judge_cost"], got["same"]), ("tie", 0.0, True))
+        self.assertEqual(calls, [])
+        self.assertIn(compare.SAME_TIE, got["why"])
+        empty = compare.judge_pair(self.lead(), {"best2": {"plan": ""}, "single": {"plan": ""}}, "single",
+                                   lambda p: calls.append(p) or ("{}", 0.06), "best2")
+        self.assertEqual((empty["better"], calls), ("none", []))  # no plan at all still reports that
+
+    def test_summary_counts_how_often_best2_took_the_second_draft(self):
+        def row(run, picked):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": "tie",
+                    "scores": {}, "why": "", "judge_cost": 0.0,
+                    "arms": {"best2": {"cost": 0.2, "picked": picked}, "single": {"cost": 0.1}},
+                    "pairs": {"best2:single": {"better": "tie", "scores": {}}}}
+        text = compare.summary([row(1, 2), row(2, 1)])
+        self.assertIn("best2 picked the second draft in 1 of 2 runs.", text)
+
     def test_the_repeat_count_reaches_the_child_and_the_spend_prompt(self):
         seen = {}
 
