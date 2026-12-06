@@ -15,7 +15,12 @@ The plan arm (`--plan`, and always for a case with `lead` instead of `workflow`)
 end and judges the last step's output: against the single bot, and against the workflow when the
 case has one.
 
-    python -m evals --compare [--plan] [--case ID ...] [--cases-file PATH] [--engine ID] [--yes]
+The auto arm (`--auto`, lead cases) sends `@<lead> <brief>` as the owner would, with no /plan: the
+lead answers alone, offers a saved workflow (its START line; the arm starts it as the owner's button
+would) or drafts a plan (approved and run as in the plan arm). Its result says which (`route`), and
+is judged against the single bot.
+
+    python -m evals --compare [--plan] [--auto] [--case ID ...] [--cases-file PATH] [--engine ID] [--yes]
 
 `--cases-file` reads the same JSON shape from any path, for real tasks kept out of tracked files.
 """
@@ -121,15 +126,17 @@ def rivals(case):
     return [r for r in RIVALS if r == "single" or r in case]
 
 
-def pairs(case, with_plan=False, with_find=False):
+def pairs(case, with_plan=False, with_find=False, with_auto=False):
     """(subject, rival) pairs judged in this case: the workflow against its rivals, the drafted
-    plan against the single bot and the workflow (with `--plan`; always for a lead case), or, with
-    `--find`, the lead's read-only lookups against the lead alone."""
+    plan against the single bot and the workflow (with `--plan`; always for a lead case), with
+    `--find` the lead's read-only lookups against the lead alone, and with `--auto` (lead cases)
+    the lead's own route against the lead alone."""
     if "workflow" not in case:
+        auto = [("auto", "single")] if with_auto else []
         if not with_find:
-            return [("plan", "single")]
+            return [("plan", "single")] + auto
         # Both flags: the lookup arm is the headline, and a plan asked for is still judged.
-        return [("find", "single")] + ([("plan", "single")] if with_plan else [])
+        return [("find", "single")] + ([("plan", "single")] if with_plan else []) + auto
     out = [("workflow", r) for r in rivals(case)]
     return out + ([("plan", "single"), ("plan", "workflow")] if with_plan else [])
 
@@ -139,9 +146,9 @@ def pair_key(subject, rival):
     return rival if subject == "workflow" else f"{subject}:{rival}"
 
 
-def arm_order(case, with_plan=False, with_find=False):
+def arm_order(case, with_plan=False, with_find=False, with_auto=False):
     """Every arm of a case, in the order they run: rotated by a seed per case, the same every run."""
-    arms = list(dict.fromkeys(a for p in pairs(case, with_plan, with_find) for a in p))
+    arms = list(dict.fromkeys(a for p in pairs(case, with_plan, with_find, with_auto) for a in p))
     if "workflow" in arms:  # as before plans: the workflow first, then its rivals, then the plan
         arms.remove("workflow")
         arms.insert(0, "workflow")
@@ -270,13 +277,13 @@ def judge_pair(case, arms, rival, judge, subject="workflow"):
     return {**combine(*calls), "order": order, "judge_cost": round(cost, 6), "judge_replies": replies}
 
 
-def judge_case(case, arms, judge, with_plan=False, with_find=False):
+def judge_case(case, arms, judge, with_plan=False, with_find=False, with_auto=False):
     """One case's result. `judge(prompt)` returns (text, cost). A pair with an arm that has no plan
     is marked and not judged. The top-level verdict is the workflow (or, in a lead case, the drafted
     plan, or its lookups with `--find`) against the single bot."""
     kept = {arm: dict(row, plan=(row.get("plan") or "")[:live.REPLY_KEEP]) for arm, row in arms.items()}
     got = {pair_key(sub, r): judge_pair(case, arms, r, judge, sub)
-           for sub, r in pairs(case, with_plan, with_find)}
+           for sub, r in pairs(case, with_plan, with_find, with_auto)}
     head = got["single" if "workflow" in case else ("find:single" if with_find else "plan:single")]
     out = {"id": case["id"], "workflow": case.get("workflow"), "baseline": case.get("baseline"),
            "order": head["order"], "arms": kept, "better": head["better"], "scores": head["scores"],
@@ -291,6 +298,15 @@ def summary(results):
     lines = _workflow_lines(flows) if flows or not results else []
     for key in sorted({k for r in results for k in (r.get("pairs") or {}) if ":" in k}):
         lines.append(_pair_line([r for r in results if key in (r.get("pairs") or {})], *key.split(":")))
+    routes = [((r.get("arms") or {}).get("auto") or {}).get("route") for r in results]
+    routes = [x for x in routes if x]
+    if routes:
+        lines.append("Auto routes: " + ", ".join(f"{x} {routes.count(x)}" for x in sorted(set(routes))) + ".")
+    for arm in ("plan", "auto"):
+        rows = [(r.get("arms") or {}).get(arm) or {} for r in results]
+        cost, checks = sum(a.get("cost") or 0 for a in rows), sum(a.get("check_cost") or 0 for a in rows)
+        if checks:
+            lines.append(f"Check turns in the {arm} arm: ${checks:.4f} of ${cost:.4f}.")
     return "\n".join(lines)
 
 
@@ -437,12 +453,31 @@ def workflow_plan(messages, maker):
     return plan
 
 
+CHECK_LABEL = re.compile(r"^@[\w-]+ Check step \d+ of ")
+
+
+def check_cost(msgs):
+    """What the check turns of a run cost: the replies to a `@<bot> Check step N of` label."""
+    total, label = 0.0, ""
+    for m in msgs:
+        if m.get("role") == "user":
+            label = m.get("content") or ""
+        elif CHECK_LABEL.match(label):
+            total += m.get("cost") or 0
+    return round(total, 6)
+
+
 def plan_arm(post, case, lead, thread=None):
     """The drafted-plan arm: `@<lead> /plan <brief>`, the plan approved as the owner's card does (the
     server reads it from the saved message), its run ticked to the end, the last step's output judged."""
     thread = thread or _thread
     started = time.time()
     events = post({"messages": [{"role": "user", "content": f"@{lead} /plan {case['brief']}"}], "room_id": ROOM})
+    return _planned(post, events, lead, started, thread)
+
+
+def _planned(post, events, lead, started, thread):
+    """The plan arm from its first turn's events: the drafted plan approved and run to the end."""
     src = next((e["chat_id"] for e in events if isinstance(e.get("chat_id"), str)), None)
     drafted = thread(src)
     at = next((i for i in range(len(drafted) - 1, -1, -1) if isinstance(drafted[i].get("plan"), dict)), None)
@@ -467,8 +502,41 @@ def plan_arm(post, case, lead, thread=None):
                   if f.strip().lower().startswith("bot:")), lead)
     msgs = [m for c in dict.fromkeys(c for c in (src, got["chat"]) if c) for m in thread(c)]
     return {**got, "plan": workflow_plan(thread(got["chat"]), maker), "reached": f"{reached}/{len(lines)}",
-            "cost": round(sum(m.get("cost") or 0 for m in msgs), 6),
+            "cost": round(sum(m.get("cost") or 0 for m in msgs), 6), "check_cost": check_cost(msgs),
             "turns": sum(1 for m in msgs if m.get("role") != "user"), "steps": len(lines), "lines": lines,
+            "seconds": round(time.time() - started, 1)}
+
+
+def auto_arm(post, case, lead, thread=None):
+    """The auto arm: `@<lead> <brief>` as the owner would send it. The lead's own route decides the
+    rest: a drafted plan runs as in the plan arm, an offered workflow is started as its button does
+    (`/<name> <brief>` in a new thread) and ticked to the end, an answer is judged as it is."""
+    thread = thread or _thread
+    started = time.time()
+    events = post({"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}], "room_id": ROOM})
+    if any(isinstance(e.get("plan"), dict) for e in events):
+        return {**_planned(post, events, lead, started, thread), "route": "plan"}
+    src = next((e["chat_id"] for e in events if isinstance(e.get("chat_id"), str)), None)
+    first = thread(src)
+    offer = next((e["workflow_offer"] for e in events if isinstance(e.get("workflow_offer"), dict)), None)
+    if offer is None:
+        err = next((str(e["error"]) for e in events if e.get("error")), "")
+        return {"chat": src, "status": "failed" if err or not src else "done", "why": err, "ticks": 0,
+                "route": "answer", "plan": next((m.get("content") or "" for m in reversed(first)
+                                                 if m.get("bot") == lead), ""),
+                "cost": round(sum(m.get("cost") or 0 for m in first), 6),
+                "turns": sum(1 for m in first if m.get("role") != "user"),
+                "seconds": round(time.time() - started, 1)}
+    name = offer.get("name") or ""
+    got = drive(post, {"messages": [{"role": "user", "content": f"/{name} {offer.get('brief') or case['brief']}"}],
+                       "room_id": ROOM})
+    from core import workflows
+    wf = workflows.load(name)
+    maker = wf.steps[min(max(int(got.get("step") or 1), 1), len(wf.steps)) - 1].bot if wf else lead
+    msgs = first + thread(got["chat"])
+    return {**got, "route": f"workflow /{name}", "plan": workflow_plan(thread(got["chat"]), maker),
+            "cost": round(sum(m.get("cost") or 0 for m in msgs), 6), "check_cost": check_cost(msgs),
+            "turns": sum(1 for m in msgs if m.get("role") != "user"),
             "seconds": round(time.time() - started, 1)}
 
 
@@ -544,6 +612,7 @@ def _child(args):
                 client.post, {"messages": [{"role": "user", "content": alone(case, args.find)}],
                               "room_id": ROOM}, lead, False),
                 "plan": lambda case=case, lead=lead: plan_arm(client.post, case, lead),
+                "auto": lambda case=case, lead=lead: auto_arm(client.post, case, lead),
                 # The lookup arm: the lead asked plainly, free to send its own FIND lines.
                 "find": lambda lead=lead, case=case: _arm(
                     client.post, {"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}],
@@ -553,9 +622,9 @@ def _child(args):
             if case.get("baseline"):
                 runs["baseline"] = flow(case["baseline"])
             try:
-                order = arm_order(case, args.plan, args.find)
+                order = arm_order(case, args.plan, args.find, args.auto)
                 arms = run_arms(order, {a: runs[a] for a in order})
-                result = judge_case(case, arms, _judge(root, lead), args.plan, args.find)
+                result = judge_case(case, arms, _judge(root, lead), args.plan, args.find, args.auto)
             except Exception as e:  # noqa: BLE001 - one broken case must not lose the others
                 result = {"id": case["id"], "workflow": case.get("workflow"), "better": "none", "scores": {},
                           "why": f"crashed: {type(e).__name__}: {e}", "arms": {}, "judge_cost": 0.0}
@@ -579,6 +648,8 @@ def main(argv=None):
                     help="also run a plan the lead bot drafts (/plan), against the single bot and the workflow")
     ap.add_argument("--find", action="store_true",
                     help="also run the lead with read-only lookups against the lead alone")
+    ap.add_argument("--auto", action="store_true",
+                    help="also run each lead case as the owner would ask it, the lead picking its route")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
     ap.add_argument("--yes", action="store_true", help="do not ask before spending")
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
@@ -605,6 +676,8 @@ def main(argv=None):
         plan = (lead_cases and not args.find) or args.plan
         extra = (" plus a drafted plan run (about 3 to 12 more bot turns and 2 to 4 more judge calls)"
                  if plan else "")
+        if args.auto and lead_cases:
+            extra += " plus an auto run (1 to 12 more bot turns per lead case)"
         if args.find and lead_cases:
             extra += " plus a lookup run (up to 4 more bot turns per lead case)"
         answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
@@ -622,6 +695,8 @@ def main(argv=None):
             cmd.append("--plan")
         if args.find:
             cmd.append("--find")
+        if args.auto:
+            cmd.append("--auto")
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})
         if proc.returncode != 0 or not out.exists():
             print(f"The compare run on {engine} stopped before it finished; see the error above.", file=sys.stderr)

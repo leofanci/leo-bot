@@ -163,6 +163,21 @@ class ChatSession:
             self._last_bot = self._pending_bot
         self._pending_bot = None
 
+    def ask_fresh(self, prompt, text, model=None):
+        """One tool-free call on self.engine outside this thread's session (a workflow check reads
+        one reply): (kind, payload) events like `ask`, its reply then its usage and cost. The
+        session neither runs nor counts a turn. A failed call is an error event."""
+        try:
+            got = self.engine.complete_metered(prompt, text, model)
+        except Exception as e:  # noqa: BLE001 - shown like a failed engine run
+            yield ("error", f"The check could not run: {str(e)[:300]}")
+            return
+        usage = got.get("usage") if isinstance(got.get("usage"), dict) else None
+        reply = got.get("text") or ""
+        yield ("delta", reply)
+        yield ("done", {"result": reply, "cost": got.get("cost"), "usage": usage,
+                        "tokens": sum(v for v in (usage or {}).values() if type(v) is int) or None})
+
     def note_skill(self, skill, explicit=False):
         """Record routed skill for this turn (applied after successful completion)."""
         self._pending_skill = skill
