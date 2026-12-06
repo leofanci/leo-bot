@@ -182,15 +182,15 @@ class CompareArm(unittest.TestCase):
     def test_find_pairs_and_arm_order(self):
         from evals import compare
         case = {"id": "price-check", "lead": "cmo", "brief": "b"}
-        self.assertEqual(compare.pairs(case, with_find=True), [("find", "single")])
-        self.assertEqual(sorted(compare.arm_order(case, with_find=True)), ["find", "single"])
+        self.assertEqual(compare.pairs(case, ("find",)), [("find", "single")])
+        self.assertEqual(sorted(compare.arm_order(case, ("find",))), ["find", "single"])
 
     def test_find_and_plan_together_keep_both_pairs(self):
         from evals import compare
         case = {"id": "price-check", "lead": "cmo", "brief": "b"}
-        self.assertEqual(compare.pairs(case, with_plan=True, with_find=True),
+        self.assertEqual(compare.pairs(case, ("find", "plan")),
                          [("find", "single"), ("plan", "single")])
-        self.assertEqual(sorted(compare.arm_order(case, with_plan=True, with_find=True)),
+        self.assertEqual(sorted(compare.arm_order(case, ("find", "plan"))),
                          ["find", "plan", "single"])
 
     def test_the_single_arm_is_told_not_to_look_things_up(self):
