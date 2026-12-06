@@ -523,15 +523,15 @@ class ComparePlans(unittest.TestCase):
         wf = next(c for c in compare.load() if "workflow" in c)
         lead = next(c for c in compare.load() if "lead" in c)
         plain = {k: v for k, v in wf.items() if k != "baseline"}
-        self.assertEqual(compare.pairs(wf, False), [("workflow", "single"), ("workflow", "baseline")])
-        self.assertEqual(compare.pairs(plain, False), [("workflow", "single")])
-        self.assertEqual(compare.pairs(wf, True), [("workflow", "single"), ("workflow", "baseline"),
-                                                   ("plan", "single"), ("plan", "workflow")])
-        self.assertEqual(compare.pairs(lead, False), [("plan", "single")])
-        self.assertEqual(compare.pairs(lead, True), [("plan", "single")])
-        self.assertEqual(sorted(compare.arm_order(wf, True)), ["baseline", "plan", "single", "workflow"])
+        self.assertEqual(compare.pairs(wf), [("workflow", "single"), ("workflow", "baseline")])
+        self.assertEqual(compare.pairs(plain), [("workflow", "single")])
+        self.assertEqual(compare.pairs(wf, ("plan",)), [("workflow", "single"), ("workflow", "baseline"),
+                                                        ("plan", "single"), ("plan", "workflow")])
+        self.assertEqual(compare.pairs(lead), [("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("plan",)), [("plan", "single")])
+        self.assertEqual(sorted(compare.arm_order(wf, ("plan",))), ["baseline", "plan", "single", "workflow"])
         self.assertEqual(sorted(compare.arm_order(lead)), ["plan", "single"])
-        self.assertEqual(compare.arm_order(wf), compare.arm_order(wf, False))  # unchanged without --plan
+        self.assertEqual(compare.arm_order(wf), compare.arm_order(wf, ()))  # unchanged without --plan
 
     def plan_events(self):
         return [{"chat_id": "c1"}, {"plan": {"title": "T", "lines": ["bot: research | output: x",
@@ -596,9 +596,11 @@ class ComparePlans(unittest.TestCase):
     def test_auto_pairs_and_order(self):
         wf = next(c for c in compare.load() if "workflow" in c)
         lead = next(c for c in compare.load() if "lead" in c)
-        self.assertEqual(compare.pairs(lead, False, False, True), [("plan", "single"), ("auto", "single")])
-        self.assertEqual(compare.pairs(wf, False, False, True), compare.pairs(wf, False))  # lead cases only
-        self.assertEqual(sorted(compare.arm_order(lead, False, False, True)), ["auto", "plan", "single"])
+        # A flag now runs what it names: --auto alone no longer also pays for the plan arm.
+        self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
+        self.assertEqual(compare.pairs(lead, ("auto", "plan")), [("plan", "single"), ("auto", "single")])
+        self.assertEqual(compare.pairs(wf, ("auto",)), compare.pairs(wf))  # lead cases only
+        self.assertEqual(sorted(compare.arm_order(lead, ("auto", "plan"))), ["auto", "plan", "single"])
 
     def test_check_cost_counts_check_replies_only(self):
         msgs = [{"role": "user", "content": "@gtm Step 1 of 1 of T"},
@@ -710,7 +712,7 @@ class ComparePlans(unittest.TestCase):
         self.assertEqual(got["pairs"]["plan:single"]["scores"], {"plan": 22.0, "single": 20.0})
         wf = next(c for c in compare.load() if "workflow" in c)
         arms = {a: {"plan": f"{a} plan", "cost": 0.1} for a in ("workflow", "single", "baseline", "plan")}
-        got = compare.judge_case(wf, arms, judge, with_plan=True)
+        got = compare.judge_case(wf, arms, judge, ("plan",))
         self.assertEqual(sorted(got["pairs"]), ["baseline", "plan:single", "plan:workflow", "single"])
         self.assertEqual(got["pairs"]["plan:workflow"]["better"], "plan")
 
@@ -746,6 +748,92 @@ class ComparePlans(unittest.TestCase):
         no_plan = [c for c in json.loads(live.CASES.read_text()) if (c.get("expect") or {}).get("plan") is False]
         self.assertEqual(len(no_plan), 3)
         self.assertEqual(sorted(c["msg"].split()[0] for c in no_plan), ["@cmo", "@gtm", "@research"])
+
+
+class AccuracyArms(unittest.TestCase):
+    """The measurement arms: one extra-arm tuple per case, and repeated runs of the same case."""
+
+    def lead(self):
+        return next(c for c in compare.load() if "lead" in c)
+
+    def test_extra_tuple_orders_the_pairs_and_the_head(self):
+        lead, wf = self.lead(), next(c for c in compare.load() if "workflow" in c)
+        self.assertEqual(compare.pairs(lead), [("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
+        self.assertEqual(compare.pairs(lead, ("plan", "best2", "xcheck")),
+                         [("best2", "single"), ("xcheck", "single"), ("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("find", "plan")), [("find", "single"), ("plan", "single")])
+        self.assertEqual(compare.pairs(wf, ("best2",)), compare.pairs(wf))  # lead cases only
+        self.assertEqual(compare.pairs(wf, ("plan",)),
+                         [("workflow", "single"), ("workflow", "baseline"),
+                          ("plan", "single"), ("plan", "workflow")])
+
+    def test_a_dependent_arm_keeps_single_first(self):
+        lead = self.lead()
+        for extra in (("best2",), ("xcheck",), ("best2", "xcheck"), ("best2", "find")):
+            with self.subTest(extra):
+                order = compare.arm_order(lead, extra)
+                self.assertEqual(order[:2], ["single", extra[0]])
+                self.assertEqual(sorted(order),
+                                 sorted({a for p in compare.pairs(lead, extra) for a in p}))
+
+    def test_run_one_keeps_todays_seeds_and_later_runs_differ(self):
+        lead = self.lead()
+        self.assertEqual(compare.order_for(lead["id"], 1), compare.order_for(lead["id"]))
+        self.assertEqual(compare.arm_order(lead, ("find",), 1), compare.arm_order(lead, ("find",)))
+        self.assertTrue([c["id"] for c in compare.load()
+                         if compare.order_for(c["id"], 2) != compare.order_for(c["id"], 1)])
+
+    def test_run_arms_fills_the_callers_rows(self):
+        rows, ran = {}, []
+        runs = {"single": lambda: ran.append("single") or {"arm": "single"},
+                "best2": lambda: ran.append(rows.get("single", {}).get("arm")) or {"arm": "best2"}}
+        out = compare.run_arms(["single", "best2"], runs, rows)
+        self.assertEqual(ran, ["single", "single"])  # the dependent arm saw the finished row
+        self.assertEqual(out, rows)
+
+    def test_repeat_bounds(self):
+        for bad in ("0", "4"):
+            with self.subTest(bad), mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(compare.main(["--repeat", bad]), 2)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            compare.main(["--repeat", "x"])  # argparse refuses a non-integer itself
+
+    def test_summary_lists_every_run_and_their_agreement(self):
+        def row(run, better):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": better,
+                    "scores": {"best2": 21, "single": 20}, "why": "", "judge_cost": 0.02,
+                    "arms": {"best2": {"cost": 0.2}, "single": {"cost": 0.1}},
+                    "pairs": {"best2:single": {"better": better, "scores": {"best2": 21, "single": 20}}}}
+        text = compare.summary([row(1, "best2"), row(2, "single")])
+        self.assertIn("acme-price-change run 1: best2", text)
+        self.assertIn("acme-price-change run 2: single", text)
+        self.assertIn("Repeat agreement: 0 of 1 cases", text)
+        self.assertIn("best2 vs single: best2 better in 1/2", text)
+        agreed = compare.summary([row(1, "best2"), row(2, "best2")])
+        self.assertIn("Repeat agreement: 1 of 1 cases", agreed)
+        once = compare.summary([row(1, "best2")])  # one run each: no agreement line
+        self.assertNotIn("Repeat agreement", once)
+
+    def test_the_repeat_count_reaches_the_child_and_the_spend_prompt(self):
+        seen = {}
+
+        def fake_run(cmd, cwd, env):
+            seen["cmd"] = cmd
+            Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([
+                {"id": "acme-price-change", "lead": "cmo", "run": r, "better": "tie", "scores": {}, "why": "",
+                 "judge_cost": 0.0, "arms": {}, "pairs": {}} for r in (1, 2)]))
+            return mock.Mock(returncode=0)
+        asked = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(compare, "_runs_dir", return_value=Path(tmp)), \
+                mock.patch.object(compare.subprocess, "run", side_effect=fake_run), \
+                mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "y"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(compare.main(["--case", "acme-price-change", "--repeat", "2"]), 0)
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--repeat") + 1], "2")
+        self.assertIn("2 times", asked[0])
 
 
 class Cli(unittest.TestCase):

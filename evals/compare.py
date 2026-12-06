@@ -43,6 +43,11 @@ SUBJECTS = ("workflow", "lead")  # exactly one per case
 OPTIONAL = {"baseline"}  # needs `workflow`
 ARMS = ("workflow", "single")
 RIVALS = ("single", "baseline")  # each judged against the workflow
+# A lead case's extra arms, highest precedence first: the first one a run asks for is its headline
+# pair. An arm built on the single arm's own draft (DEPENDENT) runs right after it.
+LEAD_ARMS = ("best2", "xcheck", "find", "plan", "auto")
+DEPENDENT = ("best2", "xcheck")
+MAX_REPEAT = 3  # one run of a case is noise; more than three is spend with little to show
 APPROVED = "Yes, approved."  # what the browser sends for Approve on a card
 # A step's open question, answered generically: no real owner is here to ask.
 AUTO_ANSWER = "Use your best judgment and a reasonable assumption; proceed."
@@ -126,19 +131,14 @@ def rivals(case):
     return [r for r in RIVALS if r == "single" or r in case]
 
 
-def pairs(case, with_plan=False, with_find=False, with_auto=False):
-    """(subject, rival) pairs judged in this case: the workflow against its rivals, the drafted
-    plan against the single bot and the workflow (with `--plan`; always for a lead case), with
-    `--find` the lead's read-only lookups against the lead alone, and with `--auto` (lead cases)
-    the lead's own route against the lead alone."""
+def pairs(case, extra=()):
+    """(subject, rival) pairs judged in this case: the workflow against its rivals, plus, in
+    `LEAD_ARMS` order, each extra arm the flags asked for against the lead alone. A lead case with
+    no extra arm judges the plan the lead drafts, as it did before the flags existed."""
     if "workflow" not in case:
-        auto = [("auto", "single")] if with_auto else []
-        if not with_find:
-            return [("plan", "single")] + auto
-        # Both flags: the lookup arm is the headline, and a plan asked for is still judged.
-        return [("find", "single")] + ([("plan", "single")] if with_plan else []) + auto
+        return [(a, "single") for a in (tuple(a for a in LEAD_ARMS if a in extra) or ("plan",))]
     out = [("workflow", r) for r in rivals(case)]
-    return out + ([("plan", "single"), ("plan", "workflow")] if with_plan else [])
+    return out + ([("plan", "single"), ("plan", "workflow")] if "plan" in extra else [])
 
 
 def pair_key(subject, rival):
@@ -146,14 +146,27 @@ def pair_key(subject, rival):
     return rival if subject == "workflow" else f"{subject}:{rival}"
 
 
-def arm_order(case, with_plan=False, with_find=False, with_auto=False):
-    """Every arm of a case, in the order they run: rotated by a seed per case, the same every run."""
-    arms = list(dict.fromkeys(a for p in pairs(case, with_plan, with_find, with_auto) for a in p))
+def _seed(key, run=1):
+    """A byte seeded by `key`, and by `run` from the second repeat on: run 1 keeps the seed every
+    saved run was made with, so a repeat rotates without moving the first one."""
+    return hashlib.sha256((key if run == 1 else f"{key}:{run}").encode()).digest()[0]
+
+
+def arm_order(case, extra=(), run=1):
+    """Every arm of a case, in the order they run: rotated by a seed per case and repeat, the same
+    every time that pair runs. An arm built on the single arm's draft (DEPENDENT) runs right after
+    it, so those stay put and only the rest rotate."""
+    arms = list(dict.fromkeys(a for p in pairs(case, extra) for a in p))
     if "workflow" in arms:  # as before plans: the workflow first, then its rivals, then the plan
         arms.remove("workflow")
         arms.insert(0, "workflow")
-    k = hashlib.sha256(f"arms:{case['id']}".encode()).digest()[0] % len(arms)
-    return arms[k:] + arms[:k]
+    dependent = [a for a in LEAD_ARMS if a in DEPENDENT and a in arms]
+    fixed = ["single", *dependent] if dependent else []
+    rest = [a for a in arms if a not in fixed]
+    if not rest:
+        return fixed
+    k = _seed(f"arms:{case['id']}", run) % len(rest)
+    return fixed + rest[k:] + rest[:k]
 
 
 def drive(post, first, limit=12):
@@ -192,16 +205,20 @@ def drive(post, first, limit=12):
     return {"chat": chat, "status": status, "why": why, "ticks": ticks, **at}
 
 
-def order_for(case_id):
-    """The A/B order of a case: random, but the same every run of that case."""
-    flip = hashlib.sha256(f"compare:{case_id}".encode()).digest()[0] & 1
-    return list(reversed(ARMS)) if flip else list(ARMS)
+def order_for(case_id, run=1):
+    """The A/B order of a case: random, but the same every time that case and repeat run."""
+    return list(reversed(ARMS)) if _seed(f"compare:{case_id}", run) & 1 else list(ARMS)
 
 
-def run_arms(order, runs):
+def run_arms(order, runs, done=None):
     """Each arm's result, run in `order`: the first arm writes the shared prompt cache cold and
-    the second reads it, so the case order also decides which arm pays for that."""
-    return {arm: runs[arm]() for arm in order}
+    the second reads it, so the case order also decides which arm pays for that. `done`, when
+    given, is the caller's dict and holds each arm's row as it finishes, so an arm built on an
+    earlier one reads it there."""
+    done = {} if done is None else done
+    for arm in order:
+        done[arm] = runs[arm]()
+    return done
 
 
 def _blind(text):
@@ -258,10 +275,10 @@ def combine(first, second):
     return {"better": better, "scores": scores, "why": got[0]["why"]}
 
 
-def judge_pair(case, arms, rival, judge, subject="workflow"):
+def judge_pair(case, arms, rival, judge, subject="workflow", run=1):
     """`subject` against `rival`, judged twice with the order swapped."""
     pair = [subject, rival]
-    order = order_for(case["id"])
+    order = order_for(case["id"], run)
     order = pair if order[0] == "workflow" else pair[::-1]
     empty = [arm for arm in pair if not (arms.get(arm) or {}).get("plan", "").strip()]
     if empty:
@@ -277,15 +294,16 @@ def judge_pair(case, arms, rival, judge, subject="workflow"):
     return {**combine(*calls), "order": order, "judge_cost": round(cost, 6), "judge_replies": replies}
 
 
-def judge_case(case, arms, judge, with_plan=False, with_find=False, with_auto=False):
-    """One case's result. `judge(prompt)` returns (text, cost). A pair with an arm that has no plan
-    is marked and not judged. The top-level verdict is the workflow (or, in a lead case, the drafted
-    plan, or its lookups with `--find`) against the single bot."""
+def judge_case(case, arms, judge, extra=(), run=1):
+    """One case's result in repeat `run`. `judge(prompt)` returns (text, cost). A pair with an arm
+    that has no plan is marked and not judged. The top-level verdict is the first pair of the case:
+    the workflow against the single bot, or a lead case's highest-precedence extra arm (LEAD_ARMS)
+    against the lead alone."""
     kept = {arm: dict(row, plan=(row.get("plan") or "")[:live.REPLY_KEEP]) for arm, row in arms.items()}
-    got = {pair_key(sub, r): judge_pair(case, arms, r, judge, sub)
-           for sub, r in pairs(case, with_plan, with_find, with_auto)}
-    head = got["single" if "workflow" in case else ("find:single" if with_find else "plan:single")]
-    out = {"id": case["id"], "workflow": case.get("workflow"), "baseline": case.get("baseline"),
+    judged = pairs(case, extra)
+    got = {pair_key(sub, r): judge_pair(case, arms, r, judge, sub, run) for sub, r in judged}
+    head = got[pair_key(*judged[0])]
+    out = {"id": case["id"], "run": run, "workflow": case.get("workflow"), "baseline": case.get("baseline"),
            "order": head["order"], "arms": kept, "better": head["better"], "scores": head["scores"],
            "why": head["why"], "pairs": got, "judge_cost": round(sum(p["judge_cost"] for p in got.values()), 6)}
     if "lead" in case:
@@ -296,6 +314,7 @@ def judge_case(case, arms, judge, with_plan=False, with_find=False, with_auto=Fa
 def summary(results):
     flows = [r for r in results if not r.get("lead")]
     lines = _workflow_lines(flows) if flows or not results else []
+    lines += [_run_line(r) for r in results if r.get("lead")]
     for key in sorted({k for r in results for k in (r.get("pairs") or {}) if ":" in k}):
         lines.append(_pair_line([r for r in results if key in (r.get("pairs") or {})], *key.split(":")))
     routes = [((r.get("arms") or {}).get("auto") or {}).get("route") for r in results]
@@ -307,7 +326,28 @@ def summary(results):
         cost, checks = sum(a.get("cost") or 0 for a in rows), sum(a.get("check_cost") or 0 for a in rows)
         if checks:
             lines.append(f"Check turns in the {arm} arm: ${checks:.4f} of ${cost:.4f}.")
-    return "\n".join(lines)
+    agreement = _agreement_line(results)
+    return "\n".join(lines + ([agreement] if agreement else []))
+
+
+def _run_line(result):
+    """One run of a lead case: its verdict, the scores and what each arm cost."""
+    arms, sc = result.get("arms") or {}, result.get("scores") or {}
+    costs = ", ".join(f"{a} ${(arms.get(a) or {}).get('cost') or 0:.4f}" for a in sorted(arms))
+    scores = "  (" + ", ".join(f"{a} {sc[a]}/25" for a in sorted(sc)) + ")" if sc else ""
+    return f"{result['id']} run {result.get('run') or 1}: {result['better']}{scores}  {costs}".rstrip()
+
+
+def _agreement_line(results):
+    """How many repeated cases gave the same verdict every run ("" when no case ran twice)."""
+    per_case = {}
+    for r in results:
+        per_case.setdefault(r["id"], []).append(r.get("better"))
+    repeated = {k: v for k, v in per_case.items() if len(v) > 1}
+    if not repeated:
+        return ""
+    same = sum(len(set(v)) == 1 for v in repeated.values())
+    return f"Repeat agreement: {same} of {len(repeated)} cases gave the same verdict every run."
 
 
 def _pair_line(results, subject, rival):
@@ -586,6 +626,11 @@ def _judge(root, maker):
     return judge
 
 
+def extra_arms(args):
+    """The extra arms this run asked for, in LEAD_ARMS order."""
+    return tuple(a for a in LEAD_ARMS if getattr(args, a, False))
+
+
 def _child(args):
     import threading
     from http.server import ThreadingHTTPServer
@@ -595,9 +640,11 @@ def _child(args):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     results = []
+    extra = extra_arms(args)
     try:
         client = _Client(srv.server_address[1], server.AUTH_TOKEN)
-        for case in load(args.cases_file):
+        for run, case in [(r, c) for r in range(1, max(1, int(args.repeat or 1)) + 1)
+                          for c in load(args.cases_file)]:
             if args.case and case["id"] not in args.case:
                 continue
             _fixture(root, case)
@@ -608,6 +655,7 @@ def _child(args):
                                                   "room_id": ROOM}, maker, True)
             # the single bot: the workflow's maker with its skill, or the case's lead
             lead = _one_step(case["workflow"]).steps[0].bot if "workflow" in case else case["lead"]
+            rows = {}  # each arm's row as it finishes: an arm built on the single arm's draft reads it here
             runs = {"single": lambda lead=lead, case=case: _arm(
                 client.post, {"messages": [{"role": "user", "content": alone(case, args.find)}],
                               "room_id": ROOM}, lead, False),
@@ -622,16 +670,16 @@ def _child(args):
             if case.get("baseline"):
                 runs["baseline"] = flow(case["baseline"])
             try:
-                order = arm_order(case, args.plan, args.find, args.auto)
-                arms = run_arms(order, {a: runs[a] for a in order})
-                result = judge_case(case, arms, _judge(root, lead), args.plan, args.find, args.auto)
+                order = arm_order(case, extra, run)
+                arms = run_arms(order, {a: runs[a] for a in order}, rows)
+                result = judge_case(case, arms, _judge(root, lead), extra, run)
             except Exception as e:  # noqa: BLE001 - one broken case must not lose the others
-                result = {"id": case["id"], "workflow": case.get("workflow"), "better": "none", "scores": {},
-                          "why": f"crashed: {type(e).__name__}: {e}", "arms": {}, "judge_cost": 0.0}
+                result = {"id": case["id"], "run": run, "workflow": case.get("workflow"), "better": "none",
+                          "scores": {}, "why": f"crashed: {type(e).__name__}: {e}", "arms": {}, "judge_cost": 0.0}
                 if "lead" in case:
                     result["lead"] = case["lead"]
             results.append(result)
-            print(f"{result['better']:>8} {case['id']}", file=sys.stderr, flush=True)
+            print(f"{result['better']:>8} {case['id']} run {run}", file=sys.stderr, flush=True)
     finally:
         srv.shutdown()
         srv.server_close()
@@ -650,6 +698,8 @@ def main(argv=None):
                     help="also run the lead with read-only lookups against the lead alone")
     ap.add_argument("--auto", action="store_true",
                     help="also run each lead case as the owner would ask it, the lead picking its route")
+    ap.add_argument("--repeat", type=int, default=1,
+                    help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
     ap.add_argument("--yes", action="store_true", help="do not ask before spending")
     ap.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
@@ -658,6 +708,9 @@ def main(argv=None):
     args.cases_file = str(Path(args.cases_file).resolve())
     if args.child:
         return _child(args)
+    if not 1 <= args.repeat <= MAX_REPEAT:
+        print(f"--repeat takes 1 to {MAX_REPEAT}.", file=sys.stderr)
+        return 2
 
     from core import paths
     from dashboard.engines import config, registry
@@ -673,15 +726,16 @@ def main(argv=None):
     engine = args.engine or registry.default_id(config.load(paths.DATA))
     if not args.yes:
         lead_cases = any("lead" in c for c in cases)
-        plan = (lead_cases and not args.find) or args.plan
-        extra = (" plus a drafted plan run (about 3 to 12 more bot turns and 2 to 4 more judge calls)"
-                 if plan else "")
-        if args.auto and lead_cases:
-            extra += " plus an auto run (1 to 12 more bot turns per lead case)"
-        if args.find and lead_cases:
-            extra += " plus a lookup run (up to 4 more bot turns per lead case)"
+        asked = extra_arms(args)
+        more = (" plus a drafted plan run (about 3 to 12 more bot turns and 2 to 4 more judge calls)"
+                if args.plan or (lead_cases and not asked) else "")
+        if lead_cases and "auto" in asked:
+            more += " plus an auto run (1 to 12 more bot turns per lead case)"
+        if lead_cases and "find" in asked:
+            more += " plus a lookup run (up to 4 more bot turns per lead case)"
+        times = f", {args.repeat} times each" if args.repeat > 1 else ""
         answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
-                       f"strong-model judge calls each{extra}, billed to your account. Continue? [y/N] ")
+                       f"strong-model judge calls each{more}{times}, billed to your account. Continue? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing was sent.")
             return 1
@@ -697,6 +751,8 @@ def main(argv=None):
             cmd.append("--find")
         if args.auto:
             cmd.append("--auto")
+        if args.repeat != 1:
+            cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})
         if proc.returncode != 0 or not out.exists():
             print(f"The compare run on {engine} stopped before it finished; see the error above.", file=sys.stderr)
