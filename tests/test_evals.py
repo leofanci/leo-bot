@@ -1067,6 +1067,25 @@ class Cli(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(entry.main(["--bogus"]), 2)
         self.assertIn("--compare [--plan]", err.getvalue())
+        for flag in ("--best2", "--xcheck", "--repeat N"):
+            self.assertIn(flag, err.getvalue())
+
+    def test_the_measurement_flags_pass_through(self):
+        args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck",
+                                                 "--repeat", "2", "--yes"])
+        with mock.patch.object(leobot.subprocess, "call", return_value=0) as call:
+            self.assertEqual(leobot.cmd_eval(args), 0)
+        cmd = call.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--repeat") + 1], "2")
+        for flag in ("--best2", "--xcheck"):
+            self.assertIn(flag, cmd)
+
+    def test_the_measurement_flags_need_compare(self):
+        for argv in (["eval", "--best2"], ["eval", "--repeat", "2"]):
+            args = leobot.build_parser().parse_args(argv)
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(leobot.cmd_eval(args), 2)
+            self.assertIn("--compare", err.getvalue())
 
     def test_live_flags_need_live(self):
         args = leobot.build_parser().parse_args(["eval", "--engine", "claude-code"])

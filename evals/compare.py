@@ -20,7 +20,16 @@ lead answers alone, offers a saved workflow (its START line; the arm starts it a
 would) or drafts a plan (approved and run as in the plan arm). Its result says which (`route`), and
 is judged against the single bot.
 
-    python -m evals --compare [--plan] [--auto] [--case ID ...] [--cases-file PATH] [--engine ID] [--yes]
+The measurement arms (`--best2`, `--xcheck`, lead cases with a `checker`, see evals/arms.py) both
+start from the single arm's own draft, so an arm differs from it in its lever and nothing else:
+best2 drafts a second answer and the checker bot picks one blind, xcheck has the checker bot on
+another provider read the draft and the lead revise it once when the check comes back weak. An arm
+whose lever did not fire hands back the baseline's own text: that pair is a tie and spends no judge
+call. `--repeat N` runs every case N times (1 to 3), reseeding the arm order and the A/B order from
+the second run on, because one run of a case is noise.
+
+    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--repeat N] [--case ID ...]
+                              [--cases-file PATH] [--engine ID] [--yes]
 
 `--cases-file` reads the same JSON shape from any path, for real tasks kept out of tracked files.
 """
