@@ -940,6 +940,97 @@ class AccuracyArms(unittest.TestCase):
                                    lambda p: calls.append(p) or ("{}", 0.06), "best2")
         self.assertEqual((empty["better"], calls), ("none", []))  # no plan at all still reports that
 
+    def test_read_check(self):
+        from evals import arms
+        self.assertEqual(arms.read_check("PASS"), ("pass", ""))
+        self.assertEqual(arms.read_check("WEAK: no numbers for the second month."),
+                         ("weak", "no numbers for the second month."))
+        self.assertEqual(arms.read_check("**ASK: which city?**"), ("ask", "which city?"))
+        for bad in ("Looks good to me.", "", None):
+            with self.subTest(bad):
+                self.assertEqual(arms.read_check(bad), ("none", ""))
+
+    def test_xcheck_revises_only_on_weak(self):
+        from evals import arms
+        sent = []
+        threads = {"c9": [{"role": "user", "content": "check"},
+                          {"role": "assistant", "bot": "gtm", "content": "WEAK: no dates.", "cost": 0.02}],
+                   "c1": [{"role": "user", "content": "@cmo b"},
+                          {"role": "assistant", "bot": "cmo", "content": "Draft one.", "cost": 0.05},
+                          {"role": "user", "content": "revise"},
+                          {"role": "assistant", "bot": "cmo", "content": "Revised, with dates.", "cost": 0.04}]}
+
+        def post(payload):
+            sent.append(payload)
+            return [{"chat_id": "c9" if len(sent) == 1 else "c1"}]
+        case = {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"}
+        draft = {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"}
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(post, case, "cmo", draft, thread=lambda c: threads.get(c, []))
+        self.assertTrue(sent[0]["messages"][0]["content"].startswith("@gtm "))
+        self.assertIn("Draft one.", sent[0]["messages"][0]["content"])
+        self.assertIn("PASS", sent[0]["messages"][0]["content"])
+        self.assertEqual(sent[1]["chat_id"], "c1")  # the lead revises in its own thread
+        self.assertIn("no dates.", sent[1]["messages"][0]["content"])
+        self.assertEqual((got["plan"], got["weak"], got["same"], got["verdict"]),
+                         ("Revised, with dates.", True, False, "weak"))
+        self.assertEqual((got["cost"], got["cost_codex"]), (0.11, 0.02))
+
+    def test_xcheck_on_pass_keeps_the_draft_and_sends_nothing_more(self):
+        from evals import arms
+        sent = []
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(lambda p: sent.append(p) or [{"chat_id": "c9"}],
+                                  {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"},
+                                  thread=lambda c: [{"role": "assistant", "bot": "gtm", "content": "PASS",
+                                                     "cost": 0.01}])
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((got["plan"], got["weak"], got["verdict"], got["same"]),
+                         ("Draft one.", False, "pass", True))
+        self.assertEqual((got["cost"], got["cost_codex"]), (0.06, 0.01))
+
+    def test_the_codex_pin_is_cleared_even_when_the_turn_raises(self):
+        from dashboard.engines import config
+        from evals import arms
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "team").mkdir()
+            with self.assertRaises(RuntimeError), arms.xcheck_engine("gtm", root=root):
+                self.assertEqual(config.load(root)["bots"], {f"{compare.WS}/gtm": arms.CROSS_ENGINE})
+                raise RuntimeError("boom")
+            self.assertEqual(config.load(root)["bots"], {})
+
+    def test_a_failed_check_leaves_the_draft_and_says_why(self):
+        from evals import arms
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(lambda p: [{"chat_id": "c9"},
+                                             {"error": "Codex is not installed on this machine."}],
+                                  {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"},
+                                  thread=lambda c: [])
+        self.assertEqual((got["plan"], got["weak"], got["status"]), ("Draft one.", False, "failed"))
+        self.assertIn("Codex is not installed", got["why"])
+
+    def test_xcheck_needs_codex_ready(self):
+        from dashboard.engines import registry
+        with mock.patch.object(registry, "statuses", return_value=[{"id": "codex", "ok": False}]), \
+                mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(compare.main(["--xcheck", "--case", "acme-price-change"]), 2)
+        self.assertIn("codex login", err.getvalue())
+
+    def test_summary_reports_the_weak_rate_and_the_codex_share(self):
+        def row(run, weak):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": "tie",
+                    "scores": {}, "why": "", "judge_cost": 0.0,
+                    "arms": {"xcheck": {"cost": 0.11, "cost_codex": 0.02, "weak": weak},
+                             "single": {"cost": 0.05}},
+                    "pairs": {"xcheck:single": {"better": "tie", "scores": {}}}}
+        text = compare.summary([row(1, True), row(2, False)])
+        self.assertIn("xcheck found the draft weak in 1 of 2 runs.", text)
+        self.assertIn("Codex check turns: $0.0400 of $0.2200, an upper-bound estimate", text)
+
     def test_summary_counts_how_often_best2_took_the_second_draft(self):
         def row(run, picked):
             return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": "tie",

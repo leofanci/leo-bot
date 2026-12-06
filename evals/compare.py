@@ -342,6 +342,14 @@ def summary(results):
              if (r.get("arms") or {}).get("best2")]
     if picks:
         lines.append(f"best2 picked the second draft in {picks.count(2)} of {len(picks)} runs.")
+    checked = [(r.get("arms") or {}).get("xcheck") or {} for r in results]
+    checked = [a for a in checked if a]
+    if checked:
+        weak = sum(bool(a.get("weak")) for a in checked)
+        cx = sum(a.get("cost_codex") or 0 for a in checked)
+        lines.append(f"xcheck found the draft weak in {weak} of {len(checked)} runs.")
+        lines.append(f"Codex check turns: ${cx:.4f} of ${sum(a.get('cost') or 0 for a in checked):.4f}, "
+                     "an upper-bound estimate (prices.UNKNOWN).")
     agreement = _agreement_line(results)
     return "\n".join(lines + ([agreement] if agreement else []))
 
@@ -696,7 +704,9 @@ def _child(args):
                                   "room_id": ROOM}, lead, False),
                 # Built on the single arm's draft, which arm_order ran first (DEPENDENT).
                 "best2": lambda case=case, lead=lead, rows=rows, run=run: arms.best2_arm(
-                    client.post, case, lead, rows["single"], run=run, ask=alone(case, args.find))}
+                    client.post, case, lead, rows["single"], run=run, ask=alone(case, args.find)),
+                "xcheck": lambda case=case, lead=lead, rows=rows: arms.xcheck_arm(
+                    client.post, case, lead, rows["single"])}
             if "workflow" in case:
                 runs["workflow"] = flow(case["workflow"])
             if case.get("baseline"):
@@ -736,6 +746,8 @@ def main(argv=None):
                     help="also run each lead case as the owner would ask it, the lead picking its route")
     ap.add_argument("--best2", action="store_true",
                     help="also run a second draft with the case's checker bot picking one, against the lead alone")
+    ap.add_argument("--xcheck", action="store_true",
+                    help="also have the case's checker bot on Codex check the lead's own draft, against the lead alone")
     ap.add_argument("--repeat", type=int, default=1,
                     help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
@@ -762,6 +774,13 @@ def main(argv=None):
         print(f"Unknown case: {', '.join(sorted(unknown)) or '(none selected)'}", file=sys.stderr)
         return 2
     engine = args.engine or registry.default_id(config.load(paths.DATA))
+    if args.xcheck:  # its checker runs on the other provider, on this machine only
+        from evals import arms
+        row = next((r for r in registry.statuses(paths.DATA) if r.get("id") == arms.CROSS_ENGINE), None)
+        if not row or not row.get("ok"):
+            print(f"--xcheck needs {arms.CROSS_ENGINE} installed and logged in on this machine: "
+                  f"run `{arms.CROSS_ENGINE} login`.", file=sys.stderr)
+            return 2
     if not args.yes:
         lead_cases = any("lead" in c for c in cases)
         asked = extra_arms(args)
@@ -773,6 +792,9 @@ def main(argv=None):
             more += " plus a lookup run (up to 4 more bot turns per lead case)"
         if lead_cases and "best2" in asked:
             more += " plus a second draft and a pick turn per lead case"
+        if lead_cases and "xcheck" in asked:
+            more += " plus a check turn on Codex (its cost is an upper-bound estimate) and, when it "\
+                    "finds the draft weak, one revise turn per lead case"
         times = f", {args.repeat} times each" if args.repeat > 1 else ""
         answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
                        f"strong-model judge calls each{more}{times}, billed to your account. Continue? [y/N] ")
@@ -793,6 +815,8 @@ def main(argv=None):
             cmd.append("--auto")
         if args.best2:
             cmd.append("--best2")
+        if args.xcheck:
+            cmd.append("--xcheck")
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})
