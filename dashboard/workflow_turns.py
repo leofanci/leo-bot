@@ -344,7 +344,9 @@ MODE_NOTES = {
                "nothing is saved: write every output in your reply."),
 }
 SAVE_INLINE = ("Save the output yourself with osctl in this turn (create or update). No APPROVAL: line: "
-               "nobody approves middle steps of this run.")
+               "nobody approves middle steps of this run. The owner approved this run through its loop, so a "
+               "skill's own wait for the owner (pick an option, say save) is already answered: pick the best "
+               "option yourself and save it. Only what osctl refuses waits for the owner.")
 
 
 BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <what is missing>`. If the missing piece "
