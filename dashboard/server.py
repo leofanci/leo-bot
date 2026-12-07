@@ -2413,8 +2413,8 @@ class _KeepGoing:
             except (BrokenPipeError, ConnectionResetError, ValueError):
                 self.gone = True
 
-    def getvalue(self):
-        return self.f.getvalue()
+    def __getattr__(self, name):  # closed, close, getvalue: the stream's own (socketserver.finish reads them)
+        return getattr(self.f, name)
 
 
 _STOP_ASKED = set()  # owner threads whose turn the owner stopped (chat-stop): a workflow step there pauses

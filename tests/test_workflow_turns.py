@@ -1320,6 +1320,10 @@ class ServerDrivenRuns(_Turns):
         self.assertEqual(kept.write(b"x"), 1)
         kept.flush()
         self.assertTrue(kept.gone)
+        self.assertFalse(kept.closed)  # socketserver.finish reads it after the request
+        kept.close()
+        self.assertTrue(kept.closed)
+        self.assertEqual(server._KeepGoing(io.BytesIO(b"ab")).getvalue(), b"ab")
 
     def test_owner_stop_pauses_the_step(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
