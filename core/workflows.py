@@ -24,7 +24,6 @@ MAX_STEPS = 12
 MAX_CONSULTS = 3
 MAX_DEBATE = 2
 IDLE_SECONDS = 1800  # a running run with no step for this long reads as paused
-RESULT_MAX = 2000  # a finished step's output as later fresh steps read it
 MODES = ("approval", "auto", "report")  # a run a scheduled job started takes the job's mode (core/jobs.py)
 _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
@@ -310,15 +309,14 @@ def _path(root, chat):
 
 def new_run(wf, brief, ws, room, mode=None, job=None):
     """A run record. `mode` and `job`: a run a scheduled job started (one of MODES, the job's id); an
-    owner's run has neither. `results` keeps each finished step's output for later fresh steps,
-    `draft` the current step's latest work reply, `opened` the step whose fresh turn already ran."""
+    owner's run has neither."""
     now = time.time()
     plan = {"plan": True, "title": wf.name, "steps": list(wf.lines)} if wf.plan else {}
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
             "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
-            "ask_phase": "", "results": [], "draft": "", "opened": 0,
+            "ask_phase": "",
             "mode": mode if mode in MODES else "", "job": str(job or "") if mode in MODES else ""}
 
 
@@ -482,12 +480,7 @@ def _last_reply(out, bot_id):
 
 
 def _step_done(wf, run):
-    step = wf.steps[run["step"]] if run["step"] < len(wf.steps) else None
-    draft = str(run.get("draft") or "").strip()
-    if step and draft:  # what later fresh steps read of this one
-        run["results"] = [*(run.get("results") or []),
-                          {"step": run["step"] + 1, "bot": step.bot, "output": step.output, "text": draft[:RESULT_MAX]}]
-    run.update(draft="", step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
+    run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
                ask_phase="")
     if run["step"] >= len(wf.steps):
@@ -580,10 +573,6 @@ def advance(wf, run, out, cap):
     if run["status"] in ("done", "stopped") or run["step"] >= len(wf.steps):
         return run
     step, n, phase = wf.steps[run["step"]], run["step"] + 1, run["phase"]
-    if phase in ("stage", "revise", "answer") and not (out.get("stopped") or out.get("failed")):
-        latest = _last_reply(out, step.bot).strip()
-        if latest:  # the step's output so far: a later fresh step reads it once this one is done
-            run["draft"] = latest[:RESULT_MAX]
     if out.get("stopped") or out.get("failed"):
         run.update(status="paused", why="Stopped." if out.get("stopped") else "The last step failed.")
     elif phase == "approve":

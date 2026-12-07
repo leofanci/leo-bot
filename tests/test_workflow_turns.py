@@ -1232,37 +1232,19 @@ class WorkflowTurns(_Turns):
 
 
 class ServerDrivenRuns(_Turns):
-    """Fresh step turns, runs in a scheduled job's mode, and the server's own driver."""
+    """Runs in a scheduled job's mode, and the server's own driver."""
 
-    def test_later_step_starts_fresh_with_the_earlier_outputs(self):
+    def test_later_step_resumes_the_threads_session(self):
         self.ask("/idea-to-experiment an idea", ["The problem is real: 40 shops said so."])
-        self.assertEqual(self.sess.engine_state, {})  # step 1 runs in the thread's session
+        before = dict(self.sess.engine_state)
         self.tick(["Segments: small shops."])
-        text = self.runs[-1]["text"]
-        self.assertIn(workflow_turns.RESULTS_HEAD, text)
-        self.assertIn("40 shops said so", text)
-        self.assertNotIn("## Earlier in this thread", text)  # no replay of the thread
-        session = self.sess.engine_state["claude-code"]["session"]
-        run = self.run_rec()
-        self.assertEqual((run["opened"], run["recap_due"]), (1, True))
-        self.tick(["WEAK: no segment size"])  # the check, then the retry resume the step's own session
-        self.tick(["Segments with sizes."])
-        self.assertEqual(self.sess.engine_state["claude-code"]["session"], session)
-        self.assertNotIn(workflow_turns.RESULTS_HEAD, self.runs[-1]["text"])
-
-    def test_owner_message_after_fresh_steps_gets_the_recap_once(self):
-        self.ask("/idea-to-experiment an idea", ["The problem is real."])
-        self.tick(["Segments: small shops."])
-        self.ask("what did step one find?", ["It found a real problem."])
-        self.assertIn("## Earlier in this thread", self.runs[-1]["text"])
-        self.assertFalse(self.run_rec()["recap_due"])
-        self.ask("and then?", ["ok"])
-        self.assertNotIn("## Earlier in this thread", self.runs[-1]["text"])
+        self.assertEqual(self.sess.engine_state, before)  # no new session for step 2
+        self.assertNotIn("results", self.run_rec())
 
     def job_run(self, mode, step=3, phase="stage"):
         wf = workflows.load("idea-to-experiment")
         run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode=mode, job="j1"),
-                   chat=CHAT, step=step, phase=phase, opened=step)
+                   chat=CHAT, step=step, phase=phase)
         workflows.save(self.root, run)
         return run
 

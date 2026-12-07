@@ -4956,16 +4956,7 @@ class Handler(BaseHTTPRequestHandler):
         # session here: the snapshot, the bot card and the recap of its visible messages go in
         # again, the long transcript does not. A job turn is fresh already.
         compacted = False
-        # A workflow step after the first starts fresh (workflow_turns.fresh): the brief and the earlier
-        # steps' outputs ride in its instructions, so neither the thread's transcript nor its recap is
-        # sent again. An engine that keeps its own size down (compact False) resumes as before.
-        fresh_step = False
-        if wf_ctx and wf_ctx.get("fresh") and not job and callable(getattr(engine, "compact", None)):
-            fresh_step = compacted = bool(engine.compact(sess))
-            wf_ctx["compacted"] = fresh_step
-            if fresh_step:
-                self.log_message("workflow fresh step engine=%s", engine.id)
-        if not job and not fresh_step and compaction.due(saved_rec, engine.id) and callable(getattr(engine, "compact", None)):
+        if not job and compaction.due(saved_rec, engine.id) and callable(getattr(engine, "compact", None)):
             compacted = engine.compact(sess)
             if compacted:
                 sess.pending_recap = chat_store.recap(saved_rec) or None
@@ -5008,16 +4999,6 @@ class Handler(BaseHTTPRequestHandler):
         # What crosses between engines: the thread's visible messages, never a transcript.
         sess.recap = chat_store.recap(saved_rec)
         missed = "" if compacted else chat_store.recap(saved_rec, engine.id)  # the recap has it all
-        if not wf_ctx and chat_id and not job and not fresh_step:
-            # The owner's own message after a run's fresh steps: that session lacks the earlier steps.
-            done_run = workflows.get(ROOT, chat_id)
-            if done_run and done_run.get("recap_due") and saved_rec:
-                missed = ""
-                sess.pending_recap = chat_store.recap(saved_rec) or None
-                try:
-                    workflows.save(ROOT, dict(done_run, recap_due=False))
-                except OSError:
-                    traceback.print_exc()
         if missed:
             text = f"{missed}\n\n{text}"
         reacted = chat_store.reaction_note(saved_rec)  # emoji people added since the last reply
