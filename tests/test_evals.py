@@ -308,6 +308,39 @@ class Compare(unittest.TestCase):
         self.assertEqual(sent[1]["messages"][0]["content"], compare.APPROVED)
         self.assertEqual(sent[2]["workflow"], "next")
 
+    def test_drive_waits_for_the_server_driven_steps(self):
+        # The server runs each next step: the eval polls the run instead of sending ticks, and still
+        # approves a middle card and ends on the last one.
+        sent, polled = [], []
+        running = {"chat": "c1", "next": True, "status": "running", "phase": "stage", "label": "", "why": ""}
+        card = {"chat": "c1", "next": False, "status": "paused", "phase": "approve", "label": "",
+                "why": "Waiting for your approval.", "name": "x"}
+        views = iter([dict(running, name="x", step=1, total=2), dict(card, step=1, total=2),
+                      dict(running, name="x", step=2, total=2), dict(card, step=2, total=2)])
+        replies = [[{"chat_id": "c1"}, {"workflow": dict(running, step=1, total=2)}],
+                   [{"workflow": dict(running, step=2, total=2)}]]
+
+        def post(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+
+        def get(chat):
+            polled.append(chat)
+            return next(views)
+        with mock.patch.object(compare.time, "sleep"):
+            got = compare.drive(post, {"messages": [{"role": "user", "content": "/x go"}], "room_id": "acme/general"},
+                                get=get)
+        self.assertEqual((got["status"], got["step"], got["ticks"]), ("paused", 2, 1))
+        self.assertEqual(len(sent), 2)  # the start and the middle card's approval: no tick
+        self.assertNotIn("workflow", sent[1])
+        self.assertEqual(polled, ["c1"] * 4)
+
+    def test_settle_gives_up_after_its_limit(self):
+        clock = iter([0, 10, 100])
+        got = compare.settle(lambda c: {"name": "x", "status": "running"}, "c1", {"status": "running"},
+                             limit=50, sleep=lambda s: None, now=lambda: next(clock))
+        self.assertEqual(got["status"], "failed")
+
     def test_judge_prompt_is_blind_and_order_varies(self):
         case = compare.load()[0]
         plans = {"workflow": "Goal: 40 signups by 2027-01-15. @research said the segment is small.",

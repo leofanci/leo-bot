@@ -136,13 +136,14 @@ In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` l
 
 A workflow is a fixed sequence of skills, each run by a named bot. Start one in your own thread with `/<workflow> <brief>`, for example `/idea-to-experiment` followed by the idea in a few lines. The `/` menu tags workflows as "workflow".
 
-- Each step is one ordinary chat turn by the bot the step names, so caps, chain limits, Stop and approval cards all apply as usual. The open tab sends the next step as soon as one ends.
+- Each step is one ordinary chat turn by the bot the step names, so caps, chain limits, Stop and approval cards all apply as usual. Leo Bot runs the next step itself as soon as one ends, with your tab open or closed: the bar only shows where the run is.
+- Every step after the first starts fresh: its bot reads the brief and each earlier step's output (up to 2,000 characters each), not the whole thread again. That keeps long runs cheaper. A retry, a rework after your answer and the step's own checks stay in that step's session. Your next own message in the thread gets a recap of the run.
 - A step can name a checker: a second bot that answers PASS, WEAK or ASK (a question only you can answer). A weak or blocked step is tried once more with the notes. If it is still weak, the run pauses. A step's own bot can also ask you a question when the missing piece is a fact, not work.
 - A step can name up to 3 teammates under `consult:`. The step's bot writes a draft, each teammate advises on it in turn, then the bot revises it before the checker sees it. Advice and checks are read-only: they save nothing and raise no card. A weak check retries only the revision.
-- A workflow never saves on its own. A step either writes its output in the thread, or proposes the save with an approval card. Approve and the run goes on; reject and it waits.
-- The run pauses on a card, a step still weak after its retry, a failed turn, Stop, a closed tab, the cost cap, or 30 minutes with no step. The bar above the message box shows the step and why it waits. Continue picks it up; Stop workflow ends it.
+- A workflow you start never saves on its own. A step either writes its output in the thread, or proposes the save with an approval card. Approve and the run goes on; reject and it waits. Only a run an Auto loop started saves its steps by itself.
+- The run pauses on a card, a step still weak after its retry, a failed turn, Stop, the cost cap, a restart of Leo Bot, or 30 minutes with no step. Closing the tab never pauses it. The bar above the message box shows the step and why it waits. Continue picks it up; Stop workflow ends it.
 - Settings, General, *Cost per workflow run*: dollars one run may spend over all its steps. 0 means no cap.
-- Workflows run only in your own private threads, one run per thread. A thread invited people can see, an invited person's message or a scheduled job never starts one.
+- Workflows run only in your own private threads, one run per thread. A thread invited people can see or an invited person's message never starts one. A loop can (see Loops).
 - The default team brings `/idea-to-experiment`, `/team-launch-plan` (@gtm drafts a launch plan, @research and @cmo advise, @product checks) and `/team-launch-debate` (@gtm asks only the teammates it needs, each advises without seeing the others, they agree or object for up to two rounds, @product checks).
 - A step line may say `team: yes`: its bot decides whether to work alone or which teammates to consult (at most 3; a teammate may bring in one more), and a `consult:` list becomes a hint. `debate: 1` or `2` adds rounds where the consultants reply AGREE or OBJECT to the full output and the bot answers only the objections. Every advice, debate and draft turn is read-only; the save comes in its own turn.
 - The add-on bots bring one workflow each: `/deal-prep` and `/outreach` (@sales), `/price-to-runway` (@finance), `/feedback-to-test` (@support), `/process-setup` (@ops) and `/hire-plan` (@people). Switch the bot on first.
@@ -164,7 +165,7 @@ You do not need a workflow file for a request that needs several teammates. The 
 - Before drafting a plan, the lead looks at your saved workflows. When one fits, it offers it with a Start button instead of a new plan; a plan is drafted only when none fits. `/plan` always drafts a plan.
 - A plan's step may leave out `skill:`: the bot then works from its own instructions.
 - **Save as template**, on a started plan's card: give a name and press Save. The plan becomes `~/.leobot/data/team/workflows/<name>.md`, and `/<name> <brief>` starts it like any workflow. Shipped workflows and skills keep their names: a saved one cannot take a name in use, nor `plan`.
-- A scheduled job's bot may also end with a plan. It waits as a card for you; it never starts by itself.
+- A scheduled job's bot may also end with a plan. It waits as a card for you; it never starts by itself. A saved workflow it names with a `START:` line does start (see Loops).
 
 ## Loops
 
@@ -174,7 +175,7 @@ A loop is a scheduled job: one bot, one skill and one message, run on a schedule
 - Every new loop has a stop condition. When a run finds that it holds, the bot ends its reply with `LOOP DONE: <why>` and the loop turns itself off.
 - A loop expires after 30 days (Settings, General, *Loops expire after*; 0 means it never expires). An expired loop pauses until you click Renew. Renewing never runs the slots it missed: it runs once at the next check.
 - A loop can wake only when something changed. It can watch a connected app (as before), or Leo Bot's own data: the workspace's waiting cards, one list, its memos or its experiments. The check runs as code before the model, so a quiet run costs nothing.
-- A loop never starts a workflow. It can suggest one with a `START: /<workflow> <brief>` line. You then get a *Start* button that opens a new thread with that message typed in for you to send.
+- A loop can start a saved workflow by ending its reply with `START: /<workflow> <brief>`. The run starts at once in a new thread of the workspace's #general and runs to its end on its own, in the loop's mode: in Auto each step saves its own work with no card (deletes, whole-document replaces and memory still wait for you), in Approval each save waits on its card, in Report only nothing is saved. The loop's cap and the workflow cost cap both hold. Where #general is shared with invited people, the line only offers a *Start* button.
 - Before proposing a loop, a bot loads the *loop-design* skill: it picks the loop type and cadence, writes down the stop condition and what the notepad keeps, and shows you the design first. Each item a loop works on gets at most 3 tries; after that the loop stops and lists it for you.
 - Two loop templates ship with Leo Bot. *weekly-review-loop* (@cos, Mondays) compares the week with last week's priorities. *signal-sweep* (@research, daily) reports only new outside signals that touch a decision. A template runs only as the bot it was made for.
 - The add-on bots bring one template each: *pipeline-watch* (@sales, daily, wakes on the deals list), *reply-watch* (@sales, every 2 hours, wakes on new mail), *runway-check* (@finance, Mondays), *feedback-digest* (@support, Fridays), *daily-plan* (@ops, weekday mornings) and *hiring-watch* (@people, daily, wakes on the candidate list).

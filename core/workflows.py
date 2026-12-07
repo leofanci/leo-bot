@@ -24,6 +24,8 @@ MAX_STEPS = 12
 MAX_CONSULTS = 3
 MAX_DEBATE = 2
 IDLE_SECONDS = 1800  # a running run with no step for this long reads as paused
+RESULT_MAX = 2000  # a finished step's output as later fresh steps read it
+MODES = ("approval", "auto", "report")  # a run a scheduled job started takes the job's mode (core/jobs.py)
 _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -306,14 +308,35 @@ def _path(root, chat):
     return _inside(Path(root) / "team" / "workflow_runs", f"{chat}.json")
 
 
-def new_run(wf, brief, ws, room):
+def new_run(wf, brief, ws, room, mode=None, job=None):
+    """A run record. `mode` and `job`: a run a scheduled job started (one of MODES, the job's id); an
+    owner's run has neither. `results` keeps each finished step's output for later fresh steps,
+    `draft` the current step's latest work reply, `opened` the step whose fresh turn already ran."""
     now = time.time()
     plan = {"plan": True, "title": wf.name, "steps": list(wf.lines)} if wf.plan else {}
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
             "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
-            "ask_phase": ""}
+            "ask_phase": "", "results": [], "draft": "", "opened": 0,
+            "mode": mode if mode in MODES else "", "job": str(job or "") if mode in MODES else ""}
+
+
+def mode_of(run):
+    """The run's job mode (one of MODES), or None for an owner's run."""
+    mode = (run or {}).get("mode")
+    return mode if mode in MODES else None
+
+
+def gated(step, run):
+    """True when the step's output is saved: a gate, and the run is not Report only."""
+    return step.gate and mode_of(run) != "report"
+
+
+def saves_inline(step, run):
+    """True when the step's bot saves by itself (an Auto run): no APPROVAL card, no save turn after a
+    check. A team or debate step still saves in its own save turn: its work turns only draft."""
+    return gated(step, run) and mode_of(run) == "auto"
 
 
 def get(root, chat):
@@ -356,6 +379,22 @@ def idle(run, now=None):
     if run.get("status") == "running" and now - float(run.get("updated") or now) > IDLE_SECONDS:
         return dict(run, status="paused", why=f"No step ran for {IDLE_SECONDS // 60} minutes.")
     return run
+
+
+RESTARTED = "Leo Bot restarted during this run. Continue picks it up."
+
+
+def recover(root):
+    """At server start: a run left running had its step cut off by the restart. It waits as paused
+    for the owner's Continue; the thread ids it paused."""
+    d = Path(root) / "team" / "workflow_runs"
+    out = []
+    for f in sorted(d.glob("*.json")) if d.is_dir() else ():
+        run = get(root, f.stem)
+        if run and run.get("status") == "running":
+            save(root, dict(run, status="paused", why=RESTARTED))
+            out.append(f.stem)
+    return out
 
 
 def cost_cap():
@@ -443,7 +482,12 @@ def _last_reply(out, bot_id):
 
 
 def _step_done(wf, run):
-    run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
+    step = wf.steps[run["step"]] if run["step"] < len(wf.steps) else None
+    draft = str(run.get("draft") or "").strip()
+    if step and draft:  # what later fresh steps read of this one
+        run["results"] = [*(run.get("results") or []),
+                          {"step": run["step"] + 1, "bot": step.bot, "output": step.output, "text": draft[:RESULT_MAX]}]
+    run.update(draft="", step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
                ask_phase="")
     if run["step"] >= len(wf.steps):
@@ -476,11 +520,11 @@ def weak_phase(step):
     return "revise" if step.consult else "stage"
 
 
-def _reviewed(step):
+def _reviewed(step, run):
     """The phase after the work is final, or None: the step is done."""
     if step.checker:
         return "check"
-    return "save" if step.gate and drafts_only(step) else None
+    return "save" if gated(step, run) and drafts_only(step) else None
 
 
 def _next_phase(step, phase, run):
@@ -495,18 +539,18 @@ def _next_phase(step, phase, run):
     if phase == "debate":
         if int(run.get("debated") or 0) < len(run.get("panel") or ()):
             return "debate"
-        return "answer" if run.get("objections") else _reviewed(step)
+        return "answer" if run.get("objections") else _reviewed(step, run)
     if phase == "answer" and run.get("objections"):
         if int(run.get("round") or 0) < step.debate:
             run.update(round=int(run["round"]) + 1, panel=[b for b, _ in run["objections"]], debated=0,
                        objections=[])
             return "debate"
         run.update(open="\n".join(f"@{b}: {t}" for b, t in run["objections"]), objections=[])
-        return _reviewed(step)
+        return _reviewed(step, run)
     if phase in ("stage", "revise", "answer"):
-        return _reviewed(step)
-    if phase == "check":
-        return "save" if step.gate else None
+        return _reviewed(step, run)
+    if phase == "check":  # an Auto run's bot saved in its work turn, unless that turn only drafts
+        return "save" if gated(step, run) and (drafts_only(step) or not saves_inline(step, run)) else None
     return None
 
 
@@ -536,6 +580,10 @@ def advance(wf, run, out, cap):
     if run["status"] in ("done", "stopped") or run["step"] >= len(wf.steps):
         return run
     step, n, phase = wf.steps[run["step"]], run["step"] + 1, run["phase"]
+    if phase in ("stage", "revise", "answer") and not (out.get("stopped") or out.get("failed")):
+        latest = _last_reply(out, step.bot).strip()
+        if latest:  # the step's output so far: a later fresh step reads it once this one is done
+            run["draft"] = latest[:RESULT_MAX]
     if out.get("stopped") or out.get("failed"):
         run.update(status="paused", why="Stopped." if out.get("stopped") else "The last step failed.")
     elif phase == "approve":

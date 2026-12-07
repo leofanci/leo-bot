@@ -738,3 +738,75 @@ class PlanRunsAndSavedTemplates(unittest.TestCase):
         with mock.patch.object(skill_loads, "SKILLS_DIR", skills):
             self.assertEqual(skill_loads.names(), ["demo-skill", "workspace"])
         self.assertIn("plan", workflows.RESERVED)
+
+
+class FreshStepsAndModes(unittest.TestCase):
+    """Each finished step's output is kept for later fresh steps; a job-started run takes its mode."""
+
+    def test_step_output_is_kept_for_later_steps(self):
+        run = workflows.new_run(PLAIN, "an idea", "acme", "acme/general")
+        self.assertEqual((run["results"], run["draft"], run["mode"], run["job"]), ([], "", "", ""))
+        run = workflows.advance(PLAIN, run, out(replies=[("product", "Verdict: real problem.")]), 0)
+        self.assertEqual(run["results"], [{"step": 1, "bot": "product", "output": "verdict",
+                                           "text": "Verdict: real problem."}])
+        self.assertEqual(run["draft"], "")
+
+    def test_kept_output_is_the_latest_work_reply_and_capped(self):
+        run = workflows.new_run(CHECKED, "an idea", "acme", "acme/general")
+        run = workflows.advance(CHECKED, run, out(replies=[("research", "first try")]), 0)
+        run = workflows.advance(CHECKED, run, out(replies=[("product", "WEAK: thin")]), 0)
+        run = workflows.advance(CHECKED, run, out(replies=[("research", "x" * (workflows.RESULT_MAX + 50))]), 0)
+        run = workflows.advance(CHECKED, run, out(replies=[("product", "PASS")]), 0)
+        self.assertEqual(run["status"], "done")
+        self.assertEqual(len(run["results"][0]["text"]), workflows.RESULT_MAX)
+
+    def test_a_failed_turn_keeps_the_last_good_draft(self):
+        run = workflows.new_run(CHECKED, "an idea", "acme", "acme/general")
+        run = workflows.advance(CHECKED, run, out(replies=[("research", "good draft")]), 0)
+        self.assertEqual(run["draft"], "good draft")
+        run = dict(run, phase="stage")
+        run = workflows.advance(CHECKED, run, out(failed=True, replies=[("research", "half")]), 0)
+        self.assertEqual(run["draft"], "good draft")
+
+    def test_mode_only_with_a_known_value(self):
+        self.assertEqual(workflows.new_run(PLAIN, "b", "acme", "r", mode="auto", job="j1")["job"], "j1")
+        bad = workflows.new_run(PLAIN, "b", "acme", "r", mode="godmode", job="j1")
+        self.assertEqual((bad["mode"], bad["job"]), ("", ""))
+        self.assertIsNone(workflows.mode_of(bad))
+
+    def test_auto_run_saves_in_its_work_turn(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved it")]), 0)
+        self.assertEqual(run["phase"], "check")
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["status"], "done")  # no save turn, no card
+        owner = workflows.advance(GATED, workflows.advance(GATED, workflows.new_run(GATED, "b", "acme", "r"),
+                                                           out(), 0), out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(owner["phase"], "save")
+
+    def test_auto_team_step_still_saves_in_its_save_turn(self):
+        run = workflows.new_run(TEAM_SOLO, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(TEAM_SOLO, run, out(replies=[("product", "full output")]), 0)
+        self.assertEqual(run["phase"], "save")
+        self.assertTrue(workflows.saves_inline(TEAM_SOLO.steps[0], run))
+
+    def test_report_run_never_saves(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="report", job="j1")
+        self.assertFalse(workflows.gated(GATED.steps[0], run))
+        run = workflows.advance(GATED, run, out(), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["status"], "done")
+        solo = workflows.new_run(TEAM_SOLO, "b", "acme", "r", mode="report", job="j1")
+        solo = workflows.advance(TEAM_SOLO, solo, out(replies=[("product", "out")]), 0)
+        self.assertEqual(solo["status"], "done")
+
+    def test_recover_pauses_runs_a_restart_cut_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows.save(root, dict(workflows.new_run(PLAIN, "b", "acme", "r"), chat="c1"))
+            workflows.save(root, dict(workflows.new_run(PLAIN, "b", "acme", "r"), chat="c2", status="done"))
+            self.assertEqual(workflows.recover(root), ["c1"])
+            self.assertEqual((workflows.get(root, "c1")["status"], workflows.get(root, "c1")["why"]),
+                             ("paused", workflows.RESTARTED))
+            self.assertEqual(workflows.get(root, "c2")["status"], "done")
+            self.assertEqual(workflows.recover(root / "none"), [])

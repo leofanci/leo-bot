@@ -6215,8 +6215,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   function busyNote(){ statusEl.textContent = "Reply in progress · Esc to stop"; }
 
   // ── workflow run bar: the open thread's run (dashboard/workflow_turns.py) ──
-  // The server keeps the run; this tab sends each next step as soon as one ends.
-  // Stop (Esc or the button) ends the chain of steps here; Continue picks it up.
+  // The server keeps the run and runs each next step itself, tab open or not; this bar shows
+  // where it is (pollThread reads it again while it runs). Stop workflow ends it; Continue
+  // picks up a paused one.
   const wfBar = document.getElementById("wf-bar");
   let wfView = null;
   function paintWorkflow(v){
@@ -6224,11 +6225,12 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     wfBar.hidden = !wfView;
     if (!wfView) { wfBar.innerHTML = ""; return; }
     // A step that asked the owner a question: the next message in this thread is the answer.
-    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue")
+    const auto = wfView.mode ? ` · ${{ auto: "Auto", approval: "Approval", report: "Report only" }[wfView.mode] || wfView.mode}` : "";
+    const state = wfView.status === "running" ? "running" + auto
       : wfView.asked ? `asks: ${wfView.asked} (reply here to answer, or Continue without one)`
       : `paused: ${wfView.why || "waiting"}`;
     wfBar.innerHTML = `<span class="wf-sum"><b>${wfView.plan ? "" : "/"}${esc(wfView.name)}</b> · step ${wfView.step} of ${wfView.total} · ${esc(state)}</span>
-      <span class="wf-btns">${!busy ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
+      <span class="wf-btns">${!busy && wfView.status === "paused" ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
       <button class="btn sm" type="button" data-wf="stop">Stop workflow</button></span>`;
     wfBar.querySelector('[data-wf="go"]')?.addEventListener("click", wfContinue);
     wfBar.querySelector('[data-wf="stop"]').addEventListener("click", wfStop);
@@ -6240,7 +6242,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (id === activeChatId && !busy) paintWorkflow(v);
   }
   function wfContinue(){
-    if (wfView && !busy) send(wfView.label || `Continue ${wfView.plan ? "" : "/"}${wfView.name}`, { workflow: "next" });
+    if (wfView && !busy && wfView.status === "paused") send(wfView.label || `Continue ${wfView.plan ? "" : "/"}${wfView.name}`, { workflow: "next" });
   }
   async function wfStop(){
     const id = activeChatId;
@@ -6338,6 +6340,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   let polling = false;
   async function pollThread(){
     if (polling || busy || !activeChatId || document.visibilityState !== "visible") return;
+    if (wfView && wfView.status === "running") loadWorkflow();   // the server runs its steps: follow it
     polling = true;
     const id = activeChatId, seq = chatSeq;
     try {
@@ -7454,10 +7457,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       renderAppCards();
       // Re-read the saved thread: this turn's rows get their index (reactions) and final form.
       if (reload) { seenSig = null; pollThread(); }
-      // A workflow step ended: its next step goes out now, unless you stopped it.
+      // A workflow step ended: the server runs the next one itself; the bar follows it (pollThread).
       if (wfNext) paintWorkflow(wfNext);
-      if (wfNext?.next && !aborted) setTimeout(() => send(wfNext.label, { workflow: "next" }), 0);
-      else if (aborted || (extra?.workflow && !wfNext)) setTimeout(loadWorkflow, aborted ? 1500 : 0);   // a refusal or Stop: show where it is
+      if (aborted || (extra?.workflow && !wfNext)) setTimeout(loadWorkflow, aborted ? 1500 : 0);   // a refusal or Stop: show where it is
     }
   }
 
