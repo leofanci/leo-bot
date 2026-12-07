@@ -102,8 +102,15 @@ def parse(block, team=None, members=None):
     fix = self_checker_fix(team, members) if team is not None else None
     steps = workflows.parse_lines(lines, need_skill=False, fix_self_checker=fix)
     lines = [workflows.with_checker(line, s.checker) if s.fixed_checker else line for line, s in zip(lines, steps)]
+    lines = [_with_consult(line, s) if s.fixed_consult else line for line, s in zip(lines, steps)]
     lines, steps = lean(lines, steps)
     return workflows.Workflow(title[:TITLE_MAX], brief[:BRIEF_MAX], steps, "", plan=True, lines=tuple(lines))
+
+
+def _with_consult(line, step):
+    """The step line with its corrected consult list (and debate, when none is left to debate)."""
+    line = workflows.with_field(line, "consult", ", ".join(step.consult) or "none")
+    return workflows.with_field(line, "debate", str(step.debate)) if "no debate" in step.fixed_consult else line
 
 
 def _joins(a, b):
