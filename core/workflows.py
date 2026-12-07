@@ -43,6 +43,7 @@ class Step:
     debate: int = 0      # rounds in which consultants AGREE or OBJECT to the revised output
     fixed_checker: bool = False  # a drafted plan named the maker as its own checker: corrected
     lean: str = ""      # a drafted plan's step trimmed to save turns (core/plans.py): how, for the card
+    fixed_consult: str = ""  # a drafted plan's consult named the maker or checker: dropped, for the card
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def _parse_step(n, line, need_skill=True, fix_self_checker=None):
         checker, fixed = fix_self_checker(bot), True
         checker = None if checker in (None, "", bot) else checker
     consult = tuple(c.strip().lower().lstrip("@") for c in fields.get("consult", "").split(","))
-    consult = () if consult == ("",) else consult
+    consult = () if consult == ("",) or (len(consult) == 1 and consult[0] in NO_CHECKER) else consult
     if any(not c for c in consult):
         raise ValueError(f"step {n}: consult names an empty bot")
     if len(consult) > MAX_CONSULTS:
@@ -128,18 +129,26 @@ def _parse_step(n, line, need_skill=True, fix_self_checker=None):
         raise ValueError(f"step {n}: consult names a bot twice")
     if fixed and checker in consult:  # a consultant never also checks the step it advised on
         checker = None
-    if bot in consult or (checker and checker in consult):
-        raise ValueError(f"step {n}: consult must name bots other than the maker and the checker")
     team = fields.get("team", "no").lower()
     if team not in ("yes", "no"):
         raise ValueError(f"step {n}: team must be yes or no")
     debate = fields.get("debate", "0")
     if debate not in tuple(str(i) for i in range(MAX_DEBATE + 1)):
         raise ValueError(f"step {n}: debate must be 0 to {MAX_DEBATE}")
+    fixed_consult = ""
+    if bot in consult or (checker and checker in consult):
+        if fix_self_checker is None:
+            raise ValueError(f"step {n}: consult must name bots other than the maker and the checker")
+        # A drafted plan: the maker or checker never advises itself; the rest of the plan still runs.
+        dropped = [c for c in consult if c in (bot, checker)]
+        consult = tuple(c for c in consult if c not in (bot, checker))
+        fixed_consult = "consult without " + ", ".join(f"@{c}" for c in dropped)
+        if int(debate) and team == "no" and not consult:
+            debate, fixed_consult = "0", fixed_consult + ", no debate"
     if int(debate) and team == "no" and not consult:
         raise ValueError(f"step {n}: debate needs team: yes or a consult list")
     return Step(skill, bot, fields["output"], gate == "approval", checker, consult, team == "yes", int(debate),
-                fixed)
+                fixed, fixed_consult=fixed_consult)
 
 
 def parse(text, name, need_skill=True):
