@@ -5714,7 +5714,7 @@ class Handler(BaseHTTPRequestHandler):
                     wf = workflows.load(name)
                     bad = ([f"no workflow /{name}"] if not wf else workflows.problems(wf, team))
                     if bad:
-                        note = f"Could not offer /{name}: {bad[0]}"
+                        note = f"Could not {'start' if job else 'offer'} /{name}: {bad[0]}"
                         msgs[i].setdefault("notices", []).append(note)
                         emit({"notice": note, "msg": i})
                     elif job and not _shared_room(ws, rooms.get_room(f"{ws}/general", team, ROOT)):
