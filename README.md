@@ -5,12 +5,24 @@
 
   <p>Bring people and AI teammates into shared project channels. Give each AI teammate a job, files and instructions, then review the work together.</p>
 
-  <p><a href="#install">Run from source</a> · <a href="#what-you-can-do">What you can do</a> · <a href="docs/sharing.md">Team access</a></p>
+  <p><a href="#see-leo-bot-in-action">Screenshots</a> · <a href="#install">Run from source</a> · <a href="#what-you-can-do">What you can do</a> · <a href="docs/sharing.md">Team access</a></p>
 </div>
 
 ![Illustrated tropical shoreline](docs/brand/beach-banner.webp)
 
 Leo Bot is a local-first workspace for teams and individual builders. Projects keep plans, products, profiles, channels and conversations in context. AI teammates work with scoped skills, memory, engines and folder access. You can run it on your Mac or a server; your workspace files live on that host. Connected AI engines process the context you give them.
+
+## See Leo Bot in action
+
+In this fictional workspace, the Fieldnotes team plans a beta for Trail Journal.
+
+**Project channels.** Tag `@product` in the launch channel and review the beta plan in the same thread.
+
+![The Fieldnotes launch channel with a beta plan from the Head of Product](docs/screenshots/project-channel.webp)
+
+**AI teammates.** Open a teammate’s settings beside the conversation to set its engine, access, and workspace instructions, and see its skills.
+
+![The launch conversation beside the Head of Product’s settings and skills](docs/screenshots/ai-team.webp)
 
 ## Install
 
