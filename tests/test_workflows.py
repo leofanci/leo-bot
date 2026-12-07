@@ -773,6 +773,17 @@ class JobModes(unittest.TestCase):
             owner = workflows.advance(GATED, owner, out(replies=[reply]), 0)
         self.assertEqual(owner["status"], "paused")  # an owner's run still waits
 
+    def test_auto_run_never_waits_on_a_question(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "Draft.\nASK: which shops can you reach?")]), 0)
+        self.assertEqual((run["status"], run["phase"], run["retried"]), ("running", "stage", True))
+        self.assertIn("State your assumption", run["notes"])
+        run = workflows.advance(GATED, run, out(replies=[("product", "ASK: which shops can you reach?")]), 0)
+        self.assertEqual((run["status"], run["phase"]), ("running", "check"))
+        run = workflows.advance(GATED, run, out(replies=[("research", "ASK: what price?")]), 0)
+        self.assertEqual(run["status"], "done")  # retried already: goes on, notes kept
+        self.assertEqual(len(run["weak"]), 2)
+
     def test_auto_run_still_pauses_on_blocked(self):
         run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
         run = workflows.advance(GATED, run, out(replies=[("product", "BLOCKED: no data")]), 0)

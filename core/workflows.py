@@ -493,6 +493,19 @@ def _ask(run, n, question, back_to):
     run.update(status="paused", asked=question, ask_phase=back_to, why=f"Step {n} asks you: {question}")
 
 
+ASSUME = "Nobody can answer during this run: {q} State your assumption in the output and finish the step."
+
+
+def _unattended(wf, run, step, n, phase, notes, retry):
+    """An Auto run, which nobody watches: a weak check or a question gets its one retry with the notes;
+    still weak or asking after that, the step goes on and its notes are kept (`weak`)."""
+    if not run["retried"]:
+        run.update(phase=retry, retried=True, notes=notes, status="running", why="")
+        return
+    run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
+    _go(wf, run, step, phase)
+
+
 def _weak(run, n, notes, phase="stage"):
     """One retry of `phase` with the notes, then a pause."""
     if not run["retried"]:
@@ -587,7 +600,9 @@ def advance(wf, run, out, cap):
         reply = _last_reply(out, step.bot)
         m = _BLOCKED_RE.search(reply)
         q = maker_question(reply)
-        if q:
+        if q and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=q), retry=phase)
+        elif q:
             _ask(run, n, q, phase)
         elif m:
             _weak(run, n, m.group(1).strip(), phase)
@@ -613,12 +628,11 @@ def advance(wf, run, out, cap):
         _go(wf, run, step, phase)
     elif phase == "check":
         state, notes = verdict(_last_reply(out, step.checker))
-        if state == "ask":
+        if state in ("ask", "weak") and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=notes) if state == "ask" else notes,
+                        retry=weak_phase(step))
+        elif state == "ask":
             _ask(run, n, notes, weak_phase(step))
-        elif state == "weak" and run["retried"] and mode_of(run) == "auto":
-            # Nobody watches an Auto run: a step still weak after its retry goes on, its notes kept.
-            run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
-            _go(wf, run, step, phase)
         elif state == "weak":
             _weak(run, n, notes, weak_phase(step))
         else:

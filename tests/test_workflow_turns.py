@@ -1257,6 +1257,14 @@ class ServerDrivenRuns(_Turns):
         self.assertIn("no segment size", again)
         self.assertNotIn("Default to rejecting", again)
 
+    def test_auto_run_asks_for_assumptions_not_questions(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode="auto", job="j1"), chat=CHAT)
+        self.assertIn(workflow_turns.AUTO_BLOCKED_LINE, workflow_turns._instructions(run, wf))
+        self.assertIn(workflow_turns.AUTO_VERDICT, workflow_turns._instructions(dict(run, phase="check"), wf))
+        owner = dict(run, mode="", job="")
+        self.assertIn(workflow_turns.BLOCKED_LINE, workflow_turns._instructions(owner, wf))
+
     def test_auto_run_step_saves_itself_with_the_jobs_rights(self):
         self.job_run("auto")
         self.tick(["Experiment saved."])

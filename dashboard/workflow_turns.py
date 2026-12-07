@@ -330,6 +330,15 @@ RECHECK = ("This is the second check, after a rework. The first check found this
 
 BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <what is missing>`. If the missing piece "
                 "is a fact only the owner can give, end instead with one line `ASK: <one question>`.")
+AUTO_VERDICT = ("Reply with one line, PASS or WEAK: <what is missing>. Nobody can answer a question during "
+                "this run: a missing fact the reply states as an assumption is fine. Do not save anything.")
+AUTO_BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <what is missing>`. Nobody can answer "
+                     "a question during this run: when a fact is missing, state your assumption in the output, "
+                     "say it is an assumption, and finish the step.")
+
+
+def _blocked_line(run):
+    return AUTO_BLOCKED_LINE if workflows.mode_of(run) == "auto" else BLOCKED_LINE
 
 
 def _instructions(run, wf, where="above"):
@@ -349,6 +358,7 @@ def _instructions(run, wf, where="above"):
             f"You check @{step.bot}'s step {n} reply {where}. It should give: {step.output}.", still,
             RECHECK.format(notes=_neutral(run["notes"])) if run.get("retried") and run.get("notes")
             else "Default to rejecting: pass it only when it really gives that.",
+            AUTO_VERDICT if workflows.mode_of(run) == "auto" else
             "Reply with one line, PASS, WEAK: <what is missing>, or ASK: <one question> when only the owner "
             "can give a missing fact. Do not save anything.") if p)
     if run["phase"] == "debate":
@@ -370,7 +380,7 @@ def _instructions(run, wf, where="above"):
             parts.append(f"The checker found this missing: {run['notes']}")
         parts += [f"Your output for this step: {step.output}.", REVISE_RULES,
                   "Write the output in your reply. Do not save anything.",
-                  BLOCKED_LINE]
+                  _blocked_line(run)]
         return "\n\n".join(parts)
     if run["phase"] == "consult":
         return "\n\n".join((
@@ -415,7 +425,7 @@ def _instructions(run, wf, where="above"):
     else:
         task = ""
     parts = [head, wf.body.strip(), brief, f"Your output for this step: {step.output}.", task, gate,
-             BLOCKED_LINE]
+             _blocked_line(run)]
     if run["retried"] and run["notes"]:
         parts.append(f"Second try. What was missing last time: {run['notes']}")
     return "\n\n".join(p for p in parts if p)
