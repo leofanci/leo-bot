@@ -1,5 +1,6 @@
 """plans.py: a bot's drafted PLAN block, cut out of its reply and parsed with the step-line parser."""
 import unittest
+from unittest import mock
 
 from core import plans, workflows
 
@@ -78,6 +79,40 @@ class Parse(unittest.TestCase):
             with self.subTest(why), self.assertRaises(ValueError) as e:
                 plans.parse(block)
             self.assertIn(why, str(e.exception))
+
+
+class ConsultFix(unittest.TestCase):
+    """A drafted plan whose consult names the step's maker or checker drops them, as a self-checker
+    is corrected, instead of refusing the whole plan. A workflow file is still refused."""
+
+    def parse(self, block):
+        with mock.patch.object(plans, "self_checker_fix", return_value=lambda bot: None):
+            return plans.parse(block, team=object())
+
+    def test_maker_and_checker_dropped_from_consult(self):
+        wf = self.parse("PLAN: T\nbrief: b\n"
+                        "1. bot: gtm | output: a | consult: gtm, cmo, product | checker: product")
+        step = wf.steps[0]
+        self.assertEqual((step.consult, step.checker), (("cmo",), "product"))
+        self.assertEqual(step.fixed_consult, "consult without @gtm, @product")
+        self.assertIn("consult: cmo", wf.lines[0])
+        again = workflows.parse_lines(list(wf.lines), need_skill=False)[0]
+        self.assertEqual(again.consult, ("cmo",))
+        from dashboard import workflow_turns
+        self.assertIn("consult without @gtm, @product", workflow_turns.plan_fixes(wf)[0])
+
+    def test_debate_dropped_when_no_consultant_is_left(self):
+        wf = self.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: a | consult: gtm | debate: 1")
+        step = wf.steps[0]
+        self.assertEqual((step.consult, step.debate), ((), 0))
+        self.assertTrue(step.fixed_consult.endswith(", no debate"))
+        again = workflows.parse_lines(list(wf.lines), need_skill=False)[0]
+        self.assertEqual((again.consult, again.debate), ((), 0))
+
+    def test_workflow_file_still_refused(self):
+        with self.assertRaises(ValueError) as e:
+            workflows.parse_lines(["bot: gtm | output: a | consult: gtm"], need_skill=False)
+        self.assertIn("consult must name bots other than the maker and the checker", str(e.exception))
 
 
 class Lean(unittest.TestCase):
