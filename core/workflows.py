@@ -615,6 +615,10 @@ def advance(wf, run, out, cap):
         state, notes = verdict(_last_reply(out, step.checker))
         if state == "ask":
             _ask(run, n, notes, weak_phase(step))
+        elif state == "weak" and run["retried"] and mode_of(run) == "auto":
+            # Nobody watches an Auto run: a step still weak after its retry goes on, its notes kept.
+            run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
+            _go(wf, run, step, phase)
         elif state == "weak":
             _weak(run, n, notes, weak_phase(step))
         else:

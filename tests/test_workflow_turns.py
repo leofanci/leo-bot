@@ -1248,6 +1248,15 @@ class ServerDrivenRuns(_Turns):
         workflows.save(self.root, run)
         return run
 
+    def test_second_check_judges_only_the_first_notes(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general"), chat=CHAT, step=1, phase="check")
+        self.assertNotIn("second check", workflow_turns._instructions(run, wf))
+        again = workflow_turns._instructions(dict(run, retried=True, notes="no segment size"), wf)
+        self.assertIn("second check", again)
+        self.assertIn("no segment size", again)
+        self.assertNotIn("Default to rejecting", again)
+
     def test_auto_run_step_saves_itself_with_the_jobs_rights(self):
         self.job_run("auto")
         self.tick(["Experiment saved."])

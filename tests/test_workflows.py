@@ -761,6 +761,24 @@ class JobModes(unittest.TestCase):
                                                            out(), 0), out(replies=[("research", "PASS")]), 0)
         self.assertEqual(owner["phase"], "save")
 
+    def test_auto_run_goes_on_when_still_weak_after_its_retry(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved it")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "WEAK: thin")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved again")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "WEAK: still thin")]), 0)
+        self.assertEqual((run["status"], run["weak"]), ("done", [[1, "still thin"]]))
+        owner = workflows.new_run(GATED, "b", "acme", "r")
+        for reply in (("product", "x"), ("research", "WEAK: thin"), ("product", "y"), ("research", "WEAK: thin")):
+            owner = workflows.advance(GATED, owner, out(replies=[reply]), 0)
+        self.assertEqual(owner["status"], "paused")  # an owner's run still waits
+
+    def test_auto_run_still_pauses_on_blocked(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "BLOCKED: no data")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("product", "BLOCKED: no data")]), 0)
+        self.assertEqual(run["status"], "paused")
+
     def test_auto_team_step_still_saves_in_its_save_turn(self):
         run = workflows.new_run(TEAM_SOLO, "b", "acme", "r", mode="auto", job="j1")
         run = workflows.advance(TEAM_SOLO, run, out(replies=[("product", "full output")]), 0)
