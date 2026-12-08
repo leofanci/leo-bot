@@ -168,6 +168,34 @@ class WorkflowTurns(_Turns):
         ev = wf_event(out)
         self.assertEqual((ev["status"], ev["next"]), ("done", False))
 
+    def test_held_save_line_waits_for_the_check_and_needs_no_save_turn(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        out, rec = self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.assertIn("The card waits until @", self.runs[-1]["text"])
+        self.assertFalse(approvals.pending(self.root, "acme"))  # held: the check comes first
+        self.assertNotIn("APPROVAL:", rec["messages"][-1]["content"])
+        self.assertEqual(self.run_rec()["held"], "save the experiment")
+        n = len(self.runs)
+        out, _ = self.tick(["PASS"])
+        self.assertEqual(len(self.runs), n + 1)  # the check only: no save turn
+        ev = wf_event(out)
+        self.assertEqual((ev["status"], ev["phase"]), ("paused", "approve"))
+        card = approvals.pending(self.root, "acme")
+        self.assertEqual([(c["summary"], c["bot"]) for c in card],
+                         [("save the experiment", workflows.of_run(self.run_rec()).steps[3].bot)])
+        out, _ = self.ask("Yes, approved.", ["Saved."], approval="approved")
+        self.assertEqual(wf_event(out)["status"], "done")
+
+    def test_weak_check_drops_no_held_card(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.tick(["WEAK: no budget"])
+        self.assertFalse(approvals.pending(self.root, "acme"))
+        self.tick(["Test with a budget."])  # the retry wrote no line: the old one goes
+        self.assertEqual(self.run_rec()["held"], "")
+
     def test_rejected_card_then_continue_redoes_the_turn(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
         workflows.save(self.root, dict(self.run_rec(), step=3, phase="save"))

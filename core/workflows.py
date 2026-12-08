@@ -482,7 +482,7 @@ def _last_reply(out, bot_id):
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
-               ask_phase="")
+               ask_phase="", held="")
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
 
@@ -512,6 +512,15 @@ def _weak(run, n, notes, phase="stage"):
         run.update(phase=phase, retried=True, notes=notes, status="running", why="")
     else:
         run.update(phase=phase, notes=notes, status="paused", why=f"Step {n} is still weak: {notes}")
+
+
+HELD_MAX = 600  # a held APPROVAL line, as a card shows it
+
+
+def holds(step, run):
+    """True when the step's final work turn ends in its APPROVAL line and the server holds it until
+    the check passes: the PASS raises the card, so no save turn runs after the check."""
+    return bool(step.checker) and gated(step, run) and not saves_inline(step, run) and not drafts_only(step)
 
 
 def drafts_only(step):
@@ -593,7 +602,10 @@ def advance(wf, run, out, cap):
             done = run.get("card_phase") or "stage"
             if done == "consult":
                 run["consulted"] = int(run.get("consulted") or 0) + 1
-            _go(wf, run, step, done)
+            if done == "check" and holds(step, run):  # the held card the check raised was the save
+                _step_done(wf, run)
+            else:
+                _go(wf, run, step, done)
     elif out.get("card"):
         run.update(phase="approve", card_phase=phase, status="paused", why="Waiting for your approval.")
     elif phase in ("stage", "revise", "answer"):
@@ -613,6 +625,7 @@ def advance(wf, run, out, cap):
                 run["team"] = list(step.consult)
             if phase == "answer":
                 run["notes"] = ""  # handled: a later debate round's answer is not a second try
+            run["held"] = str(out.get("held") or "")[:HELD_MAX]  # each work turn's own line, or none
             _go(wf, run, step, phase)
     elif phase == "debate":  # advice only: a missing verdict counts as agreement
         panel = run.get("panel") or []

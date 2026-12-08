@@ -336,6 +336,33 @@ AUTO_BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <w
                      "a question during this run: when a fact is missing, state your assumption in the output, "
                      "say it is an assumption, and finish the step.")
 
+HELD_GATE = ("Write the output in your reply, then end with one APPROVAL: line that proposes its save. "
+             "The card waits until @{checker} has checked the output. Do not save anything.")
+
+
+def holds_card(ctx):
+    """True when this turn's APPROVAL line is held for the step's check: no card now (see
+    workflows.holds)."""
+    if not ctx or ctx.get("kind") not in ("stage", "revise"):
+        return False
+    run, wf = ctx["run"], ctx["wf"]
+    return workflows.holds(wf.steps[run["step"]], run)
+
+
+def held_card(ctx, replies):
+    """(maker bot, summary) of the held APPROVAL line a passing check raises as the step's card, or
+    None. `replies`: the turn's (bot, text) pairs."""
+    if not ctx or ctx.get("kind") != "check":
+        return None
+    run, wf = ctx["run"], ctx["wf"]
+    step = wf.steps[run["step"]]
+    if not run.get("held") or not workflows.holds(step, run):
+        return None
+    texts = [t for b, t in replies or () if b == step.checker]
+    if workflows.verdict(texts[-1] if texts else "")[0] != "pass":
+        return None
+    return step.bot, run["held"]
+
 
 def _blocked_line(run):
     return AUTO_BLOCKED_LINE if workflows.mode_of(run) == "auto" else BLOCKED_LINE
@@ -402,6 +429,8 @@ def _instructions(run, wf, where="above"):
     final = not workflows.drafts_only(step) and (revise or not step.consult)  # this turn writes the output
     if final and workflows.saves_inline(step, run):
         gate = SAVE_INLINE
+    elif final and workflows.holds(step, run):
+        gate = HELD_GATE.format(checker=step.checker)
     elif final and workflows.gated(step, run) and not step.checker:
         gate = "Propose the save with one APPROVAL: line."
     else:

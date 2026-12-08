@@ -5586,6 +5586,20 @@ class Handler(BaseHTTPRequestHandler):
                     if asked and asked[0] != i:
                         dropped.append(asked[0])
                     asked = (i, summary, writers.get(i, may_write))
+            # A workflow step's save waits for its check: the line is held, and a PASS raises the card.
+            if asked and asked[2] and workflow_turns.holds_card(wf_ctx):
+                wf_out["held"] = asked[1]
+                asked = None
+            held_card = workflow_turns.held_card(wf_ctx, [(m.get("bot"), m.get("content") or "") for m in msgs])
+            if held_card and isinstance(getattr(sess, "session_id", None), str):
+                i = len(msgs) - 1
+                rec = approvals.add(ROOT, ws=ws, room=(room or {}).get("id"), chat=sess.session_id,
+                                    bot=held_card[0], summary=held_card[1])
+                msgs[i]["approval"] = rec["id"]
+                wf_out["card"] = True
+                emit({"approval": rec, "msg": i})
+                if job:
+                    live["status"] = "waiting"
             # A chat-only turn's stray marker gets no buttons; a Report only job saves nothing.
             if (asked and asked[2] and job_mode != "report" and not wf_advice
                     and isinstance(getattr(sess, "session_id", None), str)):
@@ -5840,7 +5854,7 @@ class Handler(BaseHTTPRequestHandler):
                     ev = workflow_turns.finish(wf_ctx, {
                         "chat": getattr(sess, "session_id", None),
                         "cost": sum(m.get("cost") or 0 for m in msgs),
-                        "card": wf_out["card"], "answer": body.get("approval"),
+                        "card": wf_out["card"], "answer": body.get("approval"), "held": wf_out.get("held"),
                         "stopped": (wf_out["stopped"] or bool(live.get("stopped")) or halt.halted(ROOT)
                                     or getattr(sess, "session_id", None) in _STOP_ASKED),
                         "failed": wf_out["failed"] or any(str(n).startswith("Run failed")
