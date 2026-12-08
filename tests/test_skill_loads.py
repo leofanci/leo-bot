@@ -102,3 +102,38 @@ class SkillLoads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoRunSkills(unittest.TestCase):
+    """An Auto job's workflow run: the run's own step skills count as the job's own."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        p = mock.patch.object(bots, "ROOT", self.root)
+        p.start()
+        self.addCleanup(p.stop)
+        from core import jobs, workflows
+        self.jobs = mock.patch.object(jobs, "get", return_value={"id": "j1", "skill": "weekly-review-loop"})
+        self.jobs.start()
+        self.addCleanup(self.jobs.stop)
+        wf = workflows.load("idea-to-experiment")
+        workflows.save(self.root, dict(workflows.new_run(wf, "b", "acme", "acme/general", mode="auto", job="j1"),
+                                       chat="c1"))
+
+    def reached(self, chat, job="j1"):
+        with mock.patch.dict(os.environ, {"LEOBOT_JOB": job, "LEOBOT_CHAT": chat}):
+            return osctl._auto_reached_past_its_skill()
+
+    def test_step_skills_are_the_runs_own(self):
+        skill_loads.record(self.root, "c1", "positioning")
+        self.assertFalse(self.reached("c1"))
+        skill_loads.record(self.root, "c1", "pricing-strategy")  # no step of the run uses it
+        self.assertTrue(self.reached("c1"))
+
+    def test_another_jobs_run_or_thread_gets_no_allowance(self):
+        skill_loads.record(self.root, "c1", "positioning")
+        self.assertTrue(self.reached("c1", job="j2"))
+        skill_loads.record(self.root, "c2", "positioning")
+        self.assertTrue(self.reached("c2"))

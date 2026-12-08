@@ -24,6 +24,7 @@ MAX_STEPS = 12
 MAX_CONSULTS = 3
 MAX_DEBATE = 2
 IDLE_SECONDS = 1800  # a running run with no step for this long reads as paused
+MODES = ("approval", "auto", "report")  # a run a scheduled job started takes the job's mode (core/jobs.py)
 _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -306,14 +307,34 @@ def _path(root, chat):
     return _inside(Path(root) / "team" / "workflow_runs", f"{chat}.json")
 
 
-def new_run(wf, brief, ws, room):
+def new_run(wf, brief, ws, room, mode=None, job=None):
+    """A run record. `mode` and `job`: a run a scheduled job started (one of MODES, the job's id); an
+    owner's run has neither."""
     now = time.time()
     plan = {"plan": True, "title": wf.name, "steps": list(wf.lines)} if wf.plan else {}
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
             "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
-            "ask_phase": ""}
+            "ask_phase": "",
+            "mode": mode if mode in MODES else "", "job": str(job or "") if mode in MODES else ""}
+
+
+def mode_of(run):
+    """The run's job mode (one of MODES), or None for an owner's run."""
+    mode = (run or {}).get("mode")
+    return mode if mode in MODES else None
+
+
+def gated(step, run):
+    """True when the step's output is saved: a gate, and the run is not Report only."""
+    return step.gate and mode_of(run) != "report"
+
+
+def saves_inline(step, run):
+    """True when the step's bot saves by itself (an Auto run): no APPROVAL card, no save turn after a
+    check. A team or debate step still saves in its own save turn: its work turns only draft."""
+    return gated(step, run) and mode_of(run) == "auto"
 
 
 def get(root, chat):
@@ -356,6 +377,22 @@ def idle(run, now=None):
     if run.get("status") == "running" and now - float(run.get("updated") or now) > IDLE_SECONDS:
         return dict(run, status="paused", why=f"No step ran for {IDLE_SECONDS // 60} minutes.")
     return run
+
+
+RESTARTED = "Leo Bot restarted during this run. Continue picks it up."
+
+
+def recover(root):
+    """At server start: a run left running had its step cut off by the restart. It waits as paused
+    for the owner's Continue; the thread ids it paused."""
+    d = Path(root) / "team" / "workflow_runs"
+    out = []
+    for f in sorted(d.glob("*.json")) if d.is_dir() else ():
+        run = get(root, f.stem)
+        if run and run.get("status") == "running":
+            save(root, dict(run, status="paused", why=RESTARTED))
+            out.append(f.stem)
+    return out
 
 
 def cost_cap():
@@ -456,6 +493,19 @@ def _ask(run, n, question, back_to):
     run.update(status="paused", asked=question, ask_phase=back_to, why=f"Step {n} asks you: {question}")
 
 
+ASSUME = "Nobody can answer during this run: {q} State your assumption in the output and finish the step."
+
+
+def _unattended(wf, run, step, n, phase, notes, retry):
+    """An Auto run, which nobody watches: a weak check or a question gets its one retry with the notes;
+    still weak or asking after that, the step goes on and its notes are kept (`weak`)."""
+    if not run["retried"]:
+        run.update(phase=retry, retried=True, notes=notes, status="running", why="")
+        return
+    run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
+    _go(wf, run, step, phase)
+
+
 def _weak(run, n, notes, phase="stage"):
     """One retry of `phase` with the notes, then a pause."""
     if not run["retried"]:
@@ -476,11 +526,11 @@ def weak_phase(step):
     return "revise" if step.consult else "stage"
 
 
-def _reviewed(step):
+def _reviewed(step, run):
     """The phase after the work is final, or None: the step is done."""
     if step.checker:
         return "check"
-    return "save" if step.gate and drafts_only(step) else None
+    return "save" if gated(step, run) and drafts_only(step) else None
 
 
 def _next_phase(step, phase, run):
@@ -495,18 +545,18 @@ def _next_phase(step, phase, run):
     if phase == "debate":
         if int(run.get("debated") or 0) < len(run.get("panel") or ()):
             return "debate"
-        return "answer" if run.get("objections") else _reviewed(step)
+        return "answer" if run.get("objections") else _reviewed(step, run)
     if phase == "answer" and run.get("objections"):
         if int(run.get("round") or 0) < step.debate:
             run.update(round=int(run["round"]) + 1, panel=[b for b, _ in run["objections"]], debated=0,
                        objections=[])
             return "debate"
         run.update(open="\n".join(f"@{b}: {t}" for b, t in run["objections"]), objections=[])
-        return _reviewed(step)
+        return _reviewed(step, run)
     if phase in ("stage", "revise", "answer"):
-        return _reviewed(step)
-    if phase == "check":
-        return "save" if step.gate else None
+        return _reviewed(step, run)
+    if phase == "check":  # an Auto run's bot saved in its work turn, unless that turn only drafts
+        return "save" if gated(step, run) and (drafts_only(step) or not saves_inline(step, run)) else None
     return None
 
 
@@ -550,7 +600,9 @@ def advance(wf, run, out, cap):
         reply = _last_reply(out, step.bot)
         m = _BLOCKED_RE.search(reply)
         q = maker_question(reply)
-        if q:
+        if q and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=q), retry=phase)
+        elif q:
             _ask(run, n, q, phase)
         elif m:
             _weak(run, n, m.group(1).strip(), phase)
@@ -576,7 +628,10 @@ def advance(wf, run, out, cap):
         _go(wf, run, step, phase)
     elif phase == "check":
         state, notes = verdict(_last_reply(out, step.checker))
-        if state == "ask":
+        if state in ("ask", "weak") and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=notes) if state == "ask" else notes,
+                        retry=weak_phase(step))
+        elif state == "ask":
             _ask(run, n, notes, weak_phase(step))
         elif state == "weak":
             _weak(run, n, notes, weak_phase(step))

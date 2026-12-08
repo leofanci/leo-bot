@@ -22,7 +22,9 @@ def wf_event(out):
     return got[-1] if got else None
 
 
-class WorkflowTurns(unittest.TestCase):
+class _Turns(unittest.TestCase):
+    """A private thread in a throwaway data folder, with a scripted session."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -51,6 +53,9 @@ class WorkflowTurns(unittest.TestCase):
             _last_bot = None
             session_id = CHAT
 
+            def __init__(self):
+                self.engine_state = {}
+
             def is_fresh(self):
                 return False
 
@@ -61,7 +66,8 @@ class WorkflowTurns(unittest.TestCase):
                 self._last_bot = bot_id
 
             def ask(self, text, **kw):
-                test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False))})
+                test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False)),
+                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None)})
                 reply = test.replies.pop(0) if test.replies else "ok"
                 yield ("delta", reply)
                 yield ("done", {"tokens": 100, "cost": 0.01})
@@ -98,6 +104,9 @@ class WorkflowTurns(unittest.TestCase):
 
     def lead(self, out):
         return next(e["bot"]["id"] for e in events(out) if "bot" in e)
+
+
+class WorkflowTurns(_Turns):
 
     def test_start_runs_step_one_and_emits_next(self):
         out, rec = self.ask("/idea-to-experiment acme sells widgets @cmo /positioning", ["The problem is real."])
@@ -1220,6 +1229,189 @@ class WorkflowTurns(unittest.TestCase):
         self.assertIn("checker: cmo", plan["lines"][1])
         self.assertEqual(plan["fixed"], ["", "checker changed to @cmo"])
         self.assertIn("p.fixed", self.app_js())
+
+
+class ServerDrivenRuns(_Turns):
+    """Runs in a scheduled job's mode, and the server's own driver."""
+
+    def test_later_step_resumes_the_threads_session(self):
+        self.ask("/idea-to-experiment an idea", ["The problem is real: 40 shops said so."])
+        before = dict(self.sess.engine_state)
+        self.tick(["Segments: small shops."])
+        self.assertEqual(self.sess.engine_state, before)  # no new session for step 2
+        self.assertNotIn("results", self.run_rec())
+
+    def job_run(self, mode, step=3, phase="stage"):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode=mode, job="j1"),
+                   chat=CHAT, step=step, phase=phase)
+        workflows.save(self.root, run)
+        return run
+
+    def test_second_check_judges_only_the_first_notes(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general"), chat=CHAT, step=1, phase="check")
+        self.assertNotIn("second check", workflow_turns._instructions(run, wf))
+        again = workflow_turns._instructions(dict(run, retried=True, notes="no segment size"), wf)
+        self.assertIn("second check", again)
+        self.assertIn("no segment size", again)
+        self.assertNotIn("Default to rejecting", again)
+
+    def test_auto_run_asks_for_assumptions_not_questions(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode="auto", job="j1"), chat=CHAT)
+        self.assertIn(workflow_turns.AUTO_BLOCKED_LINE, workflow_turns._instructions(run, wf))
+        self.assertIn(workflow_turns.AUTO_VERDICT, workflow_turns._instructions(dict(run, phase="check"), wf))
+        owner = dict(run, mode="", job="")
+        self.assertIn(workflow_turns.BLOCKED_LINE, workflow_turns._instructions(owner, wf))
+
+    def test_auto_run_step_saves_itself_with_the_jobs_rights(self):
+        self.job_run("auto")
+        self.tick(["Experiment saved."])
+        last = self.runs[-1]
+        self.assertEqual((last["readonly"], last["job"], last["mode"]), (False, "j1", "auto"))
+        self.assertIn(workflow_turns.SAVE_INLINE, last["text"])
+        self.assertIn(workflow_turns.MODE_NOTES["auto"], last["text"])
+        self.assertNotIn("APPROVAL: line.", last["text"].replace("No APPROVAL: line", ""))
+        self.assertEqual((getattr(self.sess, "job_id", None), getattr(self.sess, "job_mode", None)), (None, None))
+        self.assertEqual(self.run_rec()["phase"], "check")
+
+    def test_approval_and_report_runs_save_nothing_themselves(self):
+        self.job_run("approval")
+        self.tick(["Here is the test."])
+        self.assertEqual((self.runs[-1]["readonly"], self.runs[-1]["mode"]), (True, "approval"))
+        self.assertIn("Do not save anything", self.runs[-1]["text"])  # its checker comes first
+        self.job_run("report", phase="save")
+        out, _ = self.tick(["Saved.\nAPPROVAL: save the test"])
+        self.assertFalse(any("approval" in e for e in events(out)))  # Report only: no card
+
+    def test_owner_turn_never_gets_a_mode(self):
+        self.ask("/idea-to-experiment an idea", ["The problem is real."])
+        self.assertEqual((self.runs[-1]["job"], self.runs[-1]["mode"]), (None, None))
+        self.assertEqual(self.run_rec()["mode"], "")
+
+    def test_drive_viewer_starts_a_run_in_the_jobs_mode(self):
+        team = bots.team(self.root, "acme", self.tree[0])
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general"},
+            {**server.OWNER, "drive": {"mode": "auto", "job": "j1"}}, "acme", team,
+            {"id": "acme/general", "kind": "channel"}, False, self.root)
+        run = got[1]["run"]
+        self.assertEqual((run["mode"], run["job"]), ("auto", "j1"))
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general",
+             "drive": {"mode": "auto"}}, server.OWNER, "acme", team,
+            {"id": "acme/general", "kind": "channel"}, False, self.root)
+        self.assertEqual(got[1]["run"]["mode"], "")  # never from the request body
+
+    def test_finished_step_kicks_the_driver(self):
+        kicked = []
+        with mock.patch.object(server, "drive_workflow", side_effect=lambda chat, srv: kicked.append(chat)):
+            self.ask("/idea-to-experiment an idea", ["The problem is real."])
+        self.assertEqual(kicked, [CHAT])
+        self.assertFalse(server._can_drive(mock.Mock()))  # a test's fake server never runs a driver
+
+    def test_closed_tab_never_stops_a_step(self):
+        class Gone(io.BytesIO):
+            def write(self, data):
+                raise BrokenPipeError
+        kept = server._KeepGoing(Gone())
+        self.assertEqual(kept.write(b"x"), 1)
+        kept.flush()
+        self.assertTrue(kept.gone)
+        self.assertFalse(kept.closed)  # socketserver.finish reads it after the request
+        kept.close()
+        self.assertTrue(kept.closed)
+        self.assertEqual(server._KeepGoing(io.BytesIO(b"ab")).getvalue(), b"ab")
+
+    def test_owner_stop_pauses_the_step(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        real = type(self.sess).ask
+
+        def ask(sess, text, **kw):
+            server._STOP_ASKED.add(CHAT)  # the owner pressed Stop while it ran
+            yield from real(sess, text, **kw)
+        with mock.patch.object(type(self.sess), "ask", ask):
+            out, _ = self.tick(["Segments."])
+        self.assertEqual((wf_event(out)["status"], wf_event(out)["why"]), ("paused", "Stopped."))
+        self.assertNotIn(CHAT, server._STOP_ASKED)
+
+
+class Driver(unittest.TestCase):
+    """server._drive_loop: runs each next step itself until the run stops running."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for p in (mock.patch.object(server, "ROOT", self.root), mock.patch.object(server, "WF_BUSY_WAIT", 0)):
+            p.start()
+            self.addCleanup(p.stop)
+        wf = workflows.load("idea-to-experiment")
+        workflows.save(self.root, dict(workflows.new_run(wf, "b", "acme", "acme/general"), chat=CHAT))
+        server._WF_DRIVING.add(CHAT)
+
+    def test_runs_steps_until_the_run_stops(self):
+        bodies = []
+
+        def turn(srv, body, drive):
+            bodies.append(body)
+            run = workflows.get(self.root, CHAT)
+            done = run["step"] >= 2
+            workflows.save(self.root, dict(run, step=run["step"] + 1, status="done" if done else "running"))
+            return [{"workflow_live": {}}]
+        with mock.patch.object(server, "_drive_turn", side_effect=turn):
+            server._drive_loop(CHAT, object())
+        self.assertEqual(len(bodies), 3)
+        self.assertEqual((bodies[0]["workflow"], bodies[0]["chat_id"], bodies[0]["room_id"]),
+                         ("next", CHAT, "acme/general"))
+        self.assertNotIn(CHAT, server._WF_DRIVING)
+
+    def test_a_refused_step_pauses_the_run_with_why(self):
+        with mock.patch.object(server, "_drive_turn", return_value=[{"delta": "Approve or reject the card first."}]):
+            server._drive_loop(CHAT, object())
+        run = workflows.get(self.root, CHAT)
+        self.assertEqual((run["status"], run["why"]), ("paused", "Approve or reject the card first."))
+
+    def test_waits_while_the_thread_is_busy(self):
+        calls = []
+        server._BUSY.add(CHAT)
+
+        def turn(srv, body, drive):
+            calls.append(1)
+            workflows.save(self.root, dict(workflows.get(self.root, CHAT), status="done"))
+            return []
+
+        def free(_s):
+            server._BUSY.discard(CHAT)
+        with mock.patch.object(server, "_drive_turn", side_effect=turn), mock.patch.object(server.time, "sleep", free):
+            server._drive_loop(CHAT, object())
+        self.assertEqual(calls, [1])
+
+    def test_halt_stops_driving(self):
+        with mock.patch.object(server.halt, "halted", return_value=True), \
+                mock.patch.object(server, "_drive_turn") as turn:
+            server._drive_loop(CHAT, object())
+        turn.assert_not_called()
+        run = workflows.get(self.root, CHAT)
+        self.assertEqual((run["status"], run["why"]), ("paused", server.WF_HALTED))
+
+    def test_only_one_driver_per_thread(self):
+        with mock.patch.object(server, "_can_drive", return_value=True), \
+                mock.patch.object(server.threading, "Thread") as thread:
+            self.assertFalse(server.drive_workflow(CHAT, object()))  # setUp marked it driven
+            server._WF_DRIVING.discard(CHAT)
+            self.assertTrue(server.drive_workflow(CHAT, object()))
+        thread.return_value.start.assert_called_once()
+        server._WF_DRIVING.discard(CHAT)
+
+    def test_stop_driven_closes_that_threads_step(self):
+        a, b = mock.Mock(session_id=CHAT), mock.Mock(session_id="other")
+        server._WF_SESS.update({a, b})
+        self.addCleanup(server._WF_SESS.clear)
+        server.stop_driven(CHAT)
+        a.close.assert_called_once()
+        b.close.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -1455,10 +1455,17 @@ def _brief_field_value(brief: dict, field: str):
 
 def _auto_reached_past_its_skill():
     """This Auto job run loaded (osctl get-skill) a skill other than its job's own. The record
-    is per run (each run is a fresh chat): the next run starts clean."""
-    job = jobs.get(bots.ROOT, (os.environ.get("LEOBOT_JOB") or "").strip())
-    own = (job or {}).get("skill")
-    return any(s != own for s in skill_loads.loaded(bots.ROOT, os.environ.get("LEOBOT_CHAT") or ""))
+    is per run (each run is a fresh chat): the next run starts clean. In a workflow run the job
+    started (core/workflows.py: the run's thread, the same job), the run's step skills are its own too."""
+    job_id = (os.environ.get("LEOBOT_JOB") or "").strip()
+    chat = os.environ.get("LEOBOT_CHAT") or ""
+    own = {(jobs.get(bots.ROOT, job_id) or {}).get("skill")}
+    from core import workflows
+    run = workflows.get(bots.ROOT, chat) if chat else None
+    if run and job_id and run.get("job") == job_id:
+        wf = workflows.of_run(run)
+        own |= {st.skill for st in (wf.steps if wf else ()) if st.skill}
+    return any(s not in own for s in skill_loads.loaded(bots.ROOT, chat))
 
 
 def _gate_refuses_save():
