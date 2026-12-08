@@ -283,6 +283,24 @@ class Runs(unittest.TestCase):
         run = workflows.advance(GATED, run, out(answer="approved"), 0)
         self.assertEqual(run["status"], "done")
 
+    def test_held_save_line_skips_the_save_turn(self):
+        self.assertTrue(workflows.holds(GATED.steps[0], self.run_of(GATED)))
+        self.assertFalse(workflows.holds(GATED_SOLO.steps[0], self.run_of(GATED_SOLO)))
+        self.assertFalse(workflows.holds(TEAM.steps[0], self.run_of(TEAM)))  # its work turns only draft
+        run = workflows.advance(GATED, self.run_of(GATED),
+                                dict(out(replies=[("product", "the test")]), held="Save the test as ex1"), 0)
+        self.assertEqual((run["phase"], run["held"]), ("check", "Save the test as ex1"))
+        run = workflows.advance(GATED, run, out(card=True, replies=[("research", "PASS")]), 0)
+        self.assertEqual((run["phase"], run["card_phase"], run["status"]), ("approve", "check", "paused"))
+        run = workflows.advance(GATED, run, out(answer="approved"), 0)
+        self.assertEqual((run["status"], run["held"]), ("done", ""))
+
+    def test_without_a_held_line_the_save_turn_still_runs(self):
+        run = workflows.advance(GATED, self.run_of(GATED), out(replies=[("product", "the test")]), 0)
+        self.assertEqual(run["held"], "")
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["phase"], "save")
+
     def test_rejected_card_then_resume_redoes_turn(self):
         run = workflows.advance(GATED_SOLO, self.run_of(GATED_SOLO), out(card=True), 0)
         run = workflows.advance(GATED_SOLO, run, out(answer="rejected"), 0)
