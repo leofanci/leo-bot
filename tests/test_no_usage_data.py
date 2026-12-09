@@ -112,6 +112,8 @@ PUBLIC_NETWORK_HOSTS = {
     b"connect.composio.dev",  # sign-in link host in the connect tests
     # API engine provider presets (dashboard/engines/config.py).
     b"api.anthropic.com", b"api.openai.com", b"openrouter.ai",
+    # Search services for keys with no search of their own (dashboard/engines/web_search.py).
+    b"api.tavily.com", b"api.search.brave.com",
     # Server install (scripts/server-setup.sh, docs/server.md).
     b"claude.ai",
 }

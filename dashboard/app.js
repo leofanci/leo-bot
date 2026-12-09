@@ -3377,9 +3377,10 @@ async function renderEngines(tab = "engines"){
           ${named ? `<button class="btn sm" data-edit-cli="${esc(e.id)}">Models</button>` : ""}</div></div>
         ${named && adding === "cli:" + e.id ? `<form class="integ-key eng-cli-form" data-cli="${esc(e.id)}">
           <datalist id="cli-models-${esc(e.id)}">${e.model_names.map(m => `<option value="${esc(m)}">`).join("")}</datalist>
-          <input name="fast" list="cli-models-${esc(e.id)}" placeholder="Fast model (empty: login default)" aria-label="Fast model" value="${esc(cli.fast || "")}">
-          <input name="strong" list="cli-models-${esc(e.id)}" placeholder="Strong model (empty: login default)" aria-label="Strong model" value="${esc(cli.strong || "")}">
-          <button class="btn sm primary" type="submit">Save</button><button class="btn sm ghost" type="button" data-cancel>Cancel</button></form>` : ""}`;
+          <input name="fast" list="cli-models-${esc(e.id)}" placeholder="Fast model" aria-label="Fast model" value="${esc(cli.fast || "")}">
+          <input name="strong" list="cli-models-${esc(e.id)}" placeholder="Strong model" aria-label="Strong model" value="${esc(cli.strong || "")}">
+          <button class="btn sm primary" type="submit">Save</button><button class="btn sm ghost" type="button" data-cancel>Cancel</button>
+          <small class="eng-hint">${esc(e.label)}'s models for Fast and Strong. Leave one empty to use your login's default.</small></form>` : ""}`;
     }).join("");
     const presets = Object.entries(d.presets || {}).filter(([k]) => !(d.providers || []).some(x => x.id === k));
     if (tab === "engines" && d.deployment === "server") drawRunners($("#eng-runners"), stillOn);
@@ -3415,7 +3416,13 @@ async function renderEngines(tab = "engines"){
     box.innerHTML = tab === "engines" ? `<section class="eng-intro"><h2>Pick the minds behind your team</h2>
         <p>Every bot can think with a different model. Connect a provider here, then choose who uses it in Bots.</p></section>
       <section class="integ-group"><h3>Your engines</h3><div class="eng-list">${rows}</div>
-        <h3 class="eng-sub">Connect another</h3>${form}</section>` : `
+        <h3 class="eng-sub">Connect another</h3>${form}
+        <h3 class="eng-sub">Web search for keys without their own</h3>
+        <p class="eng-hint">Claude Code, Codex, Anthropic, OpenAI and OpenRouter search with their own tools. Bots on any other key (Ollama, DeepSeek, LM Studio...) search with this key. Tavily and Brave both have a free tier.</p>
+        <form class="integ-key eng-search-form">
+          <select name="provider" aria-label="Search service">${[["", "Off"], ["tavily", "Tavily"], ["brave", "Brave Search"]].map(([v, l]) => `<option value="${v}"${(d.search?.provider || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select>
+          <input name="key" type="password" autocomplete="off" aria-label="Search key" placeholder="${d.search?.key_hint ? `Key ending ${esc(d.search.key_hint)} (leave empty to keep)` : "API key"}">
+          <button class="btn sm primary" type="submit">Save</button></form></section>` : `
       <section class="integ-group"><h3>Defaults</h3>
         <p class="eng-hint">Most specific wins: a bot's pick in a workspace, then that workspace's, then the bot's pick for every workspace, then your default.</p>
         <p class="eng-hint">Access, per bot: <b>Ask</b> changes files only when you tag it. <b>Auto-accept edits</b> changes files in its edit folders on any of your messages. <b>Approve for me</b> also runs shell commands there, each one approved by a reviewer (the engine's own, or on an API key a call to the same model). <b>Full access</b> runs any shell command there on every engine, this Mac only: build, test, commit. Commands that could wreck the machine never run. After it reads mail, pages or app data, nothing that sends data out runs, and other commands run in a sandbox with no internet.</p>
@@ -3429,6 +3436,14 @@ async function renderEngines(tab = "engines"){
     box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { adding = b.dataset.add; draw(); });
     box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { adding = b.dataset.edit; draw(); });
     box.querySelectorAll("[data-edit-cli]").forEach(b => b.onclick = () => { adding = "cli:" + b.dataset.editCli; draw(); });
+    const searchForm = box.querySelector(".eng-search-form");
+    if (searchForm) searchForm.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await jpost("/api/engines/search", { provider: searchForm.elements.provider.value, key: searchForm.elements.key.value });
+        toast("Saved ✓"); draw();
+      } catch (err) { toast("✗ " + err.message); }
+    };
     box.querySelectorAll(".eng-cli-form").forEach(f => f.onsubmit = async e => {
       e.preventDefault();
       try {
