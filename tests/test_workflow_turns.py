@@ -67,8 +67,7 @@ class _Turns(unittest.TestCase):
 
             def ask(self, text, **kw):
                 test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False)),
-                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None),
-                                  "model": kw.get("model"), "web": kw.get("with_web")})
+                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None)})
                 reply = test.replies.pop(0) if test.replies else "ok"
                 yield ("delta", reply)
                 yield ("done", {"tokens": 100, "cost": 0.01})
@@ -105,37 +104,6 @@ class _Turns(unittest.TestCase):
 
     def lead(self, out):
         return next(e["bot"]["id"] for e in events(out) if "bot" in e)
-
-
-class FastStepsWebHelpers(_Turns):
-    """A step on an auto bot runs on the fast model with no web; its FIND lines go to helpers
-    that search on the strong model, then the step finishes with what they found."""
-
-    def test_step_runs_fast_without_web(self):
-        self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
-        step = self.runs[0]
-        self.assertEqual((step["model"], bool(step["web"])), ("haiku", False))
-        self.assertIn("## Web research", step["text"])
-
-    def test_find_lines_search_on_the_strong_model_then_the_step_finishes(self):
-        out, rec = self.ask("/idea-to-experiment acme sells widgets",
-                            ["Need numbers.\nFIND: how many widget shops are in Italy", "About 4,000 shops.",
-                             "The problem is real: 4,000 shops."])
-        self.assertEqual(len(self.runs), 3)
-        helper, follow = self.runs[1], self.runs[2]
-        self.assertEqual((helper["model"], bool(helper["web"])), ("sonnet", True))
-        self.assertEqual((follow["model"], bool(follow["web"])), ("haiku", False))
-        self.assertIn(server.STEP_FINDINGS_ASK, follow["text"])
-        self.assertIn("About 4,000 shops.", follow["text"])
-        self.assertEqual(wf_event(out)["step"], 2)  # the step finished and the run moved on
-
-    def test_pinned_bot_keeps_its_model_and_searches_itself(self):
-        with mock.patch.object(server.engine_config, "model", return_value="strong"):
-            self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
-        step = self.runs[0]
-        self.assertEqual(step["model"], "sonnet")
-        self.assertTrue(step["web"])
-        self.assertNotIn("## Web research", step["text"])
 
 
 class WorkflowTurns(_Turns):
@@ -1275,11 +1243,9 @@ class WorkflowTurns(_Turns):
         _, rec = self.tick(["PASS"])
         self.assertEqual(self.last_bot_message(rec)["reason"], "bot-strong")
 
-    def test_find_lines_are_dropped_in_a_pinned_bots_workflow_turn(self):
-        # A pinned bot searches itself; only a fast step sends its lookups to helpers.
-        with mock.patch.object(server.engine_config, "model", return_value="strong"):
-            out, rec = self.ask("/idea-to-experiment an idea",
-                                ["The problem is real.\nFIND /competitor-scan: rivals?"])
+    def test_find_lines_are_dropped_in_a_workflow_turn(self):
+        out, rec = self.ask("/idea-to-experiment an idea",
+                            ["The problem is real.\nFIND /competitor-scan: rivals?"])
         self.assertEqual(len(self.runs), 1)  # no helper run
         self.assertNotIn("FIND", [m.get("content") for m in rec["messages"]][-1])
 
