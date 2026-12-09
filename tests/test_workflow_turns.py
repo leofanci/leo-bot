@@ -1600,6 +1600,14 @@ class FixesOnlySecondTry(unittest.TestCase):
         done = workflows.advance(self.wf, nxt, {"replies": [("product", self.FIRST)]}, 0)
         self.assertEqual((done["phase"], done["fix_answer"]), ("check", False))
 
+    def test_checker_of_a_held_step_does_not_judge_the_save(self):
+        lines = ["bot: product | output: the launch plan, saved | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), phase="check")
+        self.assertIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(run, wf))
+        self.assertNotIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(dict(run, step=0), self.wf))
+        self.assertNotIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(dict(run, mode="auto"), wf))
+
     def test_the_owner_answer_to_a_maker_question_writes_in_full(self):
         run = dict(self.run, retried=False, notes="", phase="stage", status="paused", asked="Budget?",
                    ask_phase="stage")

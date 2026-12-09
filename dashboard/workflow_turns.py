@@ -421,6 +421,8 @@ def patched(ctx, messages, reply):
     return reply, True
 
 
+HELD_SAVE = ("Its save waits for your PASS: the owner approves it on a card after the check. Never mark "
+             "the reply down for not being saved yet or for naming no save location.")
 HELD_GATE = ("Write the output in your reply, then end with one APPROVAL: line that proposes its save. "
              "The card waits until @{checker} has checked the output. Do not save anything.")
 
@@ -467,7 +469,8 @@ def _instructions(run, wf, where="above"):
                  f"whether it holds up):\n{_neutral(run['open'])}" if run.get("open") else "")
         return "\n\n".join(p for p in (
             head, brief,
-            f"You check @{step.bot}'s step {n} reply {where}. It should give: {step.output}.", still,
+            f"You check @{step.bot}'s step {n} reply {where}. It should give: {step.output}.",
+            HELD_SAVE if workflows.holds(step, run) else "", still,
             RECHECK.format(notes=_neutral(run["notes"])) if run.get("retried") and run.get("notes")
             else "Default to rejecting: pass it only when it really gives that.",
             AUTO_VERDICT if workflows.mode_of(run) == "auto" else
