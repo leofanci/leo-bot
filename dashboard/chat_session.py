@@ -53,7 +53,6 @@ class ChatSession:
         # Set by the server on a scheduled job's turn: osctl runs that job's mode.
         self.job_id = None
         self.job_mode = None
-        self.unattended = False  # the server sets it on a workflow step's turn: no person waits on it
         self.code_folder = None  # the server sets it per turn: the folder osctl code-context reads
         # Once a thread has read an app, its context holds that data: web tools
         # stay off for good there (no "read mail, leak it via a search" path).
@@ -99,7 +98,8 @@ class ChatSession:
             "fresh": self.is_fresh(),
         }
 
-    def _policy(self, with_web=False, read_dirs=(), edit_dirs=(), web_domains=(), apps=False, browser=False):
+    def _policy(self, with_web=False, read_dirs=(), edit_dirs=(), web_domains=(), apps=False, browser=False,
+                unattended=False):
         read_dirs = tuple(str(d) for d in read_dirs or ())
         edit_dirs = tuple(str(d) for d in edit_dirs or () if str(d) in read_dirs)
         return TurnPolicy(shared=self.shared, readonly=self.readonly, web=bool(with_web),
@@ -112,7 +112,7 @@ class ChatSession:
                           code_folder=getattr(self, "code_folder", None),
                           shell=bool(getattr(self, "shell", False)) and not self.shared,
                           level="ask" if self.shared else str(getattr(self, "level", "ask") or "ask"),
-                          unattended=bool(self.job_id or self.ephemeral or getattr(self, "unattended", False)))
+                          unattended=bool(self.job_id or self.ephemeral or unattended))
 
     def _base_cmd(self, with_web=False, model=None, read_dirs=(), edit_dirs=(),
                   web_domains=(), apps_port=None, os_port=None, browser_port=None):
@@ -124,16 +124,17 @@ class ChatSession:
     def ask(self, text, with_web=False, model=None, read_dirs=(), edit_dirs=(),
             web_domains=(), apps_token=None, apps_port=None, os_token=None, os_port=None,
             gate_token=None, gate_port=None, browser_token=None, browser_port=None,
-            canvas_token=None, canvas_port=None):
+            canvas_token=None, canvas_port=None, unattended=False):
         """Run one turn on self.engine; yield (kind, payload) events.
         `with_web` adds web tools for this turn; `read_dirs` are the linked folders
         it may read and search, `edit_dirs` (a subset) the ones it may change; `model` overrides
         the default for this turn (the server tiers per turn: see
         server._needs_web / _pick_model). Any routed skill is already injected
         into `text` by the server. Server injects full snapshot + skill body on
-        fresh session start only (no turn cap: a session never auto-resets)."""
+        fresh session start only (no turn cap: a session never auto-resets).
+        `unattended`: no person waits on this turn (a workflow step), so its cache lives 5 minutes."""
         policy = self._policy(with_web, read_dirs, edit_dirs, web_domains, apps=bool(apps_token),
-                              browser=bool(browser_token))
+                              browser=bool(browser_token), unattended=unattended)
         if not policy.shared:
             self.folder_paths |= set(policy.read_dirs)
         tokens = TurnTokens(apps_token, apps_port, os_token, os_port, gate_token=gate_token, gate_port=gate_port,

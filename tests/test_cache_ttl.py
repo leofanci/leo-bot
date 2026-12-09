@@ -33,8 +33,7 @@ class CacheTtl(unittest.TestCase):
         sess.ephemeral = True
         self.assertTrue(sess._policy().unattended)
         sess.ephemeral = False
-        sess.unattended = True
-        self.assertTrue(sess._policy().unattended)
+        self.assertTrue(sess._policy(unattended=True).unattended)
 
     def test_a_runner_job_is_unattended(self):
         self.assertTrue(runner_client.job_policy({"policy": {"workspace": "acme"}}).unattended)
