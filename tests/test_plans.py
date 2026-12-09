@@ -89,25 +89,18 @@ class ConsultFix(unittest.TestCase):
         with mock.patch.object(plans, "self_checker_fix", return_value=lambda bot: None):
             return plans.parse(block, team=object())
 
-    def test_maker_and_checker_dropped_from_consult(self):
+    def test_a_plan_runs_no_advisors(self):
         wf = self.parse("PLAN: T\nbrief: b\n"
-                        "1. bot: gtm | output: a | consult: gtm, cmo, product | checker: product")
-        step = wf.steps[0]
-        self.assertEqual((step.consult, step.checker), (("cmo",), "product"))
-        self.assertEqual(step.fixed_consult, "consult without @gtm, @product")
-        self.assertIn("consult: cmo", wf.lines[0])
-        again = workflows.parse_lines(list(wf.lines), need_skill=False)[0]
-        self.assertEqual(again.consult, ("cmo",))
+                        "1. bot: gtm | output: a | consult: gtm, cmo, product | checker: product | debate: 1\n"
+                        "2. bot: cmo | output: b | team: yes")
+        self.assertEqual([(s.consult, s.team, s.debate) for s in wf.steps], [((), False, 0), ((), False, 0)])
+        self.assertIn("consult: none", wf.lines[0])
+        self.assertIn("debate: 0", wf.lines[0])
+        self.assertIn("team: no", wf.lines[1])
+        again = workflows.parse_lines(list(wf.lines), need_skill=False)
+        self.assertEqual([(s.consult, s.team, s.debate) for s in again], [((), False, 0), ((), False, 0)])
         from dashboard import workflow_turns
-        self.assertIn("consult without @gtm, @product", workflow_turns.plan_fixes(wf)[0])
-
-    def test_debate_dropped_when_no_consultant_is_left(self):
-        wf = self.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: a | consult: gtm | debate: 1")
-        step = wf.steps[0]
-        self.assertEqual((step.consult, step.debate), ((), 0))
-        self.assertTrue(step.fixed_consult.endswith(", no debate"))
-        again = workflows.parse_lines(list(wf.lines), need_skill=False)[0]
-        self.assertEqual((again.consult, again.debate), ((), 0))
+        self.assertIn(plans.LEAN_ADVICE, workflow_turns.plan_fixes(wf)[0])
 
     def test_workflow_file_still_refused(self):
         with self.assertRaises(ValueError) as e:
@@ -157,8 +150,6 @@ class Lean(unittest.TestCase):
     def test_no_merge_across_gate_skill_or_advice(self):
         for steps in ("1. bot: gtm | output: a | gate: approval\n2. bot: gtm | output: b",
                       "1. skill: launch-plan | bot: gtm | output: a\n2. bot: gtm | output: b",
-                      "1. bot: gtm | output: a | consult: cmo\n2. bot: gtm | output: b",
-                      "1. bot: gtm | output: a\n2. bot: gtm | output: b | team: yes",
                       "1. bot: gtm | output: a\n2. bot: cmo | output: b\n3. bot: gtm | output: c"):
             with self.subTest(steps):
                 wf = plans.parse("PLAN: T\nbrief: b\n" + steps)

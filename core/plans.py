@@ -21,6 +21,7 @@ _BRIEF_RE = re.compile(r"^[ \t>*_-]*brief[*_ \t]*:[*_ \t]*(.*)$", re.I)
 _FENCE_RE = re.compile(r"^\s*(```|~~~)[\w-]*\s*$")
 LEAN_CHECK = "checker removed: only the last step and saving steps are checked"
 LEAN_MERGED = "merged with the same bot's next step"
+LEAN_ADVICE = "advisors removed: the checker covers review"
 _STEP_REF_RE = re.compile(r"\bsteps?\s+\d", re.I)  # "built on steps 1 and 2": a merge would renumber them
 
 
@@ -124,7 +125,10 @@ def lean(lines, steps):
     """(lines, steps) of a drafted plan with fewer turns: a bot's back-to-back steps merged into one,
     and a checker kept only on the last step and on steps that save (gate: approval). Each step and
     each check is a model turn; leads drafting plans name more of both than the request needs.
-    No merge when an output names a step by number: merging would shift what it points at."""
+    No merge when an output names a step by number: merging would shift what it points at.
+    Advice (consult, team, debate) is dropped first: each advisor costs an advice turn and a full
+    rewrite of the step, and a lone maker with a checker scored as well at less cost."""
+    lines, steps = _no_advice(lines, steps)
     out, numbered = [], any(_STEP_REF_RE.search(s.output) for s in steps)
     for line, step in zip(lines, steps):
         if out and not numbered and _joins(out[-1][1], step):
@@ -137,3 +141,18 @@ def lean(lines, steps):
             note = "; ".join(x for x in (step.lean, LEAN_CHECK) if x)
             out[i] = (workflows.with_checker(line, None), replace(step, checker=None, fixed_checker=False, lean=note))
     return [line for line, _ in out], tuple(step for _, step in out)
+
+
+def _no_advice(lines, steps):
+    """(lines, steps) with every step's consult, team and debate dropped, marked for the card."""
+    out_lines, out_steps = [], []
+    for line, step in zip(lines, steps):
+        if step.consult or step.team or step.debate:
+            for key, val in (("consult", "none"), ("team", "no"), ("debate", "0")):
+                if any(k.strip().lower() == key for k, sep, _ in (x.partition(":") for x in line.split("|")) if sep):
+                    line = workflows.with_field(line, key, val)
+            note = "; ".join(x for x in (step.lean, LEAN_ADVICE) if x)
+            step = replace(step, consult=(), team=False, debate=0, fixed_consult="", lean=note)
+        out_lines.append(line)
+        out_steps.append(step)
+    return out_lines, tuple(out_steps)

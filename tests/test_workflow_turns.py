@@ -1274,7 +1274,8 @@ class WorkflowTurns(_Turns):
         rule = workflow_turns.PLAN_RULE
         self.assertIn("two or three", rule)
         self.assertIn("a checker only on a gated step or the last step", rule)
-        self.assertIn("consult only when a step crosses areas", rule)
+        self.assertIn("No advisors", rule)
+        self.assertNotIn("consult:", rule)
         self.assertIn("state an assumption in the brief", rule)
 
     def test_check_turn_not_escalated(self):
