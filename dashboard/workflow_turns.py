@@ -357,6 +357,8 @@ PATCH_RULE = ("Second try: fix only what the checker found missing and keep the 
               "reply above that changes, copied word for word: one or more whole lines>\nTO\n<the new text>\nEND\n"
               "To add text, copy the line it follows into FIX and repeat that line first in TO. Write nothing "
               "else: the server puts the fixes into your reply above, and the checker reads the result.")
+ANSWER_FIX = ("The checker asked the owner a question, and the owner's answer is now in the brief above. "
+              "Change only what that answer affects.")
 _FIX_RE = re.compile(r"^[ \t*]*FIX[ \t*:]*\n(.*?)\n[ \t*]*TO[ \t*:]*\n(.*?)\n?^[ \t*]*END[ \t*]*$", re.M | re.S)
 PATCH_FULL = 0.5  # a second try without FIX blocks counts as a full rewrite from this share of the first reply
 
@@ -364,11 +366,15 @@ PATCH_FULL = 0.5  # a second try without FIX blocks counts as a full rewrite fro
 def patches(run, wf):
     """True when this turn is a checked step's second try that sends only fixes (`PATCH_RULE`): a WEAK
     check otherwise reruns the whole step, and its output is most of a run's cost. Not for a step that
-    saves, drafts for advice or leads a team, nor after fixes that did not fit (`run["full"]`)."""
+    saves by itself (an Auto run), drafts for advice or leads a team, nor after fixes that did not fit
+    (`run["full"]`). A step whose save card is held for its check patches too: the card keeps the first
+    try's APPROVAL line. The rework after the owner answers the checker's question (`fix_answer`) patches
+    the same way."""
     step = wf.steps[run["step"]] if run["step"] < len(wf.steps) else None
-    return bool(step and step.checker and run.get("retried") and run.get("notes") and not run.get("full")
+    second = (run.get("retried") and run.get("notes")) or run.get("fix_answer")
+    return bool(step and step.checker and second and not run.get("full")
                 and run["phase"] in ("stage", "revise") and not step.team and not workflows.drafts_only(step)
-                and (run["phase"] == "revise" or not step.consult) and not workflows.gated(step, run))
+                and (run["phase"] == "revise" or not step.consult) and not workflows.saves_inline(step, run))
 
 
 def _step_reply(messages, bot):
@@ -505,8 +511,10 @@ def _instructions(run, wf, where="above"):
             "Your step output above passed its check. Propose the save of the output from your "
             "earlier reply in this thread with one APPROVAL: line. Do not redo the work."))
     if patches(run, wf):
-        return "\n\n".join((head, brief, f"Your output for this step: {step.output}.",
-                              f"The checker found this missing: {run['notes']}", PATCH_RULE, _blocked_line(run)))
+        why = (f"The checker found this missing: {run['notes']}" if run.get("retried") and run.get("notes")
+               else ANSWER_FIX)
+        return "\n\n".join((head, brief, f"Your output for this step: {step.output}.", why, PATCH_RULE,
+                              _blocked_line(run)))
     revise = run["phase"] == "revise"
     final = not workflows.drafts_only(step) and (revise or not step.consult)  # this turn writes the output
     if final and workflows.saves_inline(step, run):

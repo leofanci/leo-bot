@@ -482,7 +482,7 @@ def _last_reply(out, bot_id):
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
-               ask_phase="", held="", full=False)
+               ask_phase="", held="", full=False, fix_answer=False)
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
 
@@ -627,7 +627,10 @@ def advance(wf, run, out, cap):
                 run["team"] = list(step.consult)
             if phase == "answer":
                 run["notes"] = ""  # handled: a later debate round's answer is not a second try
-            run["held"] = str(out.get("held") or "")[:HELD_MAX]  # each work turn's own line, or none
+            # Each work turn's own line, or none; fixes put into the first reply keep its line.
+            kept = run.get("held") if out.get("patched") else ""
+            run["held"] = str(out.get("held") or kept or "")[:HELD_MAX]
+            run["fix_answer"] = False
             _go(wf, run, step, phase)
     elif phase == "debate":  # advice only: a missing verdict counts as agreement
         panel = run.get("panel") or []
@@ -679,6 +682,8 @@ def answer(run, text):
     q = str(run.get("asked") or "")
     said = " ".join(str(text or "").split())[:ANSWER_MAX]
     phase = run.get("ask_phase") or run.get("phase")
+    if run.get("phase") == "check":  # the checker asked: the rework changes only what the answer affects
+        run["fix_answer"] = True
     run.update(brief=_with_answer(str(run.get("brief") or ""), f'{_ANSWER_HEAD}"{q}": {said}'), asked="",
                ask_phase="", phase=phase,
                status="running", why="")

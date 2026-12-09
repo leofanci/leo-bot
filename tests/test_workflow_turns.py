@@ -234,6 +234,17 @@ class WorkflowTurns(_Turns):
         self.tick(["Test with a budget."])  # the retry wrote no line: the old one goes
         self.assertEqual(self.run_rec()["held"], "")
 
+    def test_held_card_survives_fixes_only_second_try(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.tick(["WEAK: no budget"])
+        _, rec = self.tick(["FIX\nTest: a landing page.\nTO\nTest: a landing page, budget 50.\nEND"])
+        self.assertEqual(rec["messages"][-1]["content"], "Test: a landing page, budget 50.")
+        self.assertEqual(self.run_rec()["held"], "save the experiment")
+        self.tick(["PASS"])
+        self.assertEqual([c["summary"] for c in approvals.pending(self.root, "acme")], ["save the experiment"])
+
     def test_rejected_card_then_continue_redoes_the_turn(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
         workflows.save(self.root, dict(self.run_rec(), step=3, phase="save"))
@@ -1558,11 +1569,43 @@ class FixesOnlySecondTry(unittest.TestCase):
         self.assertFalse(workflow_turns.patches(dict(self.run, full=True), self.wf))
         self.assertFalse(workflow_turns.patches(dict(self.run, phase="check"), self.wf))
 
-    def test_a_step_that_saves_writes_in_full(self):
+    def test_a_step_that_saves_by_itself_writes_in_full(self):
         lines = ["bot: product | output: the launch plan | gate: approval | checker: research"]
         wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
         run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), retried=True, notes="x")
-        self.assertFalse(workflow_turns.patches(run, wf))
+        self.assertTrue(workflow_turns.patches(run, wf))  # its save card is held for the check
+        self.assertFalse(workflow_turns.patches(dict(run, mode="auto"), wf))
+
+    def test_a_held_card_keeps_the_first_try_line(self):
+        lines = ["bot: product | output: the launch plan | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), retried=True, notes="x",
+                   held="Save the launch plan")
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)], "patched": True}, 0)
+        self.assertEqual((nxt["phase"], nxt["held"]), ("check", "Save the launch plan"))
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)]}, 0)  # a full rewrite
+        self.assertEqual(nxt["held"], "")
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)], "held": "Save v2"}, 0)
+        self.assertEqual(nxt["held"], "Save v2")
+
+    def test_the_owner_answer_to_a_checker_question_patches(self):
+        run = dict(self.run, retried=False, notes="", phase="check", status="paused", asked="Free accounts?",
+                   ask_phase="stage")
+        nxt = workflows.answer(run, "yes, all free")
+        self.assertTrue(nxt["fix_answer"])
+        self.assertTrue(workflow_turns.patches(nxt, self.wf))
+        got = workflow_turns._instructions(nxt, self.wf)
+        self.assertIn(workflow_turns.ANSWER_FIX, got)
+        self.assertIn("Reply with the fixes alone", got)
+        done = workflows.advance(self.wf, nxt, {"replies": [("product", self.FIRST)]}, 0)
+        self.assertEqual((done["phase"], done["fix_answer"]), ("check", False))
+
+    def test_the_owner_answer_to_a_maker_question_writes_in_full(self):
+        run = dict(self.run, retried=False, notes="", phase="stage", status="paused", asked="Budget?",
+                   ask_phase="stage")
+        nxt = workflows.answer(run, "500")
+        self.assertFalse(nxt.get("fix_answer"))
+        self.assertFalse(workflow_turns.patches(nxt, self.wf))
 
     def test_fixes_go_into_the_first_reply(self):
         reply = ("FIX\n- Budget: 500\nTO\n- Budget: 500\n- Success line: 30 signups\nEND\n"
