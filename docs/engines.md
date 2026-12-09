@@ -16,7 +16,13 @@ Connect them in Settings, Engines, and pick who uses them in Settings, Bots. Eac
 - A bot: its pick in the workspace (Team, Details), then the workspace's, then its pick for
   every workspace (Settings, Bots), then your default. Its model follows the same order:
   Auto (the fast model for quick turns, the strong one for real work), Always fast or Always
-  strong. On an API key, fast and strong are the two models you named for it.
+  strong. On an API key, fast and strong are the two models you named for it. On Codex, name
+  them under Settings, Engines, Models; one you leave empty uses your login's default.
+- Web search: Claude Code, Codex and an Anthropic key search with their own tools. On an
+  OpenAI-compatible key, bots get a `web_search` tool that uses the provider's own search:
+  OpenAI's Responses API or OpenRouter's web plugin (both bill each search). Other
+  OpenAI-compatible addresses (Ollama, DeepSeek...) have no search; they fetch only pages
+  you name.
 - Invited people: the API key you pick under **Invited people**, or their own runner.
   With neither, bots tell them so and nothing is spent. They never use your login.
 - Connected apps: Claude Code or an API key.

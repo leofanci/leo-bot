@@ -3359,7 +3359,10 @@ async function renderEngines(tab = "engines"){
     const apiOnly = usable.filter(e => e.kind === "api");
     const rows = (d.engines || []).map(e => {
       const p = (d.providers || []).find(x => `api:${x.id}` === e.id);
-      const models = p ? `<span class="eng-chip">fast · ${esc(p.models?.fast || "-")}</span><span class="eng-chip">strong · ${esc(p.models?.strong || "-")}</span>` : "";
+      const cli = d.cli_models?.[e.id] || {};
+      const named = e.model_names ? { fast: cli.fast || "login default", strong: cli.strong || "login default" } : null;
+      const tiers = p ? { fast: p.models?.fast || "-", strong: p.models?.strong || "-" } : named;
+      const models = tiers ? `<span class="eng-chip">fast · ${esc(tiers.fast)}</span><span class="eng-chip">strong · ${esc(tiers.strong)}</span>` : "";
       const note = (e.folder_edit === false ? (e.shell
           ? `<span class="eng-chip warm" title="Bots on this engine change files in linked folders only on Approve for me or Full access, through its own sandbox and shell (Settings, Bots).">Edits linked folders on Approve for me or Full access</span>`
           : `<span class="eng-chip warm" title="Bots on this engine can read your linked folders but never change files in them. Leo Bot can't enforce its never-touch list (git, editor and secret files) on this engine's own tools.">Can read linked folders, can't edit them</span>`) : "")
@@ -3370,14 +3373,20 @@ async function renderEngines(tab = "engines"){
           ${models || note ? `<div class="eng-chips">${models}${note}</div>` : ""}</div>
         <div class="eng-actions"><button class="btn sm" data-test="${esc(e.id)}">Test</button>
           ${p ? `<button class="btn sm" data-edit="${esc(p.id)}">Edit</button><button class="btn sm ghost" data-remove="${esc(p.id)}">Remove</button>` : ""}
-          ${e.acp ? `<button class="btn sm ghost" data-remove-acp="${esc(e.id.slice(4))}">Remove</button>` : ""}</div></div>`;
+          ${e.acp ? `<button class="btn sm ghost" data-remove-acp="${esc(e.id.slice(4))}">Remove</button>` : ""}
+          ${named ? `<button class="btn sm" data-edit-cli="${esc(e.id)}">Models</button>` : ""}</div></div>
+        ${named && adding === "cli:" + e.id ? `<form class="integ-key eng-cli-form" data-cli="${esc(e.id)}">
+          <datalist id="cli-models-${esc(e.id)}">${e.model_names.map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+          <input name="fast" list="cli-models-${esc(e.id)}" placeholder="Fast model (empty: login default)" aria-label="Fast model" value="${esc(cli.fast || "")}">
+          <input name="strong" list="cli-models-${esc(e.id)}" placeholder="Strong model (empty: login default)" aria-label="Strong model" value="${esc(cli.strong || "")}">
+          <button class="btn sm primary" type="submit">Save</button><button class="btn sm ghost" type="button" data-cancel>Cancel</button></form>` : ""}`;
     }).join("");
     const presets = Object.entries(d.presets || {}).filter(([k]) => !(d.providers || []).some(x => x.id === k));
     if (tab === "engines" && d.deployment === "server") drawRunners($("#eng-runners"), stillOn);
     const acpMine = (d.acp_agents || []).map(a => a.id);
     const acpAdd = d.deployment === "server" ? "" : Object.entries(d.acp_presets || {}).filter(([k]) => !acpMine.includes(k))
       .map(([k, v]) => `<button class="eng-add" data-add-acp="${esc(k)}">${engineLogo("acp:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("");
-    const form = adding === null ? `<div class="add-prov">${presets.map(([k, v]) => `<button class="eng-add" data-add="${esc(k)}">${engineLogo("api:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("")}<button class="eng-add" data-add="custom">${engineLogo("custom", 22)}<span>Other (any OpenAI-compatible address)</span></button>${acpAdd}</div>`
+    const form = adding === null || String(adding).startsWith("cli:") ? `<div class="add-prov">${presets.map(([k, v]) => `<button class="eng-add" data-add="${esc(k)}">${engineLogo("api:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("")}<button class="eng-add" data-add="custom">${engineLogo("custom", 22)}<span>Other (any OpenAI-compatible address)</span></button>${acpAdd}</div>`
       : (() => {
         const old = (d.providers || []).find(x => x.id === adding) || {};
         const pre = d.presets?.[adding] || {};
@@ -3419,6 +3428,14 @@ async function renderEngines(tab = "engines"){
       <section class="integ-group"><h3>By workspace</h3><p class="eng-hint">Only bots switched on in that workspace. Switch them on or off in its Team.</p>${wsCards || `<div class="empty">No bots yet.</div>`}</section>`;
     box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { adding = b.dataset.add; draw(); });
     box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { adding = b.dataset.edit; draw(); });
+    box.querySelectorAll("[data-edit-cli]").forEach(b => b.onclick = () => { adding = "cli:" + b.dataset.editCli; draw(); });
+    box.querySelectorAll(".eng-cli-form").forEach(f => f.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await jpost("/api/engines/cli-models", { id: f.dataset.cli, fast: f.elements.fast.value, strong: f.elements.strong.value });
+        adding = null; draw(); toast("Saved ✓");
+      } catch (err) { toast("✗ " + err.message); }
+    });
     box.querySelector("[data-cancel]")?.addEventListener("click", () => { adding = null; draw(); });
     box.querySelectorAll("[data-remove]").forEach(b => b.onclick = async () => {
       if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Click again to remove"; return; }

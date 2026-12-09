@@ -14,17 +14,20 @@ import re
 import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 from dashboard import compaction
 from dashboard.engines import prices
-from dashboard.engines.api_tools import ToolBox
+from dashboard.engines.api_tools import SEARCH_WEB_SPEC, ToolBox
 from dashboard.engines.base import Engine
 from dashboard.engines.claude_code import CHAT_MODEL, ESCALATED_MODEL
 
 ANTHROPIC_VERSION = "2023-06-01"
 MAX_TOKENS = 16000
+MAX_SEARCH_BYTES = 2_000_000  # one web search reply
+MAX_SOURCES = 10
 MAX_TOOL_CALLS = 25
 TURN_TIMEOUT = 900
 READ_TIMEOUT = 300
@@ -346,6 +349,8 @@ class ApiEngine(Engine):
             request = text.rsplit("## Request\n", 1)[-1][-REVIEW_REQUEST_CHARS:]
             box.review = lambda command, cwd: self._review(command, cwd, request, model, box)
         fmt = self.provider.get("format")
+        if fmt != "anthropic" and policy.web:
+            box.searcher = self.web_searcher(model)
         run = self._anthropic_turn if fmt == "anthropic" else self._openai_turn
         try:
             yield from run(session, text, policy, model, box, cancel)
@@ -545,8 +550,50 @@ class ApiEngine(Engine):
 
     # ---- OpenAI-compatible Chat Completions ---------------------------- #
     def _openai_tools(self, box):
+        specs = list(box.specs)
+        if box.searcher is not None and box.policy.web and box.web_open():
+            specs.append(SEARCH_WEB_SPEC)
         return [{"type": "function", "function": {"name": s["name"], "description": s["description"],
-                                                  "parameters": s["input_schema"]}} for s in box.specs]
+                                                  "parameters": s["input_schema"]}} for s in specs]
+
+    # ---- web search on an OpenAI-format provider ----------------------- #
+    def web_searcher(self, model):
+        """query -> (text, usage) through this provider's own search, or None when it has none.
+        Chat Completions cannot search with ordinary models: OpenAI searches through its
+        Responses API, OpenRouter through its web plugin. Other providers get no search.
+        A search call's own fee (OpenAI bills per call) is not in the usage."""
+        host = (urllib.parse.urlsplit(self.provider.get("base_url") or "").hostname or "").lower()
+        if host == "api.openai.com":
+            return lambda q: self._search_openai(q, model)
+        if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+            return lambda q: self._search_openrouter(q, model)
+        return None
+
+    def _search_openai(self, query, model):
+        with self._open("/responses", {"model": model, "input": query, "tools": [{"type": "web_search"}],
+                                       "reasoning": {"effort": "low"}}) as resp:
+            data = json.loads(resp.read(MAX_SEARCH_BYTES) or b"{}")
+        text, cites = [], []
+        for item in data.get("output") or []:
+            if not isinstance(item, dict) or item.get("type") != "message":
+                continue
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and part.get("type") == "output_text":
+                    text.append(str(part.get("text") or ""))
+                    cites += part.get("annotations") or []
+        u = data.get("usage") or {}
+        return _with_sources("".join(text), cites), {"prompt_tokens": int(u.get("input_tokens") or 0),
+                                                     "completion_tokens": int(u.get("output_tokens") or 0)}
+
+    def _search_openrouter(self, query, model):
+        with self._open("/chat/completions", {"model": model, "plugins": [{"id": "web"}],
+                                              "messages": [{"role": "user", "content": query}]}) as resp:
+            data = json.loads(resp.read(MAX_SEARCH_BYTES) or b"{}")
+        msg = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+        u = data.get("usage") or {}
+        return _with_sources(str(msg.get("content") or ""), msg.get("annotations") or []), {
+            "prompt_tokens": int(u.get("prompt_tokens") or 0),
+            "completion_tokens": int(u.get("completion_tokens") or 0)}
 
     def _openai_turn(self, session, text, policy, model, box, cancel):
         started = time.time()
@@ -710,3 +757,16 @@ class ApiEngine(Engine):
             return None if self.complete("Reply with: ok", "ping", ESCALATED_MODEL) is not None else "no reply"
         except ProviderError as e:
             return str(e)
+
+
+def _with_sources(text, cites):
+    """A search answer and its cited links, each once, as plain text for the model."""
+    seen, lines = set(), []
+    for c in cites if isinstance(cites, list) else []:
+        c = (c.get("url_citation") or c) if isinstance(c, dict) else {}
+        url = c.get("url") if isinstance(c.get("url"), str) else ""
+        if url.startswith(("http://", "https://")) and url not in seen and len(seen) < MAX_SOURCES:
+            seen.add(url)
+            lines.append(f"- {str(c.get('title') or '').strip()[:200]} {url}".replace("-  ", "- "))
+    out = text.strip() or "(no answer)"
+    return out + ("\n\nSources:\n" + "\n".join(lines) if lines else "")

@@ -9,6 +9,7 @@ never offered, and every path and host is checked by Leo Bot.
   write_file    not shared, edit folders this turn; never the never-write list (core.folders)
   edit_file     same as write_file; one exact match, UTF-8 text only
   web_fetch     web on; only hosts the user typed, never a private address
+  web_search    web on, an OpenAI-format provider with its own search (the engine sets the searcher)
   apps tools    apps on, not shared; through the apps relay, same gate as Claude Code
 """
 import fnmatch
@@ -125,6 +126,15 @@ FETCH_SPEC = {
     "input_schema": {"type": "object", "properties": {"url": {"type": "string"}},
                      "required": ["url"], "additionalProperties": False},
 }
+
+
+SEARCH_WEB_SPEC = {
+    "name": "web_search",
+    "description": "Search the web. Returns an answer with its source links.",
+    "input_schema": {"type": "object", "properties": {"query": {"type": "string"}},
+                     "required": ["query"], "additionalProperties": False},
+}
+MAX_QUERY_CHARS = 400
 
 
 class ToolError(Exception):
@@ -601,6 +611,8 @@ class ToolBox:
         self.child = None    # the shell command running now (stop() ends it)
         self.stopped = False
         self.spent = {}      # tokens the reviewer used, folded into the turn's usage
+        # query -> (text, usage): the provider's own web search (dashboard/engines/api.py), or None
+        self.searcher = None
         if not policy.shared:
             self.specs.append(READ_SPEC)
             if policy.read_dirs:
@@ -695,6 +707,19 @@ class ToolBox:
                 if self.turn is not None:
                     self.turn.web()  # a page is outside content
                 return web_fetch(args.get("url"), self.policy), False
+            if name == "web_search" and self.policy.web and self.searcher is not None:
+                query = args.get("query")
+                if not isinstance(query, str) or not query.strip():
+                    raise ToolError("a query is required")
+                if not self.web_open():
+                    return taint.WEB_OFF, True
+                if self.turn is not None:
+                    self.turn.web()  # results are outside content
+                text, used = self.searcher(query.strip()[:MAX_QUERY_CHARS])
+                for k, v in (used or {}).items():
+                    if isinstance(v, (int, float)):
+                        self.spent[k] = self.spent.get(k, 0) + v
+                return text[:MAX_OUT_CHARS], False
             if name in self._apps:
                 return self.backends["apps_call"](self.tokens.apps_token, name, args)
             if name in self._browser:

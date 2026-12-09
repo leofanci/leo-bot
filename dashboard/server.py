@@ -4002,6 +4002,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self._local_request() or DEPLOYMENT == "server":
                 return self._send(403, {"error": "add CLI agents on the machine running Leo Bot"})
             engine_config.upsert_acp(body, ROOT)
+        elif path == "/api/engines/cli-models":  # a CLI engine's fast and strong models
+            engine_config.set_cli_models(str(body.get("id") or ""), body.get("fast"), body.get("strong"), ROOT)
         elif path == "/api/engines/acp/remove":
             engine_config.remove_acp(str(body.get("id") or ""), ROOT)
         elif path == "/api/engines/choice":
