@@ -342,12 +342,15 @@ NOTES_WORDS = 300
 NOTES_RULE = ("Later steps read this output, not the owner, and the last step writes the full result from it. "
               "Write it as compact notes: short bullets with the facts, numbers, dates, owners, decisions and "
               f"open risks; no introduction, prose or summary. Under {NOTES_WORDS} words.")
-LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. Your output is what the owner "
-                  "reads: write in it everything it uses from those notes. Never point to an earlier step instead.")
+LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. The owner reads only your reply: "
+                  "it is the whole result the request asks for, not only your own part. Write out in full every "
+                  "part an earlier step worked on, such as its plan, numbers, dates and decisions, then add your own. "
+                  "Never point to an earlier step instead.")
 SELF_CHECK = ("@{checker} checks this output next and sends it back when something is missing. Before you "
               "hand it on, check it yourself: does it give everything the output above asks for, does every date, "
               "number and threshold agree wherever it appears, does every outcome between the success and stop "
-              "lines have a decision, and is each fact the brief lacks marked as an assumption? Fix what falls short first. Do not describe this check in your reply.")
+              "lines have a decision, and is each fact the brief lacks marked as an assumption? Fix what falls "
+              "short first. Do not describe this check in your reply.")
 
 HELD_GATE = ("Write the output in your reply, then end with one APPROVAL: line that proposes its save. "
              "The card waits until @{checker} has checked the output. Do not save anything.")
@@ -467,8 +470,8 @@ def _instructions(run, wf, where="above"):
     else:
         task = ""
     # Middle steps hand on short notes (output tokens are most of a run's cost); the last step then
-    # restates what it uses, since its checker and the owner read that reply alone. A checked step
-    # checks itself first: a WEAK check reruns the whole step.
+    # writes out the whole result, earlier steps' parts included, since its checker and the owner read
+    # that reply alone. A checked step checks itself first: a WEAK check reruns the whole step.
     last = run["step"] == len(wf.steps) - 1
     if not final:
         notes = ""

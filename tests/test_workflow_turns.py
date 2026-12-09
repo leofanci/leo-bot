@@ -1467,7 +1467,7 @@ if __name__ == "__main__":
 
 
 class LeanHandoffs(unittest.TestCase):
-    """Middle steps hand on short notes, the last step restates what it uses, a checked step checks itself."""
+    """Middle steps hand on short notes, the last step writes the whole result, a checked step checks itself."""
 
     LINES = ["bot: research | output: the market facts | gate: no",
              "bot: cmo | output: the channel choice | gate: no",
@@ -1485,9 +1485,10 @@ class LeanHandoffs(unittest.TestCase):
             self.assertIn("compact notes", self.text(n))
             self.assertNotIn("Never point to an earlier step", self.text(n))
 
-    def test_last_step_restates_what_it_uses(self):
+    def test_last_step_writes_the_whole_result(self):
         got = self.text(2)
         self.assertNotIn("compact notes", got)
+        self.assertIn("not only your own part", got)
         self.assertIn("Never point to an earlier step", got)
 
     def test_one_step_plan_gets_neither(self):
