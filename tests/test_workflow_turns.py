@@ -1242,7 +1242,8 @@ class WorkflowTurns(_Turns):
 
     def test_plan_rule_asks_for_few_steps_and_last_step_checker(self):
         rule = workflow_turns.PLAN_RULE
-        self.assertIn("four or fewer", rule)
+        self.assertIn("four or fewer", workflow_turns.LEAN_STEPS)
+        self.assertIn("{lean}", rule)
         self.assertIn("a checker only on a gated step or the last step", rule)
         self.assertIn("consult only when a step crosses areas", rule)
         self.assertIn("state an assumption in the brief", rule)
@@ -1463,3 +1464,57 @@ class Driver(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanCostTrials(unittest.TestCase):
+    """LEOBOT_PLAN_VARIANT trials: off by default, each one changes only its own turns."""
+
+    LINES = ["bot: research | output: the market facts | gate: no",
+             "bot: cmo | output: the channel choice | gate: no",
+             "bot: product | output: the launch plan | gate: no | checker: research"]
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = workflows.new_run(self.wf, "a launch", "acme", "acme/general")
+
+    def text(self, step, variant="", **kw):
+        with mock.patch.dict("os.environ", {workflow_turns.VARIANT_ENV: variant}):
+            return workflow_turns._instructions(dict(self.run, step=step, **kw), self.wf)
+
+    def test_off_by_default(self):
+        for n in range(3):
+            got = self.text(n)
+            self.assertNotIn("compact notes", got)
+            self.assertNotIn("check it yourself", got)
+
+    def test_notes_only_on_middle_steps(self):
+        self.assertIn("compact notes", self.text(0, "notes"))
+        self.assertIn("compact notes", self.text(1, "notes"))
+        self.assertNotIn("compact notes", self.text(2, "notes"))  # the last step writes in full
+
+    def test_notes_skip_a_step_that_saves(self):
+        lines = ["bot: research | output: a memo | gate: approval", self.LINES[2]]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = workflows.new_run(wf, "x", "acme", "acme/general")
+        with mock.patch.dict("os.environ", {workflow_turns.VARIANT_ENV: "notes"}):
+            self.assertNotIn("compact notes", workflow_turns._instructions(run, wf))
+
+    def test_selfcheck_only_where_a_checker_follows(self):
+        self.assertNotIn("check it yourself", self.text(0, "selfcheck"))
+        got = self.text(2, "selfcheck")
+        self.assertIn("@research checks this output next", got)
+        self.assertNotIn("check it yourself", self.text(2, "selfcheck", phase="check"))
+
+    def test_variants_combine(self):
+        self.assertIn("compact notes", self.text(0, "notes, selfcheck"))
+        self.assertIn("check it yourself", self.text(2, "notes,selfcheck"))
+
+    def test_lean_changes_only_the_step_count_line(self):
+        team = mock.Mock(bots={}, skills_of=lambda b: [])
+        with mock.patch.dict("os.environ", {workflow_turns.VARIANT_ENV: ""}):
+            off = workflow_turns.plan_rule(team, asked=True)
+        with mock.patch.dict("os.environ", {workflow_turns.VARIANT_ENV: "lean"}):
+            on = workflow_turns.plan_rule(team, asked=True)
+        self.assertIn(workflow_turns.LEAN_STEPS, off)
+        self.assertIn(workflow_turns.LEAN_STEPS_TRIAL, on)
+        self.assertEqual(off.replace(workflow_turns.LEAN_STEPS, ""), on.replace(workflow_turns.LEAN_STEPS_TRIAL, ""))
