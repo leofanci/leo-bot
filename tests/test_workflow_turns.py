@@ -67,7 +67,8 @@ class _Turns(unittest.TestCase):
 
             def ask(self, text, **kw):
                 test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False)),
-                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None)})
+                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None),
+                                  "model": kw.get("model")})
                 reply = test.replies.pop(0) if test.replies else "ok"
                 yield ("delta", reply)
                 yield ("done", {"tokens": 100, "cost": 0.01})
@@ -104,6 +105,24 @@ class _Turns(unittest.TestCase):
 
     def lead(self, out):
         return next(e["bot"]["id"] for e in events(out) if "bot" in e)
+
+
+class RunTurnsOneModel(_Turns):
+    """A run is one session: its turns stay on the strong tier, a step with no skill tag too, so no
+    turn re-reads the thread uncached. Check turns stay fast; a pinned bot keeps its model."""
+
+    def test_a_step_without_a_skill_runs_strong(self):
+        import dataclasses
+        wf = workflows.load("idea-to-experiment")
+        wf = dataclasses.replace(wf, steps=[dataclasses.replace(wf.steps[0], skill=None), *wf.steps[1:]])
+        with mock.patch.object(workflows, "load", return_value=wf):
+            self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
+        self.assertEqual(self.runs[0]["model"], "sonnet")
+
+    def test_a_pinned_bot_keeps_its_model(self):
+        with mock.patch.object(server.engine_config, "model", return_value="fast"):
+            self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
+        self.assertEqual(self.runs[0]["model"], "haiku")
 
 
 class WorkflowTurns(_Turns):
