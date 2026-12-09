@@ -2016,7 +2016,7 @@ OSCTL_BASH_NOTE = ("## Running osctl\nRun each osctl command as its own Bash cal
                    "`python3 -m dashboard.osctl <command> ...` from the folder you start in: no `cd`, no pipe "
                    "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full.")
 AGENTS_NOTE = ("## Sub-agents\nFor a big job with independent parts (research 30 people, check several sites, "
-               "build and test separate pieces), start sub-agents with the Task tool so the parts run in "
+               "build and test separate pieces), start sub-agents with your sub-agent tool so the parts run in "
                "parallel. Each gets your tools and rules; give each a complete brief and merge what they "
                "report. Small jobs: do them yourself.")
 SHELL_NOTE = (
@@ -4916,7 +4916,9 @@ class Handler(BaseHTTPRequestHandler):
             elif engine.full_disk:
                 workspace = "\n\n".join(x for x in (workspace, CLI_NOTE) if x)
             if not locked and engine.id == chat_session.ClaudeCodeEngine.id:
-                workspace = "\n\n".join(x for x in (workspace, OSCTL_BASH_NOTE, AGENTS_NOTE) if x)
+                workspace = "\n\n".join(x for x in (workspace, OSCTL_BASH_NOTE) if x)
+            if not locked and "subagents" in getattr(engine, "supports", ()):  # the engine's own (Task, spawn_agent)
+                workspace = "\n\n".join(x for x in (workspace, AGENTS_NOTE) if x)
             if getattr(sess, "shell", False):
                 lvl, rv = SHELL_LEVELS.get(sess.level, SHELL_LEVELS["full"])
                 workspace = "\n\n".join(x for x in (workspace, SHELL_NOTE.format(

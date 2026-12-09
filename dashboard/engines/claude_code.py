@@ -462,7 +462,7 @@ class ClaudeCodeEngine(Engine):
     label = "Claude Code"
     kind = "cli"
     shared_safe = True  # verified live: see tests/test_chat_session.py and PR #22
-    supports = frozenset({"web", "apps", "browser", "folder_edit", "complete", "shell", "review"})
+    supports = frozenset({"web", "apps", "browser", "folder_edit", "complete", "shell", "review", "subagents"})
     reports_tokens = True
 
     def __init__(self, claude_bin="claude"):

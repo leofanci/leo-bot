@@ -144,9 +144,11 @@ class CodexDriver(Base):
         self.engine.check(TurnPolicy(read_dirs=("/x",), edit_dirs=("/x",), shell=True, level="full"))
         self.engine.check(TurnPolicy(apps=True, apps_used=True))  # apps, also after a read
 
-    def test_never_runs_jobs(self):
-        with self.assertRaises(EngineRefused):
-            self.engine.complete("p", "s", None)
+    def test_one_shot_jobs_run_without_tools(self):
+        self.assertEqual(self.engine.complete("p", "s", None), "hello")
+        argv = " ".join(self.calls()[0]["argv"])
+        self.assertIn("features.shell_tool=false", argv)
+        self.assertIn("--ephemeral", argv)
 
 
 FAKE_ACP = r'''
@@ -422,3 +424,49 @@ class CodexModels(unittest.TestCase):
     def test_settings_show_them(self):
         config.set_cli_models("codex", "m-fast", "", self.root)
         self.assertEqual(config.public(self.root)["cli_models"], {"codex": {"fast": "m-fast"}})
+
+
+class CodexComplete(Base):
+    """Checks, the judge and memory tidy-up run on Codex as one tool-free call."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = self.dir / "log"
+        patcher = mock.patch.dict(os.environ, {"CX_LOG": str(self.log), "LEOBOT_OS_TOKEN": "leak"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.engine = codex.CodexEngine(self.stub("codex", FAKE_CODEX), root=self.dir)
+
+    def test_one_shot_has_no_tools_and_saves_nothing(self):
+        got = self.engine.complete_metered("ROLE", "INPUT", "haiku")
+        self.assertEqual(got["text"], "hello")
+        self.assertEqual(got["usage"]["in"] + got["usage"]["out"], 2)
+        call = json.loads(self.log.read_text().splitlines()[0])
+        argv = " ".join(call["argv"])
+        for needed in ("--ephemeral", "--ignore-user-config", 'sandbox_mode="read-only"', 'web_search="disabled"',
+                       "features.shell_tool=false", "features.multi_agent=false", "model_instructions_file="):
+            self.assertIn(needed, argv)
+        self.assertNotIn("resume", call["argv"])
+        self.assertNotIn("mcp_servers", argv)
+        self.assertEqual(call["stdin"], "INPUT")
+        self.assertIsNone(call["token"])
+
+    def test_engine_offers_complete(self):
+        self.assertIn("complete", self.engine.supports)
+
+
+class SubAgents(Base):
+    def test_codex_turns_get_their_own_sub_agents(self):
+        from dashboard.engines.base import TurnPolicy, TurnTokens
+        argv = " ".join(codex.CodexEngine().build_cmd(self.session(codex.CodexEngine()), TurnPolicy(), None, TurnTokens()))
+        self.assertIn("features.multi_agent_v2=true", argv)
+        self.assertIn("features.multi_agent=false", argv)  # the old one stays off
+
+    def test_engines_with_sub_agents_say_so(self):
+        from dashboard.engines.claude_code import ClaudeCodeEngine
+        self.assertIn("subagents", ClaudeCodeEngine.supports)
+        self.assertIn("subagents", codex.CodexEngine.supports)
+
+    def test_sub_agent_note_names_no_one_engine(self):
+        from dashboard import server
+        self.assertNotIn("Task tool", server.AGENTS_NOTE)
