@@ -4737,6 +4737,7 @@ class Handler(BaseHTTPRequestHandler):
         wf_advice = workflow_turns.advisory(wf_ctx)
         wf_solo = workflow_turns.solo(wf_ctx)  # a step with consults: the workflow asks, not the bot
         patch_failed = False  # a second try's fixes that did not fit its first reply (workflow_turns.patched)
+        patch_used = False  # a second try's fixes went into its first reply
         wf_team = workflow_turns.team(wf_ctx)  # a team stage: the bot picks its consultants
         # The sender's own Mac when it is connected (apps stay on the server).
         sender = person["id"] if person else "owner"
@@ -5378,7 +5379,9 @@ class Handler(BaseHTTPRequestHandler):
                     notice(CONSULTS_DROPPED)
                 asks = finds
             if wf_ctx:  # a second try that sends only its fixes: the step's whole output, fixes put in
+                sent = lead_text
                 lead_text, patch_failed = workflow_turns.patched(wf_ctx, (saved_rec or {}).get("messages"), lead_text)
+                patch_used = lead_text != sent
             named_handoff = _names_other(lead_text, team, bot_id)
             lead_text, handoff = _extract_handoff(lead_text, team, speaker=bot_id, members=members)
             if wf_solo or wf_advice:  # the workflow decides who goes next, not this turn's bot
@@ -5856,7 +5859,7 @@ class Handler(BaseHTTPRequestHandler):
                         "chat": getattr(sess, "session_id", None),
                         "cost": sum(m.get("cost") or 0 for m in msgs),
                         "card": wf_out["card"], "answer": body.get("approval"), "held": wf_out.get("held"),
-                        "patch_failed": patch_failed,
+                        "patch_failed": patch_failed, "patched": patch_used,
                         "stopped": (wf_out["stopped"] or bool(live.get("stopped")) or halt.halted(ROOT)
                                     or getattr(sess, "session_id", None) in _STOP_ASKED),
                         "failed": wf_out["failed"] or any(str(n).startswith("Run failed")
