@@ -39,6 +39,13 @@ class TurnPolicy:
     code_folder: str = None        # LEOBOT_CODE_FOLDER: this turn's indexed folder (osctl code-context)
     shell: bool = False            # a shell level: shell commands in the edit folders, each checked by the gate
     level: str = "ask"             # the bot's access level this turn: ask, edits, approve or full
+    unattended: bool = False       # no person waits on this turn (a job, a workflow step, a consult):
+                                   # its prompt cache lives 5 minutes, not an hour (CACHE_5M_ENV)
+
+
+# A cache write that lives an hour costs 2x input, one that lives 5 minutes 1.25x. Turns no person
+# waits on follow each other within seconds, so the hour is paid for and never used.
+CACHE_5M_ENV = "FORCE_PROMPT_CACHING_5M"
 
 
 # osctl reads these from its environment; a child never inherits the server's own copy.

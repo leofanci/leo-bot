@@ -5125,6 +5125,8 @@ class Handler(BaseHTTPRequestHandler):
                             "job": bool(job), "token": browser_token, "sender": sender}
                 events = (s_.ask_fresh(*fresh, model=model_) if fresh else
                           s_.ask(prompt_, with_web=web_, model=model_, web_domains=web_domains,
+                                 # a run's step, or the card answer it goes on from: the next turn follows in seconds
+                                 unattended=bool(wf_ctx),
                                  **kw, **gate_kw, **canvas_kw))
                 for kind, payload in events:
                     if live.get("stopped") or halt.halted(ROOT):
