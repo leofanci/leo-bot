@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from dashboard import compaction
-from dashboard.engines import prices
+from dashboard.engines import config, prices, web_search
 from dashboard.engines.api_tools import SEARCH_WEB_SPEC, ToolBox
 from dashboard.engines.base import Engine
 from dashboard.engines.claude_code import CHAT_MODEL, ESCALATED_MODEL
@@ -560,14 +560,15 @@ class ApiEngine(Engine):
     def web_searcher(self, model):
         """query -> (text, usage) through this provider's own search, or None when it has none.
         Chat Completions cannot search with ordinary models: OpenAI searches through its
-        Responses API, OpenRouter through its web plugin. Other providers get no search.
+        Responses API, OpenRouter through its web plugin. Any other provider searches through the
+        owner's search key (dashboard/engines/web_search.py), or has no search without one.
         A search call's own fee (OpenAI bills per call) is not in the usage."""
         host = (urllib.parse.urlsplit(self.provider.get("base_url") or "").hostname or "").lower()
         if host == "api.openai.com":
             return lambda q: self._search_openai(q, model)
         if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
             return lambda q: self._search_openrouter(q, model)
-        return None
+        return web_search.searcher(config.search(self.root))  # the owner's search key, if any
 
     def _search_openai(self, query, model):
         with self._open("/responses", {"model": model, "input": query, "tools": [{"type": "web_search"}],
