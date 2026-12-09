@@ -53,6 +53,7 @@ class ChatSession:
         # Set by the server on a scheduled job's turn: osctl runs that job's mode.
         self.job_id = None
         self.job_mode = None
+        self.unattended = False  # the server sets it on a workflow step's turn: no person waits on it
         self.code_folder = None  # the server sets it per turn: the folder osctl code-context reads
         # Once a thread has read an app, its context holds that data: web tools
         # stay off for good there (no "read mail, leak it via a search" path).
@@ -110,7 +111,8 @@ class ChatSession:
                           chat=self.session_id, job=self.job_id, job_mode=self.job_mode,
                           code_folder=getattr(self, "code_folder", None),
                           shell=bool(getattr(self, "shell", False)) and not self.shared,
-                          level="ask" if self.shared else str(getattr(self, "level", "ask") or "ask"))
+                          level="ask" if self.shared else str(getattr(self, "level", "ask") or "ask"),
+                          unattended=bool(self.job_id or self.ephemeral or getattr(self, "unattended", False)))
 
     def _base_cmd(self, with_web=False, model=None, read_dirs=(), edit_dirs=(),
                   web_domains=(), apps_port=None, os_port=None, browser_port=None):

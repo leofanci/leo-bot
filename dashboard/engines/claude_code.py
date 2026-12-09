@@ -32,7 +32,7 @@ from pathlib import Path
 from core import folders, paths
 from dashboard import shell_rules
 from dashboard.engines import prices
-from dashboard.engines.base import (TURN_ENV, Engine, EngineRefused, SessionLost, canvas_vars, drain, gate_vars,
+from dashboard.engines.base import (CACHE_5M_ENV, TURN_ENV, Engine, EngineRefused, SessionLost, canvas_vars, drain, gate_vars,
                                     stop_child, turn_vars)
 
 
@@ -603,7 +603,7 @@ class ClaudeCodeEngine(Engine):
         so PYTHONPATH leads with paths.CODE: `python3 -m dashboard.osctl` still finds Leo Bot's own.
         `repo_dir` is unused (kept for callers)."""
         drop = (APPS_TOKEN_ENV, APPS_USED_ENV, OS_TOKEN_ENV, ENGINE_ENV, RUNNER_TOKEN_ENV, BROWSER_TOKEN_ENV,
-                *TURN_ENV, "CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX", "LEOBOT_REAL_SHELL")
+                *TURN_ENV, CACHE_5M_ENV, "CLAUDE_CODE_SHELL", "CLAUDE_CODE_SHELL_PREFIX", "LEOBOT_REAL_SHELL")
         # Approve for me: every command runs in Leo Bot's review shell, sandboxed, while Claude Code's
         # reviewer still judges it (shell_rules.review_shell). No sandbox here: the gate's command check.
         review = (getattr(policy, "level", "") == "approve" and bool(self.shell_dir(policy, bool(gate_vars(tokens))))
@@ -621,6 +621,7 @@ class ClaudeCodeEngine(Engine):
                 "CLAUDE_CODE_TMPDIR": bot_tmpdir(policy.workspace or "hq"),
                 ENGINE_ENV: self.id,
                 **turn_vars(policy),
+                **({CACHE_5M_ENV: "1"} if getattr(policy, "unattended", False) else {}),
                 **({APPS_USED_ENV: "1"} if policy.apps_used else {}),
                 **({APPS_TOKEN_ENV: tokens.apps_token} if tokens.apps_token else {}),
                 **({BROWSER_TOKEN_ENV: tokens.browser_token}
@@ -711,7 +712,9 @@ class ClaudeCodeEngine(Engine):
                "--disable-slash-commands", "--no-session-persistence"]
         if model:
             cmd += ["--model", model]
-        proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True)
+        # One call, nothing resumes it: an hour of cache would never be read.
+        proc = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True,
+                              env={**os.environ, CACHE_5M_ENV: "1"})
         if proc.returncode != 0:
             raise RuntimeError(f"claude exited {proc.returncode}: {proc.stderr.strip()[:500]}")
         return proc.stdout

@@ -4701,6 +4701,7 @@ class Handler(BaseHTTPRequestHandler):
         if run_mode and not job:
             sess.readonly = run_mode != "auto"
             sess.job_id, sess.job_mode = run_job_id or "workflow", run_mode
+        sess.unattended = bool(wf_step)  # a step the server drives: no person waits on it
         card_bot = None
         held_ran = []
         if chat_id:
@@ -5744,6 +5745,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess.readonly = readonly_before
             if run_mode and not job:  # the owner's open session goes back to its own rights
                 sess.readonly, sess.job_id, sess.job_mode = mode_before
+            sess.unattended = False
             if job and cap_hit and live.get("status") == "done":
                 live["status"] = "capped"
             if job and loop_done is not None:
