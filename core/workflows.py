@@ -482,7 +482,7 @@ def _last_reply(out, bot_id):
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
-               ask_phase="", held="")
+               ask_phase="", held="", full=False)
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
 
@@ -608,6 +608,8 @@ def advance(wf, run, out, cap):
                 _go(wf, run, step, done)
     elif out.get("card"):
         run.update(phase="approve", card_phase=phase, status="paused", why="Waiting for your approval.")
+    elif phase in ("stage", "revise", "answer") and out.get("patch_failed"):
+        run.update(full=True)  # the second try's fixes did not fit the reply: it runs once more in full
     elif phase in ("stage", "revise", "answer"):
         reply = _last_reply(out, step.bot)
         m = _BLOCKED_RE.search(reply)

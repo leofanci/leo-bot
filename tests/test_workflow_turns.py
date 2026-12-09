@@ -166,6 +166,25 @@ class WorkflowTurns(_Turns):
         self.assertEqual((ev["status"], ev["next"]), ("paused", False))
         self.assertIn("still weak", ev["why"])
 
+    def test_second_try_fixes_go_into_the_saved_reply(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        self.tick(["Segments: small shops.\nBudget: 500"])
+        self.tick(["WEAK: no segment size"])
+        _, rec = self.tick(["FIX\nSegments: small shops.\nTO\nSegments: small shops, 1-10 staff.\nEND"])
+        self.assertIn("Reply with the fixes alone", self.runs[-1]["text"])
+        self.assertEqual(self.last_bot_message(rec)["content"], "Segments: small shops, 1-10 staff.\nBudget: 500")
+        self.assertEqual(wf_event(self.tick(["PASS"])[0])["step"], 3)
+
+    def test_second_try_fixes_that_do_not_fit_rerun_in_full(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        self.tick(["Segments: small shops.\nBudget: 500"])
+        self.tick(["WEAK: no segment size"])
+        out, _ = self.tick(["FIX\nSegments: big shops.\nTO\nx\nEND"])
+        self.assertEqual((wf_event(out)["phase"], self.run_rec()["full"]), ("stage", True))
+        self.tick(["Segments: small shops, 1-10 staff.\nBudget: 500"])
+        self.assertNotIn("Reply with the fixes alone", self.runs[-1]["text"])
+        self.assertIn("no segment size", self.runs[-1]["text"])
+
     def test_gate_card_pauses_and_approve_advances(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
         run = dict(self.run_rec(), step=3, phase="stage")
@@ -1461,8 +1480,6 @@ class Driver(unittest.TestCase):
         b.close.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 
@@ -1509,3 +1526,75 @@ class LeanHandoffs(unittest.TestCase):
         self.assertIn("@research checks this output next", got)
         self.assertIn("every outcome between the success and stop lines", got)
         self.assertNotIn("check it yourself", self.text(2, phase="check"))
+
+
+class FixesOnlySecondTry(unittest.TestCase):
+    """A checked step's second try sends its fixes only; the server puts them into its first reply."""
+
+    LINES = ["bot: research | output: the market facts | gate: no",
+             "bot: product | output: the launch plan | gate: no | checker: research"]
+    FIRST = "## Launch plan\n- Start: 2027-01-12\n- Budget: 500\n- Kill line: under 10 signups"
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = dict(workflows.new_run(self.wf, "a launch", "acme", "acme/general"), step=1,
+                        retried=True, notes="no success line")
+
+    def ctx(self, **kw):
+        return {"kind": "turn", "run": dict(self.run, **kw), "wf": self.wf}
+
+    def msgs(self):
+        return [{"role": "assistant", "bot": "product", "content": self.FIRST}]
+
+    def test_second_try_asks_for_fixes_only(self):
+        got = workflow_turns._instructions(self.run, self.wf)
+        self.assertIn("Reply with the fixes alone", got)
+        self.assertIn("no success line", got)
+        self.assertNotIn("Never point to an earlier step", got)
+
+    def test_first_try_and_unchecked_steps_write_in_full(self):
+        self.assertFalse(workflow_turns.patches(dict(self.run, retried=False), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, step=0), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, full=True), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, phase="check"), self.wf))
+
+    def test_a_step_that_saves_writes_in_full(self):
+        lines = ["bot: product | output: the launch plan | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), retried=True, notes="x")
+        self.assertFalse(workflow_turns.patches(run, wf))
+
+    def test_fixes_go_into_the_first_reply(self):
+        reply = ("FIX\n- Budget: 500\nTO\n- Budget: 500\n- Success line: 30 signups\nEND\n"
+                 "FIX\n- Kill line:   under 10 signups\nTO\n- Kill line: under 10 signups by 2027-01-26\nEND")
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), reply)
+        self.assertFalse(failed)
+        self.assertEqual(got, "## Launch plan\n- Start: 2027-01-12\n- Budget: 500\n- Success line: 30 signups\n"
+                              "- Kill line: under 10 signups by 2027-01-26")
+
+    def test_fixes_that_do_not_fit_ask_for_a_full_rerun(self):
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), "FIX\n- Budget: 900\nTO\n- Budget: 1\nEND")
+        self.assertTrue(failed)
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), "Added the success line.")
+        self.assertTrue(failed)
+
+    def test_a_whole_rewrite_stands(self):
+        reply = self.FIRST + "\n- Success line: 30 signups"
+        self.assertEqual(workflow_turns.patched(self.ctx(), self.msgs(), reply), (reply, False))
+
+    def test_other_turns_pass_through(self):
+        self.assertEqual(workflow_turns.patched(self.ctx(retried=False), self.msgs(), "x"), ("x", False))
+        self.assertEqual(workflow_turns.patched(dict(self.ctx(), kind="check"), self.msgs(), "x"), ("x", False))
+        self.assertEqual(workflow_turns.patched(None, self.msgs(), "x"), ("x", False))
+
+    def test_failed_fixes_rerun_the_step_in_full_then_reset(self):
+        run = dict(self.run, phase="stage")
+        out = {"replies": [("product", "FIX\nx\nTO\ny\nEND")], "patch_failed": True}
+        nxt = workflows.advance(self.wf, run, out, 0)
+        self.assertEqual((nxt["phase"], nxt["status"], nxt["step"], nxt["full"]), ("stage", "running", 1, True))
+        self.assertFalse(workflow_turns.patches(nxt, self.wf))
+        self.assertIn("Second try. What was missing last time", workflow_turns._instructions(nxt, self.wf))
+
+
+if __name__ == "__main__":
+    unittest.main()

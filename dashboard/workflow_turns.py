@@ -352,6 +352,69 @@ SELF_CHECK = ("@{checker} checks this output next and sends it back when somethi
               "lines have a decision, and is each fact the brief lacks marked as an assumption? Fix what falls "
               "short first. Do not describe this check in your reply.")
 
+PATCH_RULE = ("Second try: fix only what the checker found missing and keep the rest of your reply above as it "
+              "is. Reply with the fixes alone, one block each, in this form:\nFIX\n<the exact text from your "
+              "reply above that changes, copied word for word: one or more whole lines>\nTO\n<the new text>\nEND\n"
+              "To add text, copy the line it follows into FIX and repeat that line first in TO. Write nothing "
+              "else: the server puts the fixes into your reply above, and the checker reads the result.")
+_FIX_RE = re.compile(r"^[ \t*]*FIX[ \t*:]*\n(.*?)\n[ \t*]*TO[ \t*:]*\n(.*?)\n?^[ \t*]*END[ \t*]*$", re.M | re.S)
+PATCH_FULL = 0.5  # a second try without FIX blocks counts as a full rewrite from this share of the first reply
+
+
+def patches(run, wf):
+    """True when this turn is a checked step's second try that sends only fixes (`PATCH_RULE`): a WEAK
+    check otherwise reruns the whole step, and its output is most of a run's cost. Not for a step that
+    saves, drafts for advice or leads a team, nor after fixes that did not fit (`run["full"]`)."""
+    step = wf.steps[run["step"]] if run["step"] < len(wf.steps) else None
+    return bool(step and step.checker and run.get("retried") and run.get("notes") and not run.get("full")
+                and run["phase"] in ("stage", "revise") and not step.team and not workflows.drafts_only(step)
+                and (run["phase"] == "revise" or not step.consult) and not workflows.gated(step, run))
+
+
+def _step_reply(messages, bot):
+    """The bot's latest non-empty reply among a thread's saved messages, or None."""
+    return next((m.get("content") for m in reversed(messages or [])
+                 if m.get("role") == "assistant" and m.get("bot") == bot and (m.get("content") or "").strip()),
+                None)
+
+
+def apply_fixes(prev, reply):
+    """`prev` with the FIX blocks of `reply` put in, or None when a block's text is not in `prev`.
+    A block matches word for word, or failing that with any spacing between the words."""
+    blocks = _FIX_RE.findall(reply or "")
+    if not blocks or not prev:
+        return None
+    out = prev
+    for old, new in blocks:
+        words = old.split()
+        if not words:
+            return None
+        m = re.search(r"\s+".join(map(re.escape, words)), out)
+        if not m:
+            return None
+        out = out[:m.start()] + new.strip("\n") + out[m.end():]
+    return out
+
+
+def patched(ctx, messages, reply):
+    """(reply, failed) for a work turn: on a fixes-only second try (`patches`), the step's earlier
+    reply with the fixes put in, so the owner and the checker read one whole output. `failed`: the
+    fixes did not fit, and the step runs once more in full. A reply with no FIX blocks that is long
+    enough to be the whole output stands as written."""
+    if not ctx or ctx.get("kind") == "check" or not ctx.get("run") or not ctx.get("wf"):
+        return reply, False
+    run, wf = ctx["run"], ctx["wf"]
+    if not patches(run, wf):
+        return reply, False
+    prev = _step_reply(messages, wf.steps[run["step"]].bot)
+    got = apply_fixes(prev, reply)
+    if got is not None:
+        return got, False
+    if prev and not _FIX_RE.search(reply or "") and len((reply or "").strip()) >= PATCH_FULL * len(prev.strip()):
+        return reply, False
+    return reply, True
+
+
 HELD_GATE = ("Write the output in your reply, then end with one APPROVAL: line that proposes its save. "
              "The card waits until @{checker} has checked the output. Do not save anything.")
 
@@ -441,6 +504,9 @@ def _instructions(run, wf, where="above"):
             head, brief,
             "Your step output above passed its check. Propose the save of the output from your "
             "earlier reply in this thread with one APPROVAL: line. Do not redo the work."))
+    if patches(run, wf):
+        return "\n\n".join((head, brief, f"Your output for this step: {step.output}.",
+                              f"The checker found this missing: {run['notes']}", PATCH_RULE, _blocked_line(run)))
     revise = run["phase"] == "revise"
     final = not workflows.drafts_only(step) and (revise or not step.consult)  # this turn writes the output
     if final and workflows.saves_inline(step, run):
@@ -471,7 +537,8 @@ def _instructions(run, wf, where="above"):
         task = ""
     # Middle steps hand on short notes (output tokens are most of a run's cost); the last step then
     # writes out the whole result, earlier steps' parts included, since its checker and the owner read
-    # that reply alone. A checked step checks itself first: a WEAK check reruns the whole step.
+    # that reply alone. A checked step checks itself first: a WEAK check reruns the step, which then
+    # sends its fixes only (see `patches`).
     last = run["step"] == len(wf.steps) - 1
     if not final:
         notes = ""
@@ -500,9 +567,7 @@ def fresh_check(ctx, messages, team):
         return None
     run, wf = ctx["run"], ctx["wf"]
     step = wf.steps[run["step"]]
-    reply = next((m.get("content") for m in reversed(messages or [])
-                  if m.get("role") == "assistant" and m.get("bot") == step.bot and (m.get("content") or "").strip()),
-                 None)
+    reply = _step_reply(messages, step.bot)
     if not reply:
         return None
     bot = team.get(step.checker) if team else None
