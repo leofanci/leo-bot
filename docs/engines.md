@@ -24,8 +24,9 @@ Connect them in Settings, Engines, and pick who uses them in Settings, Bots. Eac
 - Web search: Claude Code, Codex and an Anthropic key search with their own tools. On an
   OpenAI-compatible key, bots get a `web_search` tool that uses the provider's own search:
   OpenAI's Responses API or OpenRouter's web plugin (both bill each search). Other
-  OpenAI-compatible addresses (Ollama, DeepSeek...) have no search; they fetch only pages
-  you name.
+  OpenAI-compatible addresses (Ollama, DeepSeek...) search with the Tavily or Brave key you
+  add under Settings, Engines, *Web search for keys without their own*; without one they
+  fetch only pages you name.
 - Invited people: the API key you pick under **Invited people**, or their own runner.
   With neither, bots tell them so and nothing is spent. They never use your login.
 - Connected apps: Claude Code or an API key.

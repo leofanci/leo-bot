@@ -142,6 +142,10 @@ A workflow is a fixed sequence of skills, each run by a named bot. Start one in 
 - A workflow you start never saves on its own. A step either writes its output in the thread, or proposes the save with an approval card. Approve and the run goes on; reject and it waits. A step with a checker writes its output and its proposal in one turn: the card shows only once the check passes, so no extra turn runs to propose it. Only a run an Auto loop started saves its steps by itself.
 - The run pauses on a card, a step still weak after its retry, a failed turn, Stop, the cost cap, a restart of Leo Bot, or 30 minutes with no step. Closing the tab never pauses it. The bar above the message box shows the step and why it waits. Continue picks it up; Stop workflow ends it.
 - Settings, General, *Cost per workflow run*: dollars one run may spend over all its steps. 0 means no cap.
+- A step whose bot is on Auto runs on the fast model, whatever skill the plan tagged. It has no
+  web tools of its own: when it needs facts from the web it asks for up to 3 lookups, the
+  strong model searches, and the step finishes with what it found. A bot set to Always fast or
+  Always strong keeps that model for its steps and searches by itself.
 - On Claude Code, turns no one waits on (workflow steps, scheduled jobs, teammates' advice, checks) keep the model's prompt cache for 5 minutes instead of an hour. Their next turn comes within seconds, and a 5-minute cache costs less to write. Chats you type into keep the hour.
 - Workflows run only in your own private threads, one run per thread. A thread invited people can see or an invited person's message never starts one. A loop can (see Loops).
 - The default team brings `/idea-to-experiment`, `/team-launch-plan` (@gtm drafts a launch plan, @research and @cmo advise, @product checks) and `/team-launch-debate` (@gtm asks only the teammates it needs, each advises without seeing the others, they agree or object for up to two rounds, @product checks).

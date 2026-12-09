@@ -8,7 +8,8 @@
  "terminal": "shell" | "claude" | "codex",
  "access": {"slug/bot" | "*/bot": "ask" | "edits" | "approve" | "full"},   a bot's permission level (ACCESS)
  "models": {"slug/bot" | "*/bot": "fast" | "strong"},   a bot's model (MODELS; unset is auto)
- "cli_models": {"codex": {"fast", "strong"}}}   a CLI engine's two models ("" is its login's default)
+ "cli_models": {"codex": {"fast", "strong"}},   a CLI engine's two models ("" is its login's default)
+ "search": {"provider": "tavily" | "brave", "key"}}   web search for engines with none of their own
 
 "*/bot" is the bot's default for every workspace; "slug/bot" overrides it in one workspace.
 
@@ -103,6 +104,10 @@ def load(root=ROOT):
     raw = data.get("cli_models") if isinstance(data.get("cli_models"), dict) else {}
     data["cli_models"] = {e: {t: m[t] for t in ("fast", "strong") if _model_name_ok(m.get(t))}
                           for e, m in raw.items() if e in CLI_MODEL_ENGINES and isinstance(m, dict)}
+    raw = data.get("search") if isinstance(data.get("search"), dict) else {}
+    data["search"] = ({"provider": raw["provider"], "key": raw["key"]}
+                      if raw.get("provider") in SEARCH_PROVIDERS and isinstance(raw.get("key"), str) and raw["key"]
+                      else {})
     for key in ("default", "people", "terminal"):
         if not isinstance(data.get(key), str):
             data.pop(key, None)
@@ -135,6 +140,31 @@ def set_cli_models(engine_id, fast, strong, root=ROOT):
     else:
         data["cli_models"].pop(engine_id, None)
     save(data, root)
+
+
+SEARCH_PROVIDERS = ("tavily", "brave")
+
+
+def set_search(provider, key, root=ROOT):
+    """The search key engines without their own search use. No provider clears it; an empty key
+    keeps the saved one (the screen never shows it)."""
+    provider, key = str(provider or ""), str(key or "").strip()
+    data = load(root)
+    if not provider:
+        data["search"] = {}
+    elif provider not in SEARCH_PROVIDERS:
+        raise ValueError(f"search: one of {', '.join(SEARCH_PROVIDERS)}")
+    else:
+        key = key or (data["search"].get("key") if data["search"].get("provider") == provider else "")
+        if not key or len(key) > 300 or any(ch.isspace() for ch in key):
+            raise ValueError("search: a key is required")
+        data["search"] = {"provider": provider, "key": key}
+    save(data, root)
+
+
+def search(root=ROOT):
+    """{"provider", "key"} the owner added, or {}."""
+    return dict(load(root)["search"])
 
 
 def cli_models(engine_id, root=ROOT):
@@ -359,6 +389,8 @@ def public(root=ROOT):
     return {"providers": rows, "default": data.get("default") or "", "people": data.get("people") or "",
             "workspaces": data["workspaces"], "bots": data["bots"], "access": data["access"],
             "models": data["models"], "cli_models": data["cli_models"],
+            "search": ({"provider": data["search"]["provider"], "key_hint": data["search"]["key"][-4:]}
+                       if data["search"] else {}),
             "terminal": data.get("terminal") or "shell", "acp_agents": data["acp_agents"],
             "acp_presets": ACP_PRESETS,
             "presets": {k: {f: v.get(f) for f in ("name", "format", "base_url", "models", "no_key")}
