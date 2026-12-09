@@ -26,9 +26,9 @@ import subprocess
 from pathlib import Path
 
 from dashboard import shell_rules
-from dashboard.engines import prices
+from dashboard.engines import config, prices
 from dashboard.engines.base import TURN_ENV, Engine, SessionLost, drain, gate_vars, stop_child, turn_vars
-from dashboard.engines.claude_code import (
+from dashboard.engines.claude_code import (CHAT_MODEL, ESCALATED_MODEL,
     APPS_MCP_PATH, APPS_TOKEN_ENV, APPS_USED_ENV, BROWSER_MCP_PATH, BROWSER_TOKEN_ENV, ENGINE_ENV, HOOK_COMMAND,
     OS_MCP_PATH, OS_TOKEN_ENV, RUNNER_TOKEN_ENV,
 )
@@ -85,11 +85,29 @@ class CodexEngine(Engine):
     supports = frozenset({"shell", "review", "apps", "browser"})
     reports_tokens = True  # turn.completed carries usage; the login's model is priced as UNKNOWN
 
-    def __init__(self, codex_bin="codex"):
+    def __init__(self, codex_bin="codex", root=None):
         self.codex_bin = codex_bin
+        self.root = root
 
     def resolve_model(self, model):
-        return None if model in ("haiku", "sonnet", None) else model  # the login's own default
+        """The server's quick tier (haiku) is the fast model the owner named for Codex, its real-work
+        tier (sonnet) the strong one; one not named is the login's own default (None)."""
+        if model not in (CHAT_MODEL, ESCALATED_MODEL, None):
+            return model
+        named = config.cli_models(self.id, *([self.root] if self.root else []))
+        if model == ESCALATED_MODEL:
+            return named.get("strong") or named.get("fast") or None
+        return named.get("fast") or named.get("strong") or None
+
+    def known_models(self):
+        """Model names this Mac's Codex login lists (its own cache), for the Settings field."""
+        try:
+            data = json.loads((Path.home() / ".codex" / "models_cache.json").read_text())
+        except (OSError, ValueError):
+            return []
+        rows = data.get("models") if isinstance(data, dict) else data
+        names = [r.get("slug") or r.get("id") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        return [n for n in names if config._model_name_ok(n)][:40]
 
     def is_fresh(self, session):
         state = session.engine_state.get(self.id) or {}

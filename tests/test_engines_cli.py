@@ -385,3 +385,40 @@ class AcpConfig(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodexModels(unittest.TestCase):
+    """Auto, fast and strong work on Codex: the owner names its two models."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.engine = codex.CodexEngine(root=self.root)
+
+    def test_unnamed_models_keep_the_login_default(self):
+        self.assertIsNone(self.engine.resolve_model("haiku"))
+        self.assertIsNone(self.engine.resolve_model("sonnet"))
+
+    def test_tiers_map_to_the_named_models(self):
+        config.set_cli_models("codex", "m-fast", "m-strong", self.root)
+        self.assertEqual(self.engine.resolve_model("haiku"), "m-fast")
+        self.assertEqual(self.engine.resolve_model(None), "m-fast")
+        self.assertEqual(self.engine.resolve_model("sonnet"), "m-strong")
+        self.assertEqual(self.engine.resolve_model("other-model"), "other-model")
+
+    def test_one_named_model_serves_both_tiers(self):
+        config.set_cli_models("codex", "", "m-strong", self.root)
+        self.assertEqual(self.engine.resolve_model("haiku"), "m-strong")
+        config.set_cli_models("codex", "", "", self.root)
+        self.assertNotIn("codex", config.load(self.root)["cli_models"])
+
+    def test_bad_names_and_engines_are_refused(self):
+        with self.assertRaises(ValueError):
+            config.set_cli_models("codex", "a b", "", self.root)
+        with self.assertRaises(ValueError):
+            config.set_cli_models("claude-code", "x", "", self.root)
+
+    def test_settings_show_them(self):
+        config.set_cli_models("codex", "m-fast", "", self.root)
+        self.assertEqual(config.public(self.root)["cli_models"], {"codex": {"fast": "m-fast"}})

@@ -69,6 +69,14 @@ class Fake:
                     self.end_headers()
                     self.wfile.write(b"{}")
                     return
+                if isinstance(reply, dict):  # a plain JSON reply (a web search call)
+                    raw = json.dumps(reply).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
@@ -919,3 +927,57 @@ class StableTrim(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenAiWebSearch(Base):
+    """An OpenAI-format provider searches through its own search, as a leo-bot tool."""
+    fmt = "openai"
+
+    def via(self, kind):
+        target = {"openai": api.ApiEngine._search_openai, "openrouter": api.ApiEngine._search_openrouter}[kind]
+        return mock.patch.object(api.ApiEngine, "web_searcher", lambda eng, m: lambda q: target(eng, q, m))
+
+    def test_searcher_by_provider_host(self):
+        def searcher(url):
+            return api.ApiEngine({**self.provider, "base_url": url}, self.root).web_searcher("m")
+        self.assertIsNotNone(searcher("https://api.openai.com/v1"))
+        self.assertIsNotNone(searcher("https://openrouter.ai/api/v1"))
+        self.assertIsNone(searcher("http://127.0.0.1:11434/v1"))
+
+    def test_no_web_no_search_tool(self):
+        self.fake.replies = [openai_text("x")]
+        with self.via("openai"):
+            list(self.session().ask("hi", model="sonnet"))
+        names = [t["function"]["name"] for t in self.fake.requests[0]["body"].get("tools") or []]
+        self.assertNotIn("web_search", names)
+
+    def test_openai_search_runs_through_responses_with_sources(self):
+        found = {"output": [{"type": "web_search_call"}, {"type": "message", "content": [
+            {"type": "output_text", "text": "Rates rose.", "annotations": [
+                {"type": "url_citation", "url": "https://news.example/a", "title": "A"},
+                {"type": "url_citation", "url": "https://news.example/a", "title": "A"}]}]}],
+            "usage": {"input_tokens": 40, "output_tokens": 9}}
+        self.fake.replies = [openai_tool("web_search", {"query": "rates"}), found, openai_text("done")]
+        with self.via("openai"):
+            ev = list(self.session().ask("hi", with_web=True, model="sonnet"))
+        names = [t["function"]["name"] for t in self.fake.requests[0]["body"]["tools"]]
+        self.assertIn("web_search", names)
+        search = self.fake.requests[1]
+        self.assertEqual(search["path"], "/responses")
+        self.assertEqual(search["body"]["tools"], [{"type": "web_search"}])
+        self.assertEqual(search["body"]["input"], "rates")
+        result = self.fake.requests[2]["body"]["messages"][-1]["content"]
+        self.assertIn("Rates rose.", result)
+        self.assertEqual(result.count("https://news.example/a"), 1)
+        self.assertGreaterEqual(ev[-1][1]["tokens"], 49)  # the search's tokens count in the turn
+
+    def test_openrouter_search_uses_the_web_plugin(self):
+        found = {"choices": [{"message": {"content": "Yes.", "annotations": [
+            {"type": "url_citation", "url_citation": {"url": "https://b.example/x", "title": "B"}}]}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+        self.fake.replies = [openai_tool("web_search", {"query": "q"}), found, openai_text("done")]
+        with self.via("openrouter"):
+            list(self.session().ask("hi", with_web=True, model="sonnet"))
+        self.assertEqual(self.fake.requests[1]["body"]["plugins"], [{"id": "web"}])
+        self.assertIn("https://b.example/x", self.fake.requests[2]["body"]["messages"][-1]["content"])
+

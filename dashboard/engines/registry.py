@@ -27,7 +27,7 @@ def get(engine_id, root=config.ROOT):
         if on_server():  # their tools can reach any file the server's user can
             raise EngineRefused("This engine can read any file on the machine, so it only runs on your own Mac.")
         if engine_id == CODEX_ID:
-            return CodexEngine()
+            return CodexEngine(root=root)
         agent = next((a for a in config.load(root)["acp_agents"] if a["id"] == engine_id[4:]), None)
         if agent:
             return AcpEngine(agent)
@@ -104,12 +104,13 @@ def statuses(root=config.ROOT):
     data = config.load(root)
     engines = [ClaudeCodeEngine()]
     if not on_server():
-        engines.append(CodexEngine())
+        engines.append(CodexEngine(root=root))
         engines += [AcpEngine(a) for a in data["acp_agents"]]
     engines += [ApiEngine(p, root) for p in data["providers"]]
     # folder_edit: whether bots on it may change files in linked folders on any level; shell: on
     # Approve for me / Full access (Codex edits only there; ACP never).
-    return [{**e.status(), "folder_edit": "folder_edit" in e.supports, "shell": "shell" in e.supports}
+    return [{**e.status(), "folder_edit": "folder_edit" in e.supports, "shell": "shell" in e.supports,
+             **({"model_names": e.known_models()} if callable(getattr(e, "known_models", None)) else {})}
             for e in engines]
 
 
