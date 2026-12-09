@@ -126,8 +126,7 @@ def job_policy(job):
     domains = [d for d in p.get("web_domains") or () if isinstance(d, str) and _HOST_RE.fullmatch(d)]
     return TurnPolicy(shared=True, readonly=bool(p.get("readonly")), web=bool(p.get("web")),
                       web_domains=tuple(domains), apps=False,
-                      workspace=str(p.get("workspace") or "hq"), apps_used=bool(p.get("apps_used")),
-                      unattended=True)
+                      workspace=str(p.get("workspace") or "hq"), apps_used=bool(p.get("apps_used")))
 
 
 def check_job(job):

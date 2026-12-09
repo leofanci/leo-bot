@@ -28,7 +28,8 @@ from pathlib import Path
 
 from dashboard import shell_rules
 from dashboard.engines import config, prices
-from dashboard.engines.base import TURN_ENV, Engine, SessionLost, drain, gate_vars, stop_child, turn_vars
+from dashboard.engines.base import (AGENTS_NOTE, TURN_ENV, Engine, SessionLost, drain, gate_vars, stop_child,
+                                    system_prompt, turn_vars)
 from dashboard.engines.claude_code import (CHAT_MODEL, ESCALATED_MODEL,
     APPS_MCP_PATH, APPS_TOKEN_ENV, APPS_USED_ENV, BROWSER_MCP_PATH, BROWSER_TOKEN_ENV, ENGINE_ENV, HOOK_COMMAND,
     OS_MCP_PATH, OS_TOKEN_ENV, RUNNER_TOKEN_ENV,
@@ -157,7 +158,7 @@ class CodexEngine(Engine):
                 "-c", "skills.bundled.enabled=false",
                 # Its own sub-agents (spawn_agent): same sandbox, tools and Leo Bot relays as the turn.
                 "-c", "features.multi_agent_v2=true",
-                "-c", f"developer_instructions={_toml(session.rail)}"]
+                "-c", f"developer_instructions={_toml(system_prompt(session.rail, policy, (AGENTS_NOTE,)))}"]
         for off in _OFF:
             if not (dirs and off == "features.shell_tool=false"):
                 cmd += ["-c", off]

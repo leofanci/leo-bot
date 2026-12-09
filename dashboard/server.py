@@ -2012,13 +2012,6 @@ JOB_NOTES = {
 }
 # Claude Code allows osctl only as a plain command (claude_code.BASE_ALLOWED_TOOLS): anything wrapped
 # around it is refused, and a bot that gives up after that answers without the project's data.
-OSCTL_BASH_NOTE = ("## Running osctl\nRun each osctl command as its own Bash call, exactly "
-                   "`python3 -m dashboard.osctl <command> ...` from the folder you start in: no `cd`, no pipe "
-                   "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full.")
-AGENTS_NOTE = ("## Sub-agents\nFor a big job with independent parts (research 30 people, check several sites, "
-               "build and test separate pieces), start sub-agents with your sub-agent tool so the parts run in "
-               "parallel. Each gets your tools and rules; give each a complete brief and merge what they "
-               "report. Small jobs: do them yourself.")
 SHELL_NOTE = (
     "## Shell ({level})\n"
     "The owner gave you a shell for this work, in your edit folders ({folders}): your shell tool, or "
@@ -4839,6 +4832,11 @@ class Handler(BaseHTTPRequestHandler):
             # A workflow's check turn reads one reply and answers one line: the fast tier.
             if wf_ctx and wf_ctx.get("kind") == "check" and route_[0] == route[0]:
                 model, reason = chat_session.CHAT_MODEL, "check-turn"
+            # Every other turn of a run (steps, consults, card answers), skill tag or not: the strong
+            # tier. Steps need it (fast steps lost 5 of 6 A/B cases), and the run is one session, so
+            # one fast turn makes the next strong one write the whole thread to the cache again.
+            elif wf_ctx and route_[0] == route[0]:
+                model, reason = chat_session.ESCALATED_MODEL, "run-turn"
             # The owner pinned this bot's model (Team, Details; Settings, Bots): no tiering.
             pinned = engine_config.model(ws, bot_id, ROOT)
             if pinned:
@@ -4917,10 +4915,7 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = "\n\n".join(x for x in (workspace, API_NOTE) if x)
             elif engine.full_disk:
                 workspace = "\n\n".join(x for x in (workspace, CLI_NOTE) if x)
-            if not locked and engine.id == chat_session.ClaudeCodeEngine.id:
-                workspace = "\n\n".join(x for x in (workspace, OSCTL_BASH_NOTE) if x)
-            if not locked and "subagents" in getattr(engine, "supports", ()):  # the engine's own (Task, spawn_agent)
-                workspace = "\n\n".join(x for x in (workspace, AGENTS_NOTE) if x)
+            # The osctl and sub-agent notes ride in the engine's system prompt (engines/base.py).
             if getattr(sess, "shell", False):
                 lvl, rv = SHELL_LEVELS.get(sess.level, SHELL_LEVELS["full"])
                 workspace = "\n\n".join(x for x in (workspace, SHELL_NOTE.format(
@@ -5131,8 +5126,6 @@ class Handler(BaseHTTPRequestHandler):
                             "job": bool(job), "token": browser_token, "sender": sender}
                 events = (s_.ask_fresh(*fresh, model=model_) if fresh else
                           s_.ask(prompt_, with_web=web_, model=model_, web_domains=web_domains,
-                                 # a run's step, or the card answer it goes on from: the next turn follows in seconds
-                                 unattended=bool(wf_ctx),
                                  **kw, **gate_kw, **canvas_kw))
                 for kind, payload in events:
                     if live.get("stopped") or halt.halted(ROOT):
@@ -5254,10 +5247,7 @@ class Handler(BaseHTTPRequestHandler):
                                       projects, project_slug or None, shared=shared, helper=helper,
                                       workflow_note=workflow_turns.teammate_note(wf_ctx, msgs[0]["content"])
                                       if wf_team else "",
-                                      folders_block="\n\n".join(x for x in (
-                                          linked_workspace_prompt(project_slug, c_rows),
-                                          OSCTL_BASH_NOTE if not locked and c.engine.id == chat_session.ClaudeCodeEngine.id
-                                          else "") if x))
+                                      folders_block=linked_workspace_prompt(project_slug, c_rows))
             slot = person["id"] if person else ("job" if job else
                                                  f"{'wf' if viewer.get('drive') is not None else 'sess'}-{next(_EXTRA_SEQ)}")
             _EXTRA[slot] = c

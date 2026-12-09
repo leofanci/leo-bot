@@ -105,7 +105,7 @@ class CodexDriver(Base):
             self.assertTrue(instructions.is_absolute())
             self.assertTrue(instructions.is_file())
             self.assertIn("teammate inside Leo Bot", instructions.read_text())
-            self.assertEqual(settings["developer_instructions"], s.rail)
+            self.assertTrue(settings["developer_instructions"].startswith(s.rail))  # + the sub-agent note
 
     def test_old_coding_session_restarts_with_visible_recap(self):
         s = self.session(self.engine)
@@ -468,5 +468,20 @@ class SubAgents(Base):
         self.assertIn("subagents", codex.CodexEngine.supports)
 
     def test_sub_agent_note_names_no_one_engine(self):
-        from dashboard import server
-        self.assertNotIn("Task tool", server.AGENTS_NOTE)
+        from dashboard.engines.base import AGENTS_NOTE
+        self.assertNotIn("Task tool", AGENTS_NOTE)
+
+    def test_standing_notes_ride_in_the_system_prompt_of_private_turns(self):
+        from dashboard.engines.base import AGENTS_NOTE, OSCTL_BASH_NOTE, TurnPolicy, TurnTokens
+        from dashboard.engines.claude_code import ClaudeCodeEngine
+        cc = ClaudeCodeEngine()
+        argv = cc.build_cmd(self.session(cc), TurnPolicy(), None)
+        system = argv[argv.index("--system-prompt") + 1]
+        self.assertIn(OSCTL_BASH_NOTE, system)
+        self.assertIn(AGENTS_NOTE, system)
+        argv = cc.build_cmd(self.session(cc), TurnPolicy(shared=True), None)
+        self.assertNotIn(AGENTS_NOTE, argv[argv.index("--system-prompt") + 1])
+        cx = codex.CodexEngine()
+        dev = " ".join(cx.build_cmd(self.session(cx), TurnPolicy(), None, TurnTokens()))
+        self.assertIn("Sub-agents", dev)
+        self.assertNotIn("Running osctl", dev)

@@ -38,8 +38,7 @@ class FakeSession:
     def note_skill(self, skill, explicit=False):
         pass
 
-    def ask(self, text, with_web=False, model=None, read_dirs=(), edit_dirs=(), web_domains=(),
-            unattended=False):
+    def ask(self, text, with_web=False, model=None, read_dirs=(), edit_dirs=(), web_domains=()):
         yield ("delta", "Hi ")
         yield ("delta", "there")
         yield ("done", {"result": "Hi there"})

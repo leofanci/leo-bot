@@ -32,8 +32,8 @@ from pathlib import Path
 from core import folders, paths
 from dashboard import shell_rules
 from dashboard.engines import prices
-from dashboard.engines.base import (CACHE_5M_ENV, TURN_ENV, Engine, EngineRefused, SessionLost, canvas_vars, drain, gate_vars,
-                                    stop_child, turn_vars)
+from dashboard.engines.base import (AGENTS_NOTE, CACHE_5M_ENV, OSCTL_BASH_NOTE, TURN_ENV, Engine, EngineRefused, SessionLost, canvas_vars, drain, gate_vars,
+                                    stop_child, system_prompt, turn_vars)
 
 
 def parse_event(obj):
@@ -577,7 +577,7 @@ class ClaudeCodeEngine(Engine):
                "--include-partial-messages",
                "--verbose",
                "--model", model or session.model,
-               "--system-prompt", session.rail,
+               "--system-prompt", system_prompt(session.rail, policy, (OSCTL_BASH_NOTE, AGENTS_NOTE)),
                "--tools", *(tools or [""]),
                "--allowedTools", *(allowed_tools or [""]),
                "--disallowedTools", *denied,
@@ -621,7 +621,7 @@ class ClaudeCodeEngine(Engine):
                 "CLAUDE_CODE_TMPDIR": bot_tmpdir(policy.workspace or "hq"),
                 ENGINE_ENV: self.id,
                 **turn_vars(policy),
-                **({CACHE_5M_ENV: "1"} if getattr(policy, "unattended", False) else {}),
+                CACHE_5M_ENV: "1",  # every turn: see CACHE_5M_ENV
                 **({APPS_USED_ENV: "1"} if policy.apps_used else {}),
                 **({APPS_TOKEN_ENV: tokens.apps_token} if tokens.apps_token else {}),
                 **({BROWSER_TOKEN_ENV: tokens.browser_token}
