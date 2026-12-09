@@ -9,20 +9,10 @@ itself (server.drive_workflow), so a run goes on with the browser closed; the br
 progress. The run waits whenever a person has to act: a card, a step still weak or blocked after
 one retry, the run's cost cap, Stop or a failure.
 """
-import os
 import re
 import threading
 
 from core import approvals, rooms, skill_loads, workflows
-
-# Plan-cost trials, off unless the server's environment names them (comma list): `notes` (middle
-# steps hand on compact notes), `lean` (plans of two or three steps), `selfcheck` (a checked step's
-# maker checks its own output first). Read on each turn, so an eval run sets them per arm.
-VARIANT_ENV = "LEOBOT_PLAN_VARIANT"
-
-
-def variant(name):
-    return name in {v.strip() for v in os.environ.get(VARIANT_ENV, "").split(",")}
 
 PRIVATE_ONLY = "Workflows run in your own private threads."
 NO_DM = "Start a workflow in a channel, not a direct message: its steps go to several bots."
@@ -54,16 +44,14 @@ PLAN_RULE = (
     "debate: 1 or 2 (needs team: yes or consult). gate: approval only for a step that saves. The last step "
     "hands back the whole result the owner asked for, built on the earlier steps. At most "
     f"{workflows.MAX_STEPS} steps.\n"
-    "Keep it lean: {lean}, "
+    "Keep it lean: the fewest steps that cover the request: two or three, counting the last step that "
+    "writes the whole result, and one when a single bot covers it. Each extra step must add a teammate's "
+    "area the others lack. Use "
     "a checker only on a gated step or the last step, and consult only when a step crosses areas. "
     "The server drops any other checker and runs a bot's back-to-back steps as one. "
     "When the request leaves out a fact every step needs, ask the owner first, or state an assumption in the brief.\n"
     "Bots you may name: {bots}.")
-LEAN_STEPS = "the fewest steps that cover the request (four or fewer unless it needs more)"
-LEAN_STEPS_TRIAL = ("the fewest steps that cover the request: two or three, counting the last step that writes "
-                    "the whole result, and one when a single bot covers it. Each extra step must add a teammate's "
-                    "area the others lack")
-PLAN_ASK_LINE ="(I ask for a plan: reply with one PLAN block, not the work itself.)"
+PLAN_ASK_LINE = "(I ask for a plan: reply with one PLAN block, not the work itself.)"
 PLAN_ASKED = ("The owner asked for a plan: answer with one PLAN block, even when one bot could do the work "
               "(a one-step plan is fine). Skills each bot may use in a step:\n{skills}")
 
@@ -137,8 +125,7 @@ def plan_rule(team, asked, members=None):
     workflows first: one that fits is offered with a START line, not planned again."""
     from core import loop_templates
     active = [b for b in team.bots.values() if b.active and (members is None or b.id in members)]
-    text = PLAN_RULE.format(bots=", ".join(f"@{b.id}" for b in active),
-                            lean=LEAN_STEPS_TRIAL if variant("lean") else LEAN_STEPS)
+    text = PLAN_RULE.format(bots=", ".join(f"@{b.id}" for b in active))
     if not asked:
         offer = offer_rule(team, members)
         return f"{offer}\n\n{text}" if offer else text
@@ -355,10 +342,12 @@ NOTES_WORDS = 300
 NOTES_RULE = ("Later steps read this output, not the owner, and the last step writes the full result from it. "
               "Write it as compact notes: short bullets with the facts, numbers, dates, owners, decisions and "
               f"open risks; no introduction, prose or summary. Under {NOTES_WORDS} words.")
+LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. Your output is what the owner "
+                  "reads: write in it everything it uses from those notes. Never point to an earlier step instead.")
 SELF_CHECK = ("@{checker} checks this output next and sends it back when something is missing. Before you "
               "hand it on, check it yourself: does it give everything the output above asks for, does every date, "
-              "number and threshold agree wherever it appears, and is each fact the brief lacks marked as an "
-              "assumption? Fix what falls short first. Do not describe this check in your reply.")
+              "number and threshold agree wherever it appears, does every outcome between the success and stop "
+              "lines have a decision, and is each fact the brief lacks marked as an assumption? Fix what falls short first. Do not describe this check in your reply.")
 
 HELD_GATE = ("Write the output in your reply, then end with one APPROVAL: line that proposes its save. "
              "The card waits until @{checker} has checked the output. Do not save anything.")
@@ -477,9 +466,17 @@ def _instructions(run, wf, where="above"):
                 "in short bullets, with no long explanations.")
     else:
         task = ""
-    middle = run["step"] < len(wf.steps) - 1 and not workflows.gated(step, run)
-    notes = NOTES_RULE if final and middle and variant("notes") else ""
-    own = SELF_CHECK.format(checker=step.checker) if final and step.checker and variant("selfcheck") else ""
+    # Middle steps hand on short notes (output tokens are most of a run's cost); the last step then
+    # restates what it uses, since its checker and the owner read that reply alone. A checked step
+    # checks itself first: a WEAK check reruns the whole step.
+    last = run["step"] == len(wf.steps) - 1
+    if not final:
+        notes = ""
+    elif not last and not workflows.gated(step, run):
+        notes = NOTES_RULE
+    else:
+        notes = LAST_STEP_RULE if last and run["step"] > 0 else ""
+    own = SELF_CHECK.format(checker=step.checker) if final and step.checker else ""
     parts = [head, wf.body.strip(), brief, f"Your output for this step: {step.output}.", task, notes, own,
              gate, _blocked_line(run)]
     if run["retried"] and run["notes"]:
