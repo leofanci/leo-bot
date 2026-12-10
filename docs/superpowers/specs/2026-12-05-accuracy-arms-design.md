@@ -298,3 +298,37 @@ The comparison that decides what xcheck is worth is fixed here too, before the r
 One asymmetry to read carefully. Nothing gates this arm, so it should fire in nearly all 12 runs,
 where xcheck fired in 5 and tied in the other 7. An arm that always fires always pays, so its total
 cost is the number to watch, not its cost per firing.
+
+### What the revise-once arm measured
+
+Ran 2026-12-10, twelve runs over the same six cases, `--repeat 2` on `claude-code`, about $1.00.
+
+- **12 wins, 0 losses, 0 ties of 12.** The lever fired in all 12 runs, as expected of an arm
+  nothing gates.
+- Mean judge score 23.7 against the baseline's 15.5 of 25, so +8.2.
+- Cost $0.9959 against the baseline's $0.5792: 1.72x in total, an extra 0.72x of the draft. 26 bot
+  turns against the baseline's 14. No second provider, no engine pin, no checker bot.
+- Repeat agreement 6 of 6 cases, every case winning in both repeats.
+
+Against the comparison fixed before the run, this is the third branch: revise beats xcheck on both
+counts, 12 wins against 5 and +8.2 against +7.6, at $1.00 against $1.62. **The cross-provider check
+bought nothing.** It gated the revision down to 5 of 12 runs, failed outright in 5, and never once
+answered `PASS`, so what the xcheck arm measured was its revision and what its check added was
+spend. xcheck is dropped as a lever of its own, and so is best2.
+
+### The confound this run leaves behind, and the arm that settles it
+
+A revised reply is 655 words on average against the draft's 340, so 1.93x. The judge scores
+`specific`, `grounded`, `risks`, `doable` and `consistent`, and a longer reply has more room to
+satisfy all five. So the measured gain has two candidate causes that this run cannot separate: the
+second pass itself, or the criteria list that the revise message spells out, which the first message
+never gave the lead at all.
+
+The arm that settles it costs one turn, not two: ask the lead once, with the same criteria appended
+to the first message, and judge that against the plain single arm. If it matches these numbers, the
+lever is the criteria in the prompt and the right change is a rail line, at 1.0x cost and no extra
+turn. Only what it fails to reach belongs to the revision.
+
+Nothing ships from this run either. One more observation worth keeping: the baseline's own mean
+score ranged from 12.5 to 17.0 of 25 across these twelve runs of six cases, so cross-arm score
+comparisons are weak evidence and the blind pairwise verdict within a run is the number to trust.
