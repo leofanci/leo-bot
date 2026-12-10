@@ -217,3 +217,58 @@ is the picker or check wording, not a ship and not a drop. Identical-text runs c
 The exact picker and check message wording, whether the arm helpers live in `evals/compare.py` or a
 new `evals/arms.py`, test names, how the skipped-case row is shaped, and whether the per-run summary
 lines print the picker's reason.
+
+## Outcome
+
+Both arms ran on 2026-12-10, one command each, `--repeat 2` on `claude-code`, twelve runs per arm
+over the six lead cases that carry a checker. Total spend for both, drafts and judges included,
+about $4.00.
+
+**best2: measured, and it does not pass the gate.**
+
+- 3 wins, 1 loss, 8 ties of 12. The gate asks for at least 4 wins, so this misses by one.
+- The lever fired in 5 of 12 runs, over the 4-run floor, so this is a measured result and not an
+  inconclusive one. The picker took the second draft 5 times, the first draft 4 times, and replied
+  with no usable `PICK:` line 3 times.
+- Mean judge score over the 5 judged runs: 20.8 against the baseline's 19.3 of 25.
+- Cost $1.3704 against the baseline's $0.6061, so 2.26x in total and an extra 1.26x of the draft,
+  inside the cost clause. 39 bot turns against the baseline's 14.
+- One case, `acme-first-hire`, won in both repeats. `acme-vendor-pick` and `acme-channel-pick` each
+  flipped between repeats, and `acme-channel-pick` is the one loss: the picker chose the weaker of
+  the two drafts. Repeat agreement 4 of 6 cases.
+
+**xcheck: measured, and it passes all three clauses.**
+
+- 5 wins, 0 losses, 7 ties of 12.
+- The lever fired in 5 of 12 runs, over the floor.
+- Mean judge score over the 5 judged runs: 23.8 against the baseline's 16.2 of 25.
+- Cost $1.6234 against the baseline's $0.6161: 2.64x in total, an extra 1.64x of the draft with
+  Codex at the `prices.UNKNOWN` upper bound. With Codex at zero, which is what a flat-rate login
+  costs at the margin, $0.9149, so 1.48x in total and an extra 0.48x of the draft. The Codex share
+  of the arm was $0.7085. 34 bot turns against the baseline's 15.
+- Repeat agreement 5 of 6 cases, the highest of any arm measured so far.
+
+**What the numbers cannot settle, and what to measure next.**
+
+The check never returned `PASS`. In the 7 runs where the Codex checker answered at all it answered
+`WEAK:` every time, which the wording invites: it is told to default to rejecting. So this arm is
+not yet evidence that a cross-provider check discriminates. It is evidence that one revision pass,
+asked for unconditionally, is worth its cost. The next measurement is therefore a same-provider
+`revise once` arm with no checker at all: if it matches these numbers, the lever is the revision and
+the Codex turn is spend with nothing on top, and only the difference between the two belongs in a
+shipping PR.
+
+In the other 5 runs the Codex turn came back empty (`No check came back.`), the draft stood, and the
+run landed as a tie. That is a 5-in-12 failure rate on the cross-provider turn itself, and it is
+also why xcheck has no losses: a failed check cannot lose, it only declines to help. A shipping PR
+has to handle that case as a real outcome, not as a tie.
+
+Two further limits. The judged means compare only the runs where a lever fired, and the two arms'
+baselines differ (19.3 for best2's subset, 16.2 for xcheck's) because the subsets are different
+runs, so the two arms' scores are not comparable with each other, only each against its own
+baseline. And the two commands overlapped in wall-clock on one machine, which can move per-run cost
+through prompt-cache hits without moving any verdict.
+
+**Decision.** best2 is dropped: it costs 2.26x, picks the weaker draft often enough to lose a run,
+and fails its win clause. xcheck earns a shipping PR under the spec's own rule, with its own gate,
+and that PR starts by separating the revision from the check.
