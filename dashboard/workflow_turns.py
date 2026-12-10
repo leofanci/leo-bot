@@ -349,9 +349,10 @@ LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. T
                   "part an earlier step worked on, such as its plan, numbers, dates and decisions, then add your own. "
                   "Never point to an earlier step instead.")
 RESULT_WORDS = 700
-TIGHT_RULE = ("Write it tight for a busy owner: headings, short bullets and small tables; each fact once; no "
-              "introduction, restated brief, recap or sign-off; fragments fine. Keep every number, date, owner "
-              f"and decision. Under {RESULT_WORDS} words.")
+TIGHT_RULE = ("Write it tight for a busy owner: at most 6 sections, each at most 6 bullets or a table of at "
+              "most 6 rows; bullets under 20 words; each fact once; no introduction, restated brief, recap or "
+              "sign-off; fragments fine. Keep every number, date, owner and decision. Hard limit: "
+              f"{RESULT_WORDS} words.")
 SELF_CHECK = ("@{checker} checks this output next and sends it back when something is missing. Before you "
               "hand it on, check it yourself: does it give everything the output above asks for, does every date, "
               "number and threshold agree wherever it appears, does every outcome between the success and stop "
@@ -359,10 +360,12 @@ SELF_CHECK = ("@{checker} checks this output next and sends it back when somethi
               "short first. Do not describe this check in your reply.")
 
 PATCH_RULE = ("Second try: fix only what the checker found missing and keep the rest of your reply above as it "
-              "is. Reply with the fixes alone, one block each, in this form:\nFIX\n<the exact text from your "
-              "reply above that changes, copied word for word: one or more whole lines>\nTO\n<the new text>\nEND\n"
-              "To add text, copy the line it follows into FIX and repeat that line first in TO. Write nothing "
-              "else: the server puts the fixes into your reply above, and the checker reads the result.")
+              "is. Reply with the fixes alone, one block each, in this form:\nFIX\n<the first line of the part "
+              "that changes, copied word for word>\n...\n<its last line, copied word for word>\nTO\n<the new "
+              "text for that whole part>\nEND\nNever copy the lines between: the `...` line stands for them. For a "
+              "one-line change, give that line alone, without `...`. To add text, give the line it follows and "
+              "repeat that line first in TO. Write nothing else: the server puts the fixes into your reply above, "
+              "and the checker reads the result.")
 ANSWER_FIX = ("The checker asked the owner a question, and the owner's answer is now in the brief above. "
               "Change only what that answer affects.")
 _FIX_RE = re.compile(r"^[ \t*]*FIX[ \t*:]*\n(.*?)\n[ \t*]*TO[ \t*:]*\n(.*?)\n?^[ \t*]*END[ \t*]*$", re.M | re.S)
@@ -391,21 +394,37 @@ def _step_reply(messages, bot):
                 None)
 
 
+_GAP_RE = re.compile(r"^\s*(\.\.\.|…)\s*$")
+
+
+def _find(text, where, start=0):
+    """The match of `text`'s words in `where` from `start`, with any spacing between them, or None."""
+    words = text.split()
+    return re.compile(r"\s+".join(map(re.escape, words))).search(where, start) if words else None
+
+
 def apply_fixes(prev, reply):
     """`prev` with the FIX blocks of `reply` put in, or None when a block's text is not in `prev`.
-    A block matches word for word, or failing that with any spacing between the words."""
+    A block names the part by its first and last line around a `...` line, or by its whole text;
+    lines match with any spacing between the words."""
     blocks = _FIX_RE.findall(reply or "")
     if not blocks or not prev:
         return None
     out = prev
     for old, new in blocks:
-        words = old.split()
-        if not words:
-            return None
-        m = re.search(r"\s+".join(map(re.escape, words)), out)
+        lines = old.split("\n")
+        gap = next((i for i, x in enumerate(lines) if _GAP_RE.match(x)), None)
+        head = "\n".join(lines if gap is None else lines[:gap])
+        m = _find(head, out)
         if not m:
             return None
-        out = out[:m.start()] + new.strip("\n") + out[m.end():]
+        end = m.end()
+        if gap is not None:
+            tail = _find("\n".join(lines[gap + 1:]), out, m.end())
+            if not tail:
+                return None
+            end = tail.end()
+        out = out[:m.start()] + new.strip("\n") + out[end:]
     return out
 
 

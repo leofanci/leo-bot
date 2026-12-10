@@ -1624,6 +1624,14 @@ class FixesOnlySecondTry(unittest.TestCase):
         self.assertEqual(got, "## Launch plan\n- Start: 2027-01-12\n- Budget: 500\n- Success line: 30 signups\n"
                               "- Kill line: under 10 signups by 2027-01-26")
 
+    def test_a_range_fix_names_only_its_first_and_last_line(self):
+        reply = "FIX\n- Start: 2027-01-12\n...\n- Kill line: under 10 signups\nTO\n- Start: 2027-01-19\n- Kill line: none\nEND"
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), reply)
+        self.assertFalse(failed)
+        self.assertEqual(got, "## Launch plan\n- Start: 2027-01-19\n- Kill line: none")
+        bad = "FIX\n- Start: 2027-01-12\n...\n- Nope\nTO\nx\nEND"
+        self.assertTrue(workflow_turns.patched(self.ctx(), self.msgs(), bad)[1])
+
     def test_fixes_that_do_not_fit_ask_for_a_full_rerun(self):
         got, failed = workflow_turns.patched(self.ctx(), self.msgs(), "FIX\n- Budget: 900\nTO\n- Budget: 1\nEND")
         self.assertTrue(failed)
