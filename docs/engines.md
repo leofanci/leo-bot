@@ -16,12 +16,24 @@ Connect them in Settings, Engines, and pick who uses them in Settings, Bots. Eac
 - A bot: its pick in the workspace (Team, Details), then the workspace's, then its pick for
   every workspace (Settings, Bots), then your default. Its model follows the same order:
   Auto (the fast model for quick turns, the strong one for real work), Always fast or Always
-  strong. On an API key, fast and strong are the two models you named for it.
+  strong. On an API key, fast and strong are the two models you named for it. On Codex, name
+  them under Settings, Engines, Models; one you leave empty uses your login's default.
+- Sub-agents: on Claude Code and Codex a bot may split a big job across its engine's own
+  sub-agents, with the same tools and rules. On every engine it can also CONSULT teammates
+  and send FIND lookups.
+- Web search: Claude Code, Codex and an Anthropic key search with their own tools. On an
+  OpenAI-compatible key, bots get a `web_search` tool that uses the provider's own search:
+  OpenAI's Responses API or OpenRouter's web plugin (both bill each search). Other
+  OpenAI-compatible addresses (Ollama, DeepSeek...) search with the Tavily or Brave key you
+  add under Settings, Engines, *Web search for keys without their own*; without one they
+  fetch only pages you name.
 - Invited people: the API key you pick under **Invited people**, or their own runner.
   With neither, bots tell them so and nothing is spent. They never use your login.
 - Connected apps: Claude Code or an API key.
-- Content jobs (plans, briefs): the engine of the turn that started them. Codex and other
-  CLIs keep tools of their own, so jobs started there use Claude Code or your people key.
+- Content jobs (plans, briefs), workflow checks, the contradiction check and memory tidy-up:
+  the engine of the turn that started them. On Codex they run as one call with every tool off.
+  CLIs over ACP keep tools of their own, so jobs started there use Claude Code or your people
+  key, and a workflow check runs as a turn in the thread.
 
 ## Why Codex and other CLIs stay on your Mac
 

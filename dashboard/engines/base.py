@@ -41,6 +41,30 @@ class TurnPolicy:
     level: str = "ask"             # the bot's access level this turn: ask, edits, approve or full
 
 
+# A cache write that lives an hour costs 2x input, one that lives 5 minutes 1.25x. Every Claude Code
+# turn asks for 5 minutes: a run's turns follow in seconds, and most replies to a bot come within
+# 5 minutes, so the hour is mostly paid for and never used (a later reply rewrites at 1.25x).
+CACHE_5M_ENV = "FORCE_PROMPT_CACHING_5M"
+
+
+# Notes that hold for every private turn on an engine, so they ride in its system prompt: the
+# cached prefix every session shares, never cut from a trimmed or compacted history. Not in a
+# shared thread. OSCTL_BASH_NOTE: Claude Code (osctl through its Bash tool). AGENTS_NOTE: engines
+# with their own sub-agent tool (supports "subagents").
+OSCTL_BASH_NOTE = ("## Running osctl\nRun each osctl command as its own Bash call, exactly "
+                   "`python3 -m dashboard.osctl <command> ...` from the folder you start in: no `cd`, no pipe "
+                   "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full.")
+AGENTS_NOTE = ("## Sub-agents\nFor a big job with independent parts (research 30 people, check several sites, "
+               "build and test separate pieces), start sub-agents with your sub-agent tool so the parts run in "
+               "parallel. Each gets your tools and rules; give each a complete brief and merge what they "
+               "report. Small jobs: do them yourself.")
+
+
+def system_prompt(rail, policy, notes):
+    """The rail, then the engine's standing notes on a private turn."""
+    return "\n\n".join((rail or "", *notes)) if notes and not policy.shared else (rail or "")
+
+
 # osctl reads these from its environment; a child never inherits the server's own copy.
 TURN_ENV = ("LEOBOT_READONLY", "LEOBOT_CHAT", "LEOBOT_JOB", "LEOBOT_JOB_MODE", "LEOBOT_CODE_FOLDER",
             "LEOBOT_GATE_TOKEN", "LEOBOT_GATE_URL", "LEOBOT_CANVAS_TOKEN", "LEOBOT_CANVAS_URL")
@@ -129,7 +153,7 @@ class Engine:
     kind = ""              # "cli" | "api" | "runner"
     shared_safe = False    # lockdown verified live for shared threads
     full_disk = False      # its shell and read tools reach any file (spec section 5a)
-    supports = frozenset() # {"web", "apps", "browser", "folder_edit", "complete"}
+    supports = frozenset() # {"web", "apps", "browser", "folder_edit", "complete", "subagents"}
     reports_tokens = False # every run's done payload carries its token usage: cost can be estimated
 
     def resolve_model(self, model):

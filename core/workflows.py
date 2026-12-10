@@ -24,6 +24,7 @@ MAX_STEPS = 12
 MAX_CONSULTS = 3
 MAX_DEBATE = 2
 IDLE_SECONDS = 1800  # a running run with no step for this long reads as paused
+MODES = ("approval", "auto", "report")  # a run a scheduled job started takes the job's mode (core/jobs.py)
 _STEPS_RE = re.compile(r"^##\s+Steps\s*$", re.M)
 _STEP_LINE_RE = re.compile(r"^\s*\d+\.\s+(.*)$")
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -43,6 +44,7 @@ class Step:
     debate: int = 0      # rounds in which consultants AGREE or OBJECT to the revised output
     fixed_checker: bool = False  # a drafted plan named the maker as its own checker: corrected
     lean: str = ""      # a drafted plan's step trimmed to save turns (core/plans.py): how, for the card
+    fixed_consult: str = ""  # a drafted plan's consult named the maker or checker: dropped, for the card
 
 
 @dataclass(frozen=True)
@@ -119,7 +121,7 @@ def _parse_step(n, line, need_skill=True, fix_self_checker=None):
         checker, fixed = fix_self_checker(bot), True
         checker = None if checker in (None, "", bot) else checker
     consult = tuple(c.strip().lower().lstrip("@") for c in fields.get("consult", "").split(","))
-    consult = () if consult == ("",) else consult
+    consult = () if consult == ("",) or (len(consult) == 1 and consult[0] in NO_CHECKER) else consult
     if any(not c for c in consult):
         raise ValueError(f"step {n}: consult names an empty bot")
     if len(consult) > MAX_CONSULTS:
@@ -128,18 +130,26 @@ def _parse_step(n, line, need_skill=True, fix_self_checker=None):
         raise ValueError(f"step {n}: consult names a bot twice")
     if fixed and checker in consult:  # a consultant never also checks the step it advised on
         checker = None
-    if bot in consult or (checker and checker in consult):
-        raise ValueError(f"step {n}: consult must name bots other than the maker and the checker")
     team = fields.get("team", "no").lower()
     if team not in ("yes", "no"):
         raise ValueError(f"step {n}: team must be yes or no")
     debate = fields.get("debate", "0")
     if debate not in tuple(str(i) for i in range(MAX_DEBATE + 1)):
         raise ValueError(f"step {n}: debate must be 0 to {MAX_DEBATE}")
+    fixed_consult = ""
+    if bot in consult or (checker and checker in consult):
+        if fix_self_checker is None:
+            raise ValueError(f"step {n}: consult must name bots other than the maker and the checker")
+        # A drafted plan: the maker or checker never advises itself; the rest of the plan still runs.
+        dropped = [c for c in consult if c in (bot, checker)]
+        consult = tuple(c for c in consult if c not in (bot, checker))
+        fixed_consult = "consult without " + ", ".join(f"@{c}" for c in dropped)
+        if int(debate) and team == "no" and not consult:
+            debate, fixed_consult = "0", fixed_consult + ", no debate"
     if int(debate) and team == "no" and not consult:
         raise ValueError(f"step {n}: debate needs team: yes or a consult list")
     return Step(skill, bot, fields["output"], gate == "approval", checker, consult, team == "yes", int(debate),
-                fixed)
+                fixed, fixed_consult=fixed_consult)
 
 
 def parse(text, name, need_skill=True):
@@ -287,6 +297,8 @@ def run_problem(run, team):
 #   debate  one turn per bot in `panel`: AGREE or OBJECT: <problem> on the revised output
 #   answer  the step's bot rewrites the output answering the objections (and a weak check's notes)
 #   check   the checker bot answers PASS, WEAK: <notes>, or ASK: <question> (the run waits for the owner)
+#   advise  a plan's last step still weak after its retry: one teammate gives terse advice once
+#           (`_advise`), then the maker sends fixes and the checker checks again
 #   save    approval gate with a checker: the step's bot proposes the save once the check passed
 #   approve waiting on a card raised in `card_phase`
 
@@ -297,14 +309,34 @@ def _path(root, chat):
     return _inside(Path(root) / "team" / "workflow_runs", f"{chat}.json")
 
 
-def new_run(wf, brief, ws, room):
+def new_run(wf, brief, ws, room, mode=None, job=None):
+    """A run record. `mode` and `job`: a run a scheduled job started (one of MODES, the job's id); an
+    owner's run has neither."""
     now = time.time()
     plan = {"plan": True, "title": wf.name, "steps": list(wf.lines)} if wf.plan else {}
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
             "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
-            "ask_phase": ""}
+            "ask_phase": "",
+            "mode": mode if mode in MODES else "", "job": str(job or "") if mode in MODES else ""}
+
+
+def mode_of(run):
+    """The run's job mode (one of MODES), or None for an owner's run."""
+    mode = (run or {}).get("mode")
+    return mode if mode in MODES else None
+
+
+def gated(step, run):
+    """True when the step's output is saved: a gate, and the run is not Report only."""
+    return step.gate and mode_of(run) != "report"
+
+
+def saves_inline(step, run):
+    """True when the step's bot saves by itself (an Auto run): no APPROVAL card, no save turn after a
+    check. A team or debate step still saves in its own save turn: its work turns only draft."""
+    return gated(step, run) and mode_of(run) == "auto"
 
 
 def get(root, chat):
@@ -347,6 +379,22 @@ def idle(run, now=None):
     if run.get("status") == "running" and now - float(run.get("updated") or now) > IDLE_SECONDS:
         return dict(run, status="paused", why=f"No step ran for {IDLE_SECONDS // 60} minutes.")
     return run
+
+
+RESTARTED = "Leo Bot restarted during this run. Continue picks it up."
+
+
+def recover(root):
+    """At server start: a run left running had its step cut off by the restart. It waits as paused
+    for the owner's Continue; the thread ids it paused."""
+    d = Path(root) / "team" / "workflow_runs"
+    out = []
+    for f in sorted(d.glob("*.json")) if d.is_dir() else ():
+        run = get(root, f.stem)
+        if run and run.get("status") == "running":
+            save(root, dict(run, status="paused", why=RESTARTED))
+            out.append(f.stem)
+    return out
 
 
 def cost_cap():
@@ -436,7 +484,7 @@ def _last_reply(out, bot_id):
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
-               ask_phase="")
+               ask_phase="", held="", full=False, fix_answer=False, advisor="", advice="", advised=False)
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
 
@@ -447,12 +495,59 @@ def _ask(run, n, question, back_to):
     run.update(status="paused", asked=question, ask_phase=back_to, why=f"Step {n} asks you: {question}")
 
 
+ASSUME = "Nobody can answer during this run: {q} State your assumption in the output and finish the step."
+
+
+def _unattended(wf, run, step, n, phase, notes, retry):
+    """An Auto run, which nobody watches: a weak check or a question gets its one retry with the notes;
+    still weak or asking after that, the step goes on and its notes are kept (`weak`)."""
+    if not run["retried"]:
+        run.update(phase=retry, retried=True, notes=notes, status="running", why="")
+        return
+    run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
+    _go(wf, run, step, phase)
+
+
+ADVICE_MAX = 800  # the advice a doubt round hands the maker
+
+
+def advisor(wf, step):
+    """The teammate a plan's still-weak last step asks once: the first other bot the plan names
+    (another step's maker or checker), or None."""
+    for s in wf.steps:
+        for b in (s.bot, s.checker):
+            if b and b not in (step.bot, step.checker):
+                return b
+    return None
+
+
+def _advise(wf, run, step, notes):
+    """True when a plan's last step, still weak after its retry, gets one advisor round instead of
+    a pause: a hard task, shown by two failed checks, not by the model's own say-so."""
+    if not wf.plan or not run.get("retried") or run.get("advised") or run["step"] != len(wf.steps) - 1:
+        return False
+    who = advisor(wf, step)
+    if not who:
+        return False
+    run.update(phase="advise", advisor=who, notes=notes, status="running", why="")
+    return True
+
+
 def _weak(run, n, notes, phase="stage"):
     """One retry of `phase` with the notes, then a pause."""
     if not run["retried"]:
         run.update(phase=phase, retried=True, notes=notes, status="running", why="")
     else:
         run.update(phase=phase, notes=notes, status="paused", why=f"Step {n} is still weak: {notes}")
+
+
+HELD_MAX = 600  # a held APPROVAL line, as a card shows it
+
+
+def holds(step, run):
+    """True when the step's final work turn ends in its APPROVAL line and the server holds it until
+    the check passes: the PASS raises the card, so no save turn runs after the check."""
+    return bool(step.checker) and gated(step, run) and not saves_inline(step, run) and not drafts_only(step)
 
 
 def drafts_only(step):
@@ -467,11 +562,11 @@ def weak_phase(step):
     return "revise" if step.consult else "stage"
 
 
-def _reviewed(step):
+def _reviewed(step, run):
     """The phase after the work is final, or None: the step is done."""
     if step.checker:
         return "check"
-    return "save" if step.gate and drafts_only(step) else None
+    return "save" if gated(step, run) and drafts_only(step) else None
 
 
 def _next_phase(step, phase, run):
@@ -486,18 +581,18 @@ def _next_phase(step, phase, run):
     if phase == "debate":
         if int(run.get("debated") or 0) < len(run.get("panel") or ()):
             return "debate"
-        return "answer" if run.get("objections") else _reviewed(step)
+        return "answer" if run.get("objections") else _reviewed(step, run)
     if phase == "answer" and run.get("objections"):
         if int(run.get("round") or 0) < step.debate:
             run.update(round=int(run["round"]) + 1, panel=[b for b, _ in run["objections"]], debated=0,
                        objections=[])
             return "debate"
         run.update(open="\n".join(f"@{b}: {t}" for b, t in run["objections"]), objections=[])
-        return _reviewed(step)
+        return _reviewed(step, run)
     if phase in ("stage", "revise", "answer"):
-        return _reviewed(step)
-    if phase == "check":
-        return "save" if step.gate else None
+        return _reviewed(step, run)
+    if phase == "check":  # an Auto run's bot saved in its work turn, unless that turn only drafts
+        return "save" if gated(step, run) and (drafts_only(step) or not saves_inline(step, run)) else None
     return None
 
 
@@ -534,14 +629,21 @@ def advance(wf, run, out, cap):
             done = run.get("card_phase") or "stage"
             if done == "consult":
                 run["consulted"] = int(run.get("consulted") or 0) + 1
-            _go(wf, run, step, done)
+            if done == "check" and holds(step, run):  # the held card the check raised was the save
+                _step_done(wf, run)
+            else:
+                _go(wf, run, step, done)
     elif out.get("card"):
         run.update(phase="approve", card_phase=phase, status="paused", why="Waiting for your approval.")
+    elif phase in ("stage", "revise", "answer") and out.get("patch_failed"):
+        run.update(full=True)  # the second try's fixes did not fit the reply: it runs once more in full
     elif phase in ("stage", "revise", "answer"):
         reply = _last_reply(out, step.bot)
         m = _BLOCKED_RE.search(reply)
         q = maker_question(reply)
-        if q:
+        if q and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=q), retry=phase)
+        elif q:
             _ask(run, n, q, phase)
         elif m:
             _weak(run, n, m.group(1).strip(), phase)
@@ -552,6 +654,10 @@ def advance(wf, run, out, cap):
                 run["team"] = list(step.consult)
             if phase == "answer":
                 run["notes"] = ""  # handled: a later debate round's answer is not a second try
+            # Each work turn's own line, or none; fixes put into the first reply keep its line.
+            kept = run.get("held") if out.get("patched") else ""
+            run["held"] = str(out.get("held") or kept or "")[:HELD_MAX]
+            run["fix_answer"] = False
             _go(wf, run, step, phase)
     elif phase == "debate":  # advice only: a missing verdict counts as agreement
         panel = run.get("panel") or []
@@ -567,12 +673,20 @@ def advance(wf, run, out, cap):
         _go(wf, run, step, phase)
     elif phase == "check":
         state, notes = verdict(_last_reply(out, step.checker))
-        if state == "ask":
+        if state == "weak" and _advise(wf, run, step, notes):
+            pass
+        elif state in ("ask", "weak") and mode_of(run) == "auto":
+            _unattended(wf, run, step, n, phase, ASSUME.format(q=notes) if state == "ask" else notes,
+                        retry=weak_phase(step))
+        elif state == "ask":
             _ask(run, n, notes, weak_phase(step))
         elif state == "weak":
             _weak(run, n, notes, weak_phase(step))
         else:
             _go(wf, run, step, phase)
+    elif phase == "advise":  # advice only: the maker's fixes-only try comes next, then the last check
+        run.update(advice=_last_reply(out, run.get("advisor"))[:ADVICE_MAX], advised=True,
+                   phase=weak_phase(step))
     else:  # save
         _step_done(wf, run)
     if run["status"] != "done" and cap > 0 and run["cost"] >= cap:
@@ -600,6 +714,8 @@ def answer(run, text):
     q = str(run.get("asked") or "")
     said = " ".join(str(text or "").split())[:ANSWER_MAX]
     phase = run.get("ask_phase") or run.get("phase")
+    if run.get("phase") == "check":  # the checker asked: the rework changes only what the answer affects
+        run["fix_answer"] = True
     run.update(brief=_with_answer(str(run.get("brief") or ""), f'{_ANSWER_HEAD}"{q}": {said}'), asked="",
                ask_phase="", phase=phase,
                status="running", why="")

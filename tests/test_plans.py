@@ -1,5 +1,6 @@
 """plans.py: a bot's drafted PLAN block, cut out of its reply and parsed with the step-line parser."""
 import unittest
+from unittest import mock
 
 from core import plans, workflows
 
@@ -80,6 +81,33 @@ class Parse(unittest.TestCase):
             self.assertIn(why, str(e.exception))
 
 
+class ConsultFix(unittest.TestCase):
+    """A drafted plan whose consult names the step's maker or checker drops them, as a self-checker
+    is corrected, instead of refusing the whole plan. A workflow file is still refused."""
+
+    def parse(self, block):
+        with mock.patch.object(plans, "self_checker_fix", return_value=lambda bot: None):
+            return plans.parse(block, team=object())
+
+    def test_a_plan_runs_no_advisors(self):
+        wf = self.parse("PLAN: T\nbrief: b\n"
+                        "1. bot: gtm | output: a | consult: gtm, cmo, product | checker: product | debate: 1\n"
+                        "2. bot: cmo | output: b | team: yes")
+        self.assertEqual([(s.consult, s.team, s.debate) for s in wf.steps], [((), False, 0), ((), False, 0)])
+        self.assertIn("consult: none", wf.lines[0])
+        self.assertIn("debate: 0", wf.lines[0])
+        self.assertIn("team: no", wf.lines[1])
+        again = workflows.parse_lines(list(wf.lines), need_skill=False)
+        self.assertEqual([(s.consult, s.team, s.debate) for s in again], [((), False, 0), ((), False, 0)])
+        from dashboard import workflow_turns
+        self.assertIn(plans.LEAN_ADVICE, workflow_turns.plan_fixes(wf)[0])
+
+    def test_workflow_file_still_refused(self):
+        with self.assertRaises(ValueError) as e:
+            workflows.parse_lines(["bot: gtm | output: a | consult: gtm"], need_skill=False)
+        self.assertIn("consult must name bots other than the maker and the checker", str(e.exception))
+
+
 class Lean(unittest.TestCase):
     """A drafted plan is trimmed: a checker only on the last or a gated step, and a bot's
     back-to-back steps run as one turn. Each costs a turn, and the stored lines keep the trim."""
@@ -93,10 +121,26 @@ class Lean(unittest.TestCase):
                          "2. bot: gtm | output: b | gate: approval | checker: product\n"
                          "3. bot: cmo | output: c | checker: product\n"
                          "4. bot: product | output: d | checker: cmo")
-        self.assertEqual([s.checker for s in wf.steps], [None, "product", None, "cmo"])
-        self.assertEqual([s.lean for s in wf.steps], [plans.LEAN_CHECK, "", plans.LEAN_CHECK, ""])
+        self.assertEqual([s.checker for s in wf.steps], [None, None, None, "cmo"])
+        self.assertEqual([s.lean for s in wf.steps], [plans.LEAN_CHECK, plans.LEAN_GATE + "; " + plans.LEAN_CHECK,
+                                                      plans.LEAN_CHECK, ""])
         self.assertIn("checker: none", wf.lines[0])
-        self.assertEqual([s.checker for s in self.again(wf)], [None, "product", None, "cmo"])
+        self.assertEqual([s.checker for s in self.again(wf)], [None, None, None, "cmo"])
+
+    def test_only_the_last_step_saves(self):
+        wf = plans.parse("PLAN: T\nbrief: b\n"
+                         "1. bot: product | output: the test, saved as an experiment | gate: approval\n"
+                         "2. bot: cos | output: the pricing memo | checker: product")
+        self.assertEqual([s.gate for s in wf.steps], [False, True])
+        self.assertEqual(wf.steps[1].output, "the pricing memo" + plans.LAST_SAVES)
+        self.assertIn("gate: no", wf.lines[0])
+        self.assertIn("gate: approval", wf.lines[1])
+        self.assertEqual([s.gate for s in self.again(wf)], [False, True])
+        self.assertIn(plans.LEAN_GATE, wf.steps[0].lean)
+        one = plans.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: a\n2. bot: cmo | output: b | gate: approval")
+        self.assertEqual(one.steps[1].output, "b")  # the last step already saves: nothing moves
+        none = plans.parse("PLAN: T\nbrief: b\n1. bot: gtm | output: a\n2. bot: cmo | output: b")
+        self.assertEqual([s.gate for s in none.steps], [False, False])
 
     def test_same_bot_back_to_back_steps_merge(self):
         wf = plans.parse("PLAN: T\nbrief: b\n"
@@ -119,11 +163,8 @@ class Lean(unittest.TestCase):
         self.assertEqual(len(wf.steps), 1)
         self.assertEqual((wf.steps[0].gate, wf.steps[0].checker), (True, "product"))
 
-    def test_no_merge_across_gate_skill_or_advice(self):
-        for steps in ("1. bot: gtm | output: a | gate: approval\n2. bot: gtm | output: b",
-                      "1. skill: launch-plan | bot: gtm | output: a\n2. bot: gtm | output: b",
-                      "1. bot: gtm | output: a | consult: cmo\n2. bot: gtm | output: b",
-                      "1. bot: gtm | output: a\n2. bot: gtm | output: b | team: yes",
+    def test_no_merge_across_skill_or_bot(self):
+        for steps in ("1. skill: launch-plan | bot: gtm | output: a\n2. bot: gtm | output: b",
                       "1. bot: gtm | output: a\n2. bot: cmo | output: b\n3. bot: gtm | output: c"):
             with self.subTest(steps):
                 wf = plans.parse("PLAN: T\nbrief: b\n" + steps)

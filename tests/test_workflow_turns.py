@@ -22,7 +22,9 @@ def wf_event(out):
     return got[-1] if got else None
 
 
-class WorkflowTurns(unittest.TestCase):
+class _Turns(unittest.TestCase):
+    """A private thread in a throwaway data folder, with a scripted session."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -51,6 +53,9 @@ class WorkflowTurns(unittest.TestCase):
             _last_bot = None
             session_id = CHAT
 
+            def __init__(self):
+                self.engine_state = {}
+
             def is_fresh(self):
                 return False
 
@@ -61,7 +66,9 @@ class WorkflowTurns(unittest.TestCase):
                 self._last_bot = bot_id
 
             def ask(self, text, **kw):
-                test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False))})
+                test.runs.append({"text": text, "readonly": bool(getattr(self, "readonly", False)),
+                                  "job": getattr(self, "job_id", None), "mode": getattr(self, "job_mode", None),
+                                  "model": kw.get("model")})
                 reply = test.replies.pop(0) if test.replies else "ok"
                 yield ("delta", reply)
                 yield ("done", {"tokens": 100, "cost": 0.01})
@@ -98,6 +105,27 @@ class WorkflowTurns(unittest.TestCase):
 
     def lead(self, out):
         return next(e["bot"]["id"] for e in events(out) if "bot" in e)
+
+
+class RunTurnsOneModel(_Turns):
+    """A run is one session: its turns stay on the strong tier, a step with no skill tag too, so no
+    turn re-reads the thread uncached. Check turns stay fast; a pinned bot keeps its model."""
+
+    def test_a_step_without_a_skill_runs_strong(self):
+        import dataclasses
+        wf = workflows.load("idea-to-experiment")
+        wf = dataclasses.replace(wf, steps=[dataclasses.replace(wf.steps[0], skill=None), *wf.steps[1:]])
+        with mock.patch.object(workflows, "load", return_value=wf):
+            self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
+        self.assertEqual(self.runs[0]["model"], "sonnet")
+
+    def test_a_pinned_bot_keeps_its_model(self):
+        with mock.patch.object(server.engine_config, "model", return_value="fast"):
+            self.ask("/idea-to-experiment acme sells widgets", ["The problem is real."])
+        self.assertEqual(self.runs[0]["model"], "haiku")
+
+
+class WorkflowTurns(_Turns):
 
     def test_start_runs_step_one_and_emits_next(self):
         out, rec = self.ask("/idea-to-experiment acme sells widgets @cmo /positioning", ["The problem is real."])
@@ -138,6 +166,25 @@ class WorkflowTurns(unittest.TestCase):
         self.assertEqual((ev["status"], ev["next"]), ("paused", False))
         self.assertIn("still weak", ev["why"])
 
+    def test_second_try_fixes_go_into_the_saved_reply(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        self.tick(["Segments: small shops.\nBudget: 500"])
+        self.tick(["WEAK: no segment size"])
+        _, rec = self.tick(["FIX\nSegments: small shops.\nTO\nSegments: small shops, 1-10 staff.\nEND"])
+        self.assertIn("Reply with the fixes alone", self.runs[-1]["text"])
+        self.assertEqual(self.last_bot_message(rec)["content"], "Segments: small shops, 1-10 staff.\nBudget: 500")
+        self.assertEqual(wf_event(self.tick(["PASS"])[0])["step"], 3)
+
+    def test_second_try_fixes_that_do_not_fit_rerun_in_full(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        self.tick(["Segments: small shops.\nBudget: 500"])
+        self.tick(["WEAK: no segment size"])
+        out, _ = self.tick(["FIX\nSegments: big shops.\nTO\nx\nEND"])
+        self.assertEqual((wf_event(out)["phase"], self.run_rec()["full"]), ("stage", True))
+        self.tick(["Segments: small shops, 1-10 staff.\nBudget: 500"])
+        self.assertNotIn("Reply with the fixes alone", self.runs[-1]["text"])
+        self.assertIn("no segment size", self.runs[-1]["text"])
+
     def test_gate_card_pauses_and_approve_advances(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
         run = dict(self.run_rec(), step=3, phase="stage")
@@ -158,6 +205,45 @@ class WorkflowTurns(unittest.TestCase):
         out, _ = self.ask("Yes, approved.", ["Saved."], approval="approved")
         ev = wf_event(out)
         self.assertEqual((ev["status"], ev["next"]), ("done", False))
+
+    def test_held_save_line_waits_for_the_check_and_needs_no_save_turn(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        out, rec = self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.assertIn("The card waits until @", self.runs[-1]["text"])
+        self.assertFalse(approvals.pending(self.root, "acme"))  # held: the check comes first
+        self.assertNotIn("APPROVAL:", rec["messages"][-1]["content"])
+        self.assertEqual(self.run_rec()["held"], "save the experiment")
+        n = len(self.runs)
+        out, _ = self.tick(["PASS"])
+        self.assertEqual(len(self.runs), n + 1)  # the check only: no save turn
+        ev = wf_event(out)
+        self.assertEqual((ev["status"], ev["phase"]), ("paused", "approve"))
+        card = approvals.pending(self.root, "acme")
+        self.assertEqual([(c["summary"], c["bot"]) for c in card],
+                         [("save the experiment", workflows.of_run(self.run_rec()).steps[3].bot)])
+        out, _ = self.ask("Yes, approved.", ["Saved."], approval="approved")
+        self.assertEqual(wf_event(out)["status"], "done")
+
+    def test_weak_check_drops_no_held_card(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.tick(["WEAK: no budget"])
+        self.assertFalse(approvals.pending(self.root, "acme"))
+        self.tick(["Test with a budget."])  # the retry wrote no line: the old one goes
+        self.assertEqual(self.run_rec()["held"], "")
+
+    def test_held_card_survives_fixes_only_second_try(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        workflows.save(self.root, dict(self.run_rec(), step=3, phase="stage"))
+        self.tick(["Test: a landing page.\nAPPROVAL: save the experiment"])
+        self.tick(["WEAK: no budget"])
+        _, rec = self.tick(["FIX\nTest: a landing page.\nTO\nTest: a landing page, budget 50.\nEND"])
+        self.assertEqual(rec["messages"][-1]["content"], "Test: a landing page, budget 50.")
+        self.assertEqual(self.run_rec()["held"], "save the experiment")
+        self.tick(["PASS"])
+        self.assertEqual([c["summary"] for c in approvals.pending(self.root, "acme")], ["save the experiment"])
 
     def test_rejected_card_then_continue_redoes_the_turn(self):
         self.ask("/idea-to-experiment an idea", ["ok"])
@@ -1167,8 +1253,8 @@ class WorkflowTurns(unittest.TestCase):
     def test_topic_channel_offers_only_workflows_its_bots_can_run(self):
         team = bots.team(self.root, "acme", self.tree[0])
         rule = workflow_turns.offer_rule(team, ["gtm", "research", "cmo"])
-        self.assertNotIn("/team-launch-plan", rule)  # @product checks it: not in the channel
-        self.assertIn("/team-launch-plan", workflow_turns.offer_rule(team))
+        self.assertNotIn("/idea-to-experiment", rule)  # @product runs it: not in the channel
+        self.assertIn("/idea-to-experiment", workflow_turns.offer_rule(team))
         self.assertEqual(workflow_turns.offer_rule(team, ["social"]), "")
 
     def test_owner_lead_start_line_becomes_an_offer(self):
@@ -1186,9 +1272,10 @@ class WorkflowTurns(unittest.TestCase):
 
     def test_plan_rule_asks_for_few_steps_and_last_step_checker(self):
         rule = workflow_turns.PLAN_RULE
-        self.assertIn("four or fewer", rule)
+        self.assertIn("two or three", rule)
         self.assertIn("a checker only on a gated step or the last step", rule)
-        self.assertIn("consult only when a step crosses areas", rule)
+        self.assertNotIn("consult", rule)
+        self.assertNotIn("advisor", rule)
         self.assertIn("state an assumption in the brief", rule)
 
     def test_check_turn_not_escalated(self):
@@ -1220,6 +1307,426 @@ class WorkflowTurns(unittest.TestCase):
         self.assertIn("checker: cmo", plan["lines"][1])
         self.assertEqual(plan["fixed"], ["", "checker changed to @cmo"])
         self.assertIn("p.fixed", self.app_js())
+
+
+class ServerDrivenRuns(_Turns):
+    """Runs in a scheduled job's mode, and the server's own driver."""
+
+    def test_later_step_resumes_the_threads_session(self):
+        self.ask("/idea-to-experiment an idea", ["The problem is real: 40 shops said so."])
+        before = dict(self.sess.engine_state)
+        self.tick(["Segments: small shops."])
+        self.assertEqual(self.sess.engine_state, before)  # no new session for step 2
+        self.assertNotIn("results", self.run_rec())
+
+    def job_run(self, mode, step=3, phase="stage"):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode=mode, job="j1"),
+                   chat=CHAT, step=step, phase=phase)
+        workflows.save(self.root, run)
+        return run
+
+    def test_second_check_judges_only_the_first_notes(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general"), chat=CHAT, step=1, phase="check")
+        self.assertNotIn("second check", workflow_turns._instructions(run, wf))
+        again = workflow_turns._instructions(dict(run, retried=True, notes="no segment size"), wf)
+        self.assertIn("second check", again)
+        self.assertIn("no segment size", again)
+        self.assertNotIn("Default to rejecting", again)
+
+    def test_auto_run_asks_for_assumptions_not_questions(self):
+        wf = workflows.load("idea-to-experiment")
+        run = dict(workflows.new_run(wf, "an idea", "acme", "acme/general", mode="auto", job="j1"), chat=CHAT)
+        self.assertIn(workflow_turns.AUTO_BLOCKED_LINE, workflow_turns._instructions(run, wf))
+        self.assertIn(workflow_turns.AUTO_VERDICT, workflow_turns._instructions(dict(run, phase="check"), wf))
+        owner = dict(run, mode="", job="")
+        self.assertIn(workflow_turns.BLOCKED_LINE, workflow_turns._instructions(owner, wf))
+
+    def test_auto_run_step_saves_itself_with_the_jobs_rights(self):
+        self.job_run("auto")
+        self.tick(["Experiment saved."])
+        last = self.runs[-1]
+        self.assertEqual((last["readonly"], last["job"], last["mode"]), (False, "j1", "auto"))
+        self.assertIn(workflow_turns.SAVE_INLINE, last["text"])
+        self.assertIn(workflow_turns.MODE_NOTES["auto"], last["text"])
+        self.assertNotIn("APPROVAL: line.", last["text"].replace("No APPROVAL: line", ""))
+        self.assertEqual((getattr(self.sess, "job_id", None), getattr(self.sess, "job_mode", None)), (None, None))
+        self.assertEqual(self.run_rec()["phase"], "check")
+
+    def test_approval_and_report_runs_save_nothing_themselves(self):
+        self.job_run("approval")
+        self.tick(["Here is the test."])
+        self.assertEqual((self.runs[-1]["readonly"], self.runs[-1]["mode"]), (True, "approval"))
+        self.assertIn("Do not save anything", self.runs[-1]["text"])  # its checker comes first
+        self.job_run("report", phase="save")
+        out, _ = self.tick(["Saved.\nAPPROVAL: save the test"])
+        self.assertFalse(any("approval" in e for e in events(out)))  # Report only: no card
+
+    def test_owner_turn_never_gets_a_mode(self):
+        self.ask("/idea-to-experiment an idea", ["The problem is real."])
+        self.assertEqual((self.runs[-1]["job"], self.runs[-1]["mode"]), (None, None))
+        self.assertEqual(self.run_rec()["mode"], "")
+
+    def test_drive_viewer_starts_a_run_in_the_jobs_mode(self):
+        team = bots.team(self.root, "acme", self.tree[0])
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general"},
+            {**server.OWNER, "drive": {"mode": "auto", "job": "j1"}}, "acme", team,
+            {"id": "acme/general", "kind": "channel"}, False, self.root)
+        run = got[1]["run"]
+        self.assertEqual((run["mode"], run["job"]), ("auto", "j1"))
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general",
+             "drive": {"mode": "auto"}}, server.OWNER, "acme", team,
+            {"id": "acme/general", "kind": "channel"}, False, self.root)
+        self.assertEqual(got[1]["run"]["mode"], "")  # never from the request body
+
+    def test_finished_step_kicks_the_driver(self):
+        kicked = []
+        with mock.patch.object(server, "drive_workflow", side_effect=lambda chat, srv: kicked.append(chat)):
+            self.ask("/idea-to-experiment an idea", ["The problem is real."])
+        self.assertEqual(kicked, [CHAT])
+        self.assertFalse(server._can_drive(mock.Mock()))  # a test's fake server never runs a driver
+
+    def test_closed_tab_never_stops_a_step(self):
+        class Gone(io.BytesIO):
+            def write(self, data):
+                raise BrokenPipeError
+        kept = server._KeepGoing(Gone())
+        self.assertEqual(kept.write(b"x"), 1)
+        kept.flush()
+        self.assertTrue(kept.gone)
+        self.assertFalse(kept.closed)  # socketserver.finish reads it after the request
+        kept.close()
+        self.assertTrue(kept.closed)
+        self.assertEqual(server._KeepGoing(io.BytesIO(b"ab")).getvalue(), b"ab")
+
+    def test_owner_stop_pauses_the_step(self):
+        self.ask("/idea-to-experiment an idea", ["ok"])
+        real = type(self.sess).ask
+
+        def ask(sess, text, **kw):
+            server._STOP_ASKED.add(CHAT)  # the owner pressed Stop while it ran
+            yield from real(sess, text, **kw)
+        with mock.patch.object(type(self.sess), "ask", ask):
+            out, _ = self.tick(["Segments."])
+        self.assertEqual((wf_event(out)["status"], wf_event(out)["why"]), ("paused", "Stopped."))
+        self.assertNotIn(CHAT, server._STOP_ASKED)
+
+
+class Driver(unittest.TestCase):
+    """server._drive_loop: runs each next step itself until the run stops running."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for p in (mock.patch.object(server, "ROOT", self.root), mock.patch.object(server, "WF_BUSY_WAIT", 0)):
+            p.start()
+            self.addCleanup(p.stop)
+        wf = workflows.load("idea-to-experiment")
+        workflows.save(self.root, dict(workflows.new_run(wf, "b", "acme", "acme/general"), chat=CHAT))
+        server._WF_DRIVING.add(CHAT)
+
+    def test_runs_steps_until_the_run_stops(self):
+        bodies = []
+
+        def turn(srv, body, drive):
+            bodies.append(body)
+            run = workflows.get(self.root, CHAT)
+            done = run["step"] >= 2
+            workflows.save(self.root, dict(run, step=run["step"] + 1, status="done" if done else "running"))
+            return [{"workflow_live": {}}]
+        with mock.patch.object(server, "_drive_turn", side_effect=turn):
+            server._drive_loop(CHAT, object())
+        self.assertEqual(len(bodies), 3)
+        self.assertEqual((bodies[0]["workflow"], bodies[0]["chat_id"], bodies[0]["room_id"]),
+                         ("next", CHAT, "acme/general"))
+        self.assertNotIn(CHAT, server._WF_DRIVING)
+
+    def test_a_refused_step_pauses_the_run_with_why(self):
+        with mock.patch.object(server, "_drive_turn", return_value=[{"delta": "Approve or reject the card first."}]):
+            server._drive_loop(CHAT, object())
+        run = workflows.get(self.root, CHAT)
+        self.assertEqual((run["status"], run["why"]), ("paused", "Approve or reject the card first."))
+
+    def test_waits_while_the_thread_is_busy(self):
+        calls = []
+        server._BUSY.add(CHAT)
+
+        def turn(srv, body, drive):
+            calls.append(1)
+            workflows.save(self.root, dict(workflows.get(self.root, CHAT), status="done"))
+            return []
+
+        def free(_s):
+            server._BUSY.discard(CHAT)
+        with mock.patch.object(server, "_drive_turn", side_effect=turn), mock.patch.object(server.time, "sleep", free):
+            server._drive_loop(CHAT, object())
+        self.assertEqual(calls, [1])
+
+    def test_halt_stops_driving(self):
+        with mock.patch.object(server.halt, "halted", return_value=True), \
+                mock.patch.object(server, "_drive_turn") as turn:
+            server._drive_loop(CHAT, object())
+        turn.assert_not_called()
+        run = workflows.get(self.root, CHAT)
+        self.assertEqual((run["status"], run["why"]), ("paused", server.WF_HALTED))
+
+    def test_only_one_driver_per_thread(self):
+        with mock.patch.object(server, "_can_drive", return_value=True), \
+                mock.patch.object(server.threading, "Thread") as thread:
+            self.assertFalse(server.drive_workflow(CHAT, object()))  # setUp marked it driven
+            server._WF_DRIVING.discard(CHAT)
+            self.assertTrue(server.drive_workflow(CHAT, object()))
+        thread.return_value.start.assert_called_once()
+        server._WF_DRIVING.discard(CHAT)
+
+    def test_stop_driven_closes_that_threads_step(self):
+        a, b = mock.Mock(session_id=CHAT), mock.Mock(session_id="other")
+        server._WF_SESS.update({a, b})
+        self.addCleanup(server._WF_SESS.clear)
+        server.stop_driven(CHAT)
+        a.close.assert_called_once()
+        b.close.assert_not_called()
+
+
+
+
+
+class LeanHandoffs(unittest.TestCase):
+    """Middle steps hand on short notes, the last step writes the whole result, a checked step checks itself."""
+
+    LINES = ["bot: research | output: the market facts | gate: no",
+             "bot: cmo | output: the channel choice | gate: no",
+             "bot: product | output: the launch plan | gate: no | checker: research"]
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = workflows.new_run(self.wf, "a launch", "acme", "acme/general")
+
+    def text(self, step, **kw):
+        return workflow_turns._instructions(dict(self.run, step=step, **kw), self.wf)
+
+    def test_middle_steps_hand_on_notes(self):
+        for n in (0, 1):
+            self.assertIn("compact notes", self.text(n))
+            self.assertNotIn("Never point to an earlier step", self.text(n))
+
+    def test_last_step_writes_the_whole_result(self):
+        got = self.text(2)
+        self.assertNotIn("compact notes", got)
+        self.assertIn("not only your own part", got)
+        self.assertIn("Never point to an earlier step", got)
+
+    def test_one_step_plan_gets_neither(self):
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": self.LINES[2:]})
+        got = workflow_turns._instructions(workflows.new_run(wf, "x", "acme", "acme/general"), wf)
+        self.assertNotIn("compact notes", got)
+        self.assertNotIn("Never point to an earlier step", got)
+
+    def test_a_step_that_saves_writes_in_full(self):
+        lines = ["bot: research | output: a memo | gate: approval", self.LINES[2]]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        got = workflow_turns._instructions(workflows.new_run(wf, "x", "acme", "acme/general"), wf)
+        self.assertNotIn("compact notes", got)
+
+    def test_self_check_only_where_a_checker_follows(self):
+        self.assertNotIn("check it yourself", self.text(0))
+        got = self.text(2)
+        self.assertIn("@research checks this output next", got)
+        self.assertIn("every outcome between the success and stop lines", got)
+        self.assertNotIn("check it yourself", self.text(2, phase="check"))
+
+
+class FixesOnlySecondTry(unittest.TestCase):
+    """A checked step's second try sends its fixes only; the server puts them into its first reply."""
+
+    LINES = ["bot: research | output: the market facts | gate: no",
+             "bot: product | output: the launch plan | gate: no | checker: research"]
+    FIRST = "## Launch plan\n- Start: 2027-01-12\n- Budget: 500\n- Kill line: under 10 signups"
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = dict(workflows.new_run(self.wf, "a launch", "acme", "acme/general"), step=1,
+                        retried=True, notes="no success line")
+
+    def ctx(self, **kw):
+        return {"kind": "turn", "run": dict(self.run, **kw), "wf": self.wf}
+
+    def msgs(self):
+        return [{"role": "assistant", "bot": "product", "content": self.FIRST}]
+
+    def test_second_try_asks_for_fixes_only(self):
+        got = workflow_turns._instructions(self.run, self.wf)
+        self.assertIn("Reply with the fixes alone", got)
+        self.assertIn("no success line", got)
+        self.assertNotIn("Never point to an earlier step", got)
+
+    def test_first_try_and_unchecked_steps_write_in_full(self):
+        self.assertFalse(workflow_turns.patches(dict(self.run, retried=False), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, step=0), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, full=True), self.wf))
+        self.assertFalse(workflow_turns.patches(dict(self.run, phase="check"), self.wf))
+
+    def test_a_step_that_saves_by_itself_writes_in_full(self):
+        lines = ["bot: product | output: the launch plan | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), retried=True, notes="x")
+        self.assertTrue(workflow_turns.patches(run, wf))  # its save card is held for the check
+        self.assertFalse(workflow_turns.patches(dict(run, mode="auto"), wf))
+
+    def test_a_held_card_keeps_the_first_try_line(self):
+        lines = ["bot: product | output: the launch plan | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), retried=True, notes="x",
+                   held="Save the launch plan")
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)], "patched": True}, 0)
+        self.assertEqual((nxt["phase"], nxt["held"]), ("check", "Save the launch plan"))
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)]}, 0)  # a full rewrite
+        self.assertEqual(nxt["held"], "")
+        nxt = workflows.advance(wf, run, {"replies": [("product", self.FIRST)], "held": "Save v2"}, 0)
+        self.assertEqual(nxt["held"], "Save v2")
+
+    def test_the_owner_answer_to_a_checker_question_patches(self):
+        run = dict(self.run, retried=False, notes="", phase="check", status="paused", asked="Free accounts?",
+                   ask_phase="stage")
+        nxt = workflows.answer(run, "yes, all free")
+        self.assertTrue(nxt["fix_answer"])
+        self.assertTrue(workflow_turns.patches(nxt, self.wf))
+        got = workflow_turns._instructions(nxt, self.wf)
+        self.assertIn(workflow_turns.ANSWER_FIX, got)
+        self.assertIn("Reply with the fixes alone", got)
+        done = workflows.advance(self.wf, nxt, {"replies": [("product", self.FIRST)]}, 0)
+        self.assertEqual((done["phase"], done["fix_answer"]), ("check", False))
+
+    def test_checker_of_a_held_step_does_not_judge_the_save(self):
+        lines = ["bot: product | output: the launch plan, saved | gate: approval | checker: research"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = dict(workflows.new_run(wf, "x", "acme", "acme/general"), phase="check")
+        self.assertIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(run, wf))
+        self.assertNotIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(dict(run, step=0), self.wf))
+        self.assertNotIn(workflow_turns.HELD_SAVE, workflow_turns._instructions(dict(run, mode="auto"), wf))
+
+    def test_the_owner_answer_to_a_maker_question_writes_in_full(self):
+        run = dict(self.run, retried=False, notes="", phase="stage", status="paused", asked="Budget?",
+                   ask_phase="stage")
+        nxt = workflows.answer(run, "500")
+        self.assertFalse(nxt.get("fix_answer"))
+        self.assertFalse(workflow_turns.patches(nxt, self.wf))
+
+    def test_fixes_go_into_the_first_reply(self):
+        reply = ("FIX\n- Budget: 500\nTO\n- Budget: 500\n- Success line: 30 signups\nEND\n"
+                 "FIX\n- Kill line:   under 10 signups\nTO\n- Kill line: under 10 signups by 2027-01-26\nEND")
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), reply)
+        self.assertFalse(failed)
+        self.assertEqual(got, "## Launch plan\n- Start: 2027-01-12\n- Budget: 500\n- Success line: 30 signups\n"
+                              "- Kill line: under 10 signups by 2027-01-26")
+
+    def test_a_range_fix_names_only_its_first_and_last_line(self):
+        reply = "FIX\n- Start: 2027-01-12\n...\n- Kill line: under 10 signups\nTO\n- Start: 2027-01-19\n- Kill line: none\nEND"
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), reply)
+        self.assertFalse(failed)
+        self.assertEqual(got, "## Launch plan\n- Start: 2027-01-19\n- Kill line: none")
+        bad = "FIX\n- Start: 2027-01-12\n...\n- Nope\nTO\nx\nEND"
+        self.assertTrue(workflow_turns.patched(self.ctx(), self.msgs(), bad)[1])
+
+    def test_fixes_that_do_not_fit_ask_for_a_full_rerun(self):
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), "FIX\n- Budget: 900\nTO\n- Budget: 1\nEND")
+        self.assertTrue(failed)
+        got, failed = workflow_turns.patched(self.ctx(), self.msgs(), "Added the success line.")
+        self.assertTrue(failed)
+
+    def test_a_whole_rewrite_stands(self):
+        reply = self.FIRST + "\n- Success line: 30 signups"
+        self.assertEqual(workflow_turns.patched(self.ctx(), self.msgs(), reply), (reply, False))
+
+    def test_other_turns_pass_through(self):
+        self.assertEqual(workflow_turns.patched(self.ctx(retried=False), self.msgs(), "x"), ("x", False))
+        self.assertEqual(workflow_turns.patched(dict(self.ctx(), kind="check"), self.msgs(), "x"), ("x", False))
+        self.assertEqual(workflow_turns.patched(None, self.msgs(), "x"), ("x", False))
+
+    def test_failed_fixes_rerun_the_step_in_full_then_reset(self):
+        run = dict(self.run, phase="stage")
+        out = {"replies": [("product", "FIX\nx\nTO\ny\nEND")], "patch_failed": True}
+        nxt = workflows.advance(self.wf, run, out, 0)
+        self.assertEqual((nxt["phase"], nxt["status"], nxt["step"], nxt["full"]), ("stage", "running", 1, True))
+        self.assertFalse(workflow_turns.patches(nxt, self.wf))
+        self.assertIn("Second try. What was missing last time", workflow_turns._instructions(nxt, self.wf))
+
+
+class TightResult(unittest.TestCase):
+    """A plan's last step writes the owner's result tight, under a word cap; middle steps and
+    workflow files are unchanged."""
+
+    def test_only_a_plans_last_step_is_capped(self):
+        lines = ["bot: cmo | output: notes | gate: no", "bot: gtm | output: the plan | gate: approval | checker: product"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = workflows.new_run(wf, "x", "acme", "acme/general")
+        self.assertNotIn(workflow_turns.TIGHT_RULE, workflow_turns._instructions(run, wf))
+        last = workflow_turns._instructions(dict(run, step=1), wf)
+        self.assertIn(workflow_turns.TIGHT_RULE, last)
+        self.assertIn("Never point to an earlier step", last)
+        file_wf = workflows.Workflow("Demo", "", wf.steps, "", plan=False)
+        self.assertNotIn(workflow_turns.TIGHT_RULE, workflow_turns._instructions(dict(run, step=1), file_wf))
+
+
+class DoubtAdvisor(unittest.TestCase):
+    """A plan's last step still weak after its fixes-only retry gets one terse advisor round, then a
+    last fixes-only try and check; weak again, the run pauses as before."""
+
+    LINES = ["bot: cmo | output: the pricing memo | gate: no",
+             "bot: gtm | output: the launch plan | gate: approval | checker: product"]
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = dict(workflows.new_run(self.wf, "a launch", "acme", "acme/general"), step=1, phase="check",
+                        retried=True, notes="no kill line")
+
+    def weak(self, run, text="WEAK: still no kill line"):
+        return workflows.advance(self.wf, run, {"replies": [("product", text)]}, 0)
+
+    def test_second_weak_asks_one_advisor_then_pauses_on_the_third(self):
+        nxt = self.weak(self.run)
+        self.assertEqual((nxt["phase"], nxt["advisor"], nxt["status"]), ("advise", "cmo", "running"))
+        self.assertEqual(workflow_turns.label(nxt, self.wf), "@cmo Advise on step 2 of Demo")
+        got = workflow_turns._instructions(nxt, self.wf, where="below")
+        self.assertIn("still no kill line", got)
+        self.assertIn("Terse bullets", got)
+        adv = workflows.advance(self.wf, nxt, {"replies": [("cmo", "- kill: under 10 signups by 2027-02-01")]}, 0)
+        self.assertEqual((adv["phase"], adv["advised"]), ("stage", True))
+        fix = workflow_turns._instructions(adv, self.wf)
+        self.assertIn("Reply with the fixes alone", fix)
+        self.assertIn("@cmo advised", fix)
+        self.assertIn("under 10 signups", fix)
+        again = workflows.advance(self.wf, dict(adv, phase="check"), {"replies": [("product", "WEAK: x")]}, 0)
+        self.assertEqual(again["status"], "paused")
+        done = workflows.advance(self.wf, dict(adv, phase="check"), {"replies": [("product", "PASS")]}, 0)
+        self.assertNotEqual(done["phase"], "advise")
+
+    def test_no_advisor_on_a_first_weak_a_middle_step_or_a_workflow_file(self):
+        self.assertEqual(self.weak(dict(self.run, retried=False))["phase"], "stage")
+        two = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": [
+            "bot: cmo | output: m | gate: no | checker: product", self.LINES[1]]})
+        mid = workflows.advance(two, dict(self.run, step=0), {"replies": [("product", "WEAK: x")]}, 0)
+        self.assertEqual(mid["status"], "paused")
+        one = workflow_turns.plan_workflow({"title": "Demo", "brief": "x",
+                                            "lines": ["bot: gtm | output: a | gate: approval | checker: product"]})
+        run = dict(workflows.new_run(one, "x", "acme", "acme/general"), phase="check", retried=True, notes="x")
+        self.assertEqual(workflows.advance(one, run, {"replies": [("product", "WEAK: x")]}, 0)["status"], "paused")
+        file_wf = workflows.Workflow("Demo", "", self.wf.steps, "", plan=False)
+        self.assertEqual(workflows.advance(file_wf, self.run, {"replies": [("product", "WEAK: x")]}, 0)["status"],
+                         "paused")
+
+    def test_the_advice_is_a_fresh_cheap_call(self):
+        nxt = self.weak(self.run)
+        ctx = {"kind": "advise", "run": nxt, "wf": self.wf}
+        prompt, reply = workflow_turns.fresh_check(ctx, [{"role": "assistant", "bot": "gtm", "content": "plan"}], None)
+        self.assertTrue(prompt.startswith("You are @cmo"))
+        self.assertEqual(reply, "plan")
+        _, tctx = workflow_turns._turn({}, nxt, self.wf)
+        self.assertEqual((tctx["route"][0], tctx["advice"]), ("cmo", True))
 
 
 if __name__ == "__main__":

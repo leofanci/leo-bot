@@ -306,6 +306,7 @@ class JobTurn(unittest.TestCase):
         self.assertTrue(any("stop condition" in n for n in last.get("notices", [])))
         self.assertTrue(any("the market is sized. Turn" in n for n in last.get("notices", [])))  # one period
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_loop_done_in_consult_answer_ignored(self):
         bots.set_active("research", True, self.root, WS, {"slug": WS, "kind": "venture"})
         job = self.saved_job(mode="report")
@@ -321,19 +322,32 @@ class JobTurn(unittest.TestCase):
         self.assertEqual(out["status"], "done")
         self.assertTrue(jobs.get(self.root, job["id"])["enabled"])
 
-    def offer_run(self, reply, wf=None, problems=()):
+    def offer_run(self, reply, wf=None, problems=(), shared=False, mode="report"):
         self.reply = reply
+        self.started = []
         loaded = types.SimpleNamespace(name="launch-plan", steps=[]) if wf is None else wf
         with mock.patch.object(server.workflows, "load", side_effect=lambda n: loaded if n == "launch-plan" else None), \
-                mock.patch.object(server.workflows, "problems", return_value=list(problems)):
-            out = self.run_job(mode="report")
+                mock.patch.object(server.workflows, "problems", return_value=list(problems)), \
+                mock.patch.object(server, "_shared_room", return_value=shared), \
+                mock.patch.object(server, "start_workflow_run",
+                                  side_effect=lambda *a: self.started.append(a) or True):
+            out = self.run_job(mode=mode)
         return server.chat_store.load(out["chat"])["messages"][-1]
 
-    def test_job_start_line_becomes_offer(self):
-        m = self.offer_run("Signals are in.\nSTART: /launch-plan new pricing page, @cmo first")
-        self.assertEqual(m.get("workflow_offer"), {"name": "launch-plan", "brief": "new pricing page, @cmo first"})
+    def test_job_start_line_starts_the_workflow_in_its_mode(self):
+        m = self.offer_run("Signals are in.\nSTART: /launch-plan new pricing page, @cmo first", mode="auto")
+        self.assertNotIn("workflow_offer", m)
         self.assertNotIn("START:", m["content"])
         self.assertIn("Signals are in.", m["content"])
+        self.assertTrue(any("Started /launch-plan" in n and "Auto" in n for n in m.get("notices", [])))
+        self.assertEqual(len(self.started), 1)
+        _srv, ws, name, brief, job = self.started[0]
+        self.assertEqual((ws, name, brief, job["mode"]), (WS, "launch-plan", "new pricing page, @cmo first", "auto"))
+
+    def test_job_start_line_in_a_shared_general_is_only_offered(self):
+        m = self.offer_run("Signals are in.\nSTART: /launch-plan new pricing page", shared=True)
+        self.assertEqual(m.get("workflow_offer"), {"name": "launch-plan", "brief": "new pricing page"})
+        self.assertEqual(self.started, [])
 
     def test_job_start_unknown_workflow_notice(self):
         m = self.offer_run("Go.\nSTART: /nope do it")
@@ -537,6 +551,7 @@ class JobTurn(unittest.TestCase):
             self.run_job()
         self.assertEqual(len(runs), 1)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_teammate_on_unmetered_engine_is_not_consulted(self):
         mate = _Engine()
         mate.id = "api:mate"

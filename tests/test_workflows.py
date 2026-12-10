@@ -114,18 +114,7 @@ class Templates(unittest.TestCase):
         self.assertTrue(wf.steps[3].gate)
         self.assertEqual(workflows.problems(wf, venture_team()), [])
         self.assertTrue(workflows.problems(wf, bots.team()))  # HQ starts with cos only
-        team = workflows.load("team-launch-plan")
-        self.assertIsNotNone(team)
-        self.assertEqual(len(team.steps), 1)
-        step = team.steps[0]
-        self.assertEqual((step.skill, step.bot, step.checker, step.gate, step.consult),
-                         ("launch-plan", "gtm", "product", True, ("research", "cmo")))
-        self.assertEqual(workflows.problems(team, venture_team()), [])
-        debate = workflows.load("team-launch-debate")
-        step = debate.steps[0]
-        self.assertEqual((step.bot, step.checker, step.gate, step.team, step.debate, step.consult),
-                         ("gtm", "product", True, True, 2, ("research", "cmo")))
-        self.assertEqual(workflows.problems(debate, venture_team()), [])
+        self.assertIsNone(workflows.load("team-launch-plan"))  # council templates are gone
 
     def test_parse_consult(self):
         base = "1. skill: experiment-design | bot: product | output: test | gate: no | checker: gtm"
@@ -282,6 +271,24 @@ class Runs(unittest.TestCase):
         self.assertEqual((run["phase"], run["card_phase"], run["status"]), ("approve", "save", "paused"))
         run = workflows.advance(GATED, run, out(answer="approved"), 0)
         self.assertEqual(run["status"], "done")
+
+    def test_held_save_line_skips_the_save_turn(self):
+        self.assertTrue(workflows.holds(GATED.steps[0], self.run_of(GATED)))
+        self.assertFalse(workflows.holds(GATED_SOLO.steps[0], self.run_of(GATED_SOLO)))
+        self.assertFalse(workflows.holds(TEAM.steps[0], self.run_of(TEAM)))  # its work turns only draft
+        run = workflows.advance(GATED, self.run_of(GATED),
+                                dict(out(replies=[("product", "the test")]), held="Save the test as ex1"), 0)
+        self.assertEqual((run["phase"], run["held"]), ("check", "Save the test as ex1"))
+        run = workflows.advance(GATED, run, out(card=True, replies=[("research", "PASS")]), 0)
+        self.assertEqual((run["phase"], run["card_phase"], run["status"]), ("approve", "check", "paused"))
+        run = workflows.advance(GATED, run, out(answer="approved"), 0)
+        self.assertEqual((run["status"], run["held"]), ("done", ""))
+
+    def test_without_a_held_line_the_save_turn_still_runs(self):
+        run = workflows.advance(GATED, self.run_of(GATED), out(replies=[("product", "the test")]), 0)
+        self.assertEqual(run["held"], "")
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["phase"], "save")
 
     def test_rejected_card_then_resume_redoes_turn(self):
         run = workflows.advance(GATED_SOLO, self.run_of(GATED_SOLO), out(card=True), 0)
@@ -715,18 +722,18 @@ class PlanRunsAndSavedTemplates(unittest.TestCase):
 
     def test_shipped_wins_and_broken_saved_skipped(self):
         self.saved.mkdir(parents=True)
-        for name in ("launch-plan", "team-launch-plan"):  # a shipped skill, a shipped workflow
+        for name in ("launch-plan", "idea-to-experiment"):  # a shipped skill, a shipped workflow
             (self.saved / f"{name}.md").write_text("---\nkind: workflow\n---\n## Steps\n1. bot: cto | output: x\n")
         (self.saved / "broken.md").write_text("---\nkind: workflow\n---\nno steps\n")
         (self.saved / "notes.md").write_text("---\nname: notes\n---\n## Steps\n1. bot: cto | output: x\n")
         self.assertIsNone(workflows.load("launch-plan"))  # a shipped name is never shadowed
-        self.assertNotEqual(workflows.load("team-launch-plan").steps[0].bot, "cto")
+        self.assertNotEqual(workflows.load("idea-to-experiment").steps[0].bot, "cto")
         self.assertIsNone(workflows.load("broken"))
         self.assertIsNone(workflows.load("notes"))  # not kind: workflow
         names = workflows.names()
         self.assertNotIn("broken", names)
         self.assertNotIn("launch-plan", names)
-        self.assertEqual(names.count("team-launch-plan"), 1)
+        self.assertEqual(names.count("idea-to-experiment"), 1)
 
     def test_plan_name_reserved(self):
         from unittest import mock
@@ -738,3 +745,81 @@ class PlanRunsAndSavedTemplates(unittest.TestCase):
         with mock.patch.object(skill_loads, "SKILLS_DIR", skills):
             self.assertEqual(skill_loads.names(), ["demo-skill", "workspace"])
         self.assertIn("plan", workflows.RESERVED)
+
+
+class JobModes(unittest.TestCase):
+    """A run a scheduled job started takes the job's mode."""
+
+    def test_mode_only_with_a_known_value(self):
+        self.assertEqual(workflows.new_run(PLAIN, "b", "acme", "r", mode="auto", job="j1")["job"], "j1")
+        owner = workflows.new_run(PLAIN, "b", "acme", "r")
+        self.assertEqual((owner["mode"], owner["job"]), ("", ""))
+        bad = workflows.new_run(PLAIN, "b", "acme", "r", mode="godmode", job="j1")
+        self.assertEqual((bad["mode"], bad["job"]), ("", ""))
+        self.assertIsNone(workflows.mode_of(bad))
+
+    def test_auto_run_saves_in_its_work_turn(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved it")]), 0)
+        self.assertEqual(run["phase"], "check")
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["status"], "done")  # no save turn, no card
+        owner = workflows.advance(GATED, workflows.advance(GATED, workflows.new_run(GATED, "b", "acme", "r"),
+                                                           out(), 0), out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(owner["phase"], "save")
+
+    def test_auto_run_goes_on_when_still_weak_after_its_retry(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved it")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "WEAK: thin")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("product", "saved again")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "WEAK: still thin")]), 0)
+        self.assertEqual((run["status"], run["weak"]), ("done", [[1, "still thin"]]))
+        owner = workflows.new_run(GATED, "b", "acme", "r")
+        for reply in (("product", "x"), ("research", "WEAK: thin"), ("product", "y"), ("research", "WEAK: thin")):
+            owner = workflows.advance(GATED, owner, out(replies=[reply]), 0)
+        self.assertEqual(owner["status"], "paused")  # an owner's run still waits
+
+    def test_auto_run_never_waits_on_a_question(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "Draft.\nASK: which shops can you reach?")]), 0)
+        self.assertEqual((run["status"], run["phase"], run["retried"]), ("running", "stage", True))
+        self.assertIn("State your assumption", run["notes"])
+        run = workflows.advance(GATED, run, out(replies=[("product", "ASK: which shops can you reach?")]), 0)
+        self.assertEqual((run["status"], run["phase"]), ("running", "check"))
+        run = workflows.advance(GATED, run, out(replies=[("research", "ASK: what price?")]), 0)
+        self.assertEqual(run["status"], "done")  # retried already: goes on, notes kept
+        self.assertEqual(len(run["weak"]), 2)
+
+    def test_auto_run_still_pauses_on_blocked(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(GATED, run, out(replies=[("product", "BLOCKED: no data")]), 0)
+        run = workflows.advance(GATED, run, out(replies=[("product", "BLOCKED: no data")]), 0)
+        self.assertEqual(run["status"], "paused")
+
+    def test_auto_team_step_still_saves_in_its_save_turn(self):
+        run = workflows.new_run(TEAM_SOLO, "b", "acme", "r", mode="auto", job="j1")
+        run = workflows.advance(TEAM_SOLO, run, out(replies=[("product", "full output")]), 0)
+        self.assertEqual(run["phase"], "save")
+        self.assertTrue(workflows.saves_inline(TEAM_SOLO.steps[0], run))
+
+    def test_report_run_never_saves(self):
+        run = workflows.new_run(GATED, "b", "acme", "r", mode="report", job="j1")
+        self.assertFalse(workflows.gated(GATED.steps[0], run))
+        run = workflows.advance(GATED, run, out(), 0)
+        run = workflows.advance(GATED, run, out(replies=[("research", "PASS")]), 0)
+        self.assertEqual(run["status"], "done")
+        solo = workflows.new_run(TEAM_SOLO, "b", "acme", "r", mode="report", job="j1")
+        solo = workflows.advance(TEAM_SOLO, solo, out(replies=[("product", "out")]), 0)
+        self.assertEqual(solo["status"], "done")
+
+    def test_recover_pauses_runs_a_restart_cut_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows.save(root, dict(workflows.new_run(PLAIN, "b", "acme", "r"), chat="c1"))
+            workflows.save(root, dict(workflows.new_run(PLAIN, "b", "acme", "r"), chat="c2", status="done"))
+            self.assertEqual(workflows.recover(root), ["c1"])
+            self.assertEqual((workflows.get(root, "c1")["status"], workflows.get(root, "c1")["why"]),
+                             ("paused", workflows.RESTARTED))
+            self.assertEqual(workflows.get(root, "c2")["status"], "done")
+            self.assertEqual(workflows.recover(root / "none"), [])

@@ -592,6 +592,7 @@ class Turn(Base):
         seen, _, _ = self.run_turn("summarize my inbox")
         self.assertIsNone(server.apps_relay.TOKENS.lookup(seen[0]["apps_token"]))
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_followup_gets_same_token_teammate_none(self):
         server.bots.set_active("cmo", True, root=self.root)
         seen, _, _ = self.run_turn("summarize my inbox", replies=["CONSULT @cmo: tone?", "advice", "final"],

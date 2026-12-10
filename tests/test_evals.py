@@ -14,6 +14,36 @@ from core import memory
 from evals import compare, live, recall, turns
 
 
+FLOW, BASE = "demo-flow", "demo-base"  # one-step workflows the compare tests run (none ships)
+LAUNCH = ("acme-soft-launch", "acme-feature-launch", "acme-local-launch", "acme-price-launch",
+          "acme-b2b-launch", "acme-app-launch")
+
+
+def _demo_load(real):
+    def load(name):
+        if name in (FLOW, BASE):
+            from core import workflows as w
+            extra = " | consult: research, cmo" if name == FLOW else ""
+            steps = w.parse_lines([f"bot: gtm | output: the launch plan | gate: no | checker: product{extra}"],
+                                  need_skill=False)
+            return w.Workflow(name, "", steps, "")
+        return real(name)
+    return load
+
+
+def setUpModule():
+    from core import workflows
+    patcher = mock.patch.object(workflows, "load", _demo_load(workflows.load))
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+def wf_cases():
+    """The shipped launch cases as workflow cases, for the compare tests of the workflow arm."""
+    return [{"id": c["id"], "workflow": FLOW, "baseline": BASE, "brief": c["brief"], "intake": c["intake"]}
+            for c in compare.load() if c["id"] in LAUNCH]
+
+
 class OfflineTurns(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -218,11 +248,11 @@ class Compare(unittest.TestCase):
         return path
 
     def test_load_checks_cases(self):
-        cases = [c for c in compare.load() if "workflow" in c]
+        cases = wf_cases()
         self.assertEqual(len(cases), 6)
         for c in cases:
             self.assertEqual(set(c), {"id", "workflow", "baseline", "brief", "intake"})
-            self.assertEqual((c["workflow"], c["baseline"]), ("team-launch-debate", "team-launch-plan"))
+            self.assertEqual((c["workflow"], c["baseline"]), (FLOW, BASE))
             self.assertIn("acme", (c["brief"] + c["intake"]).lower())
         good = cases[0]
         bad = {"unknown key": [dict(good, extra=1)],
@@ -308,6 +338,39 @@ class Compare(unittest.TestCase):
         self.assertEqual(sent[1]["messages"][0]["content"], compare.APPROVED)
         self.assertEqual(sent[2]["workflow"], "next")
 
+    def test_drive_waits_for_the_server_driven_steps(self):
+        # The server runs each next step: the eval polls the run instead of sending ticks, and still
+        # approves a middle card and ends on the last one.
+        sent, polled = [], []
+        running = {"chat": "c1", "next": True, "status": "running", "phase": "stage", "label": "", "why": ""}
+        card = {"chat": "c1", "next": False, "status": "paused", "phase": "approve", "label": "",
+                "why": "Waiting for your approval.", "name": "x"}
+        views = iter([dict(running, name="x", step=1, total=2), dict(card, step=1, total=2),
+                      dict(running, name="x", step=2, total=2), dict(card, step=2, total=2)])
+        replies = [[{"chat_id": "c1"}, {"workflow": dict(running, step=1, total=2)}],
+                   [{"workflow": dict(running, step=2, total=2)}]]
+
+        def post(payload):
+            sent.append(payload)
+            return replies[len(sent) - 1]
+
+        def get(chat):
+            polled.append(chat)
+            return next(views)
+        with mock.patch.object(compare.time, "sleep"):
+            got = compare.drive(post, {"messages": [{"role": "user", "content": "/x go"}], "room_id": "acme/general"},
+                                get=get)
+        self.assertEqual((got["status"], got["step"], got["ticks"]), ("paused", 2, 1))
+        self.assertEqual(len(sent), 2)  # the start and the middle card's approval: no tick
+        self.assertNotIn("workflow", sent[1])
+        self.assertEqual(polled, ["c1"] * 4)
+
+    def test_settle_gives_up_after_its_limit(self):
+        clock = iter([0, 10, 100])
+        got = compare.settle(lambda c: {"name": "x", "status": "running"}, "c1", {"status": "running"},
+                             limit=50, sleep=lambda s: None, now=lambda: next(clock))
+        self.assertEqual(got["status"], "failed")
+
     def test_judge_prompt_is_blind_and_order_varies(self):
         case = compare.load()[0]
         plans = {"workflow": "Goal: 40 signups by 2027-01-15. @research said the segment is small.",
@@ -350,7 +413,7 @@ class Compare(unittest.TestCase):
                 self.assertEqual(compare.verdict(bad, order)["better"], "none")
 
     def test_paused_workflow_is_marked_not_judged(self):
-        case = compare.load()[0]
+        case = wf_cases()[0]
         arms = {"workflow": {"status": "paused", "why": "Step 1 is still weak: x", "plan": "", "cost": 0.2},
                 "single": {"status": "done", "why": "", "plan": "A plan.", "cost": 0.1}}
         judge = mock.Mock()
@@ -381,7 +444,7 @@ class Compare(unittest.TestCase):
         self.assertEqual(compare.combine(none, none)["better"], "none")
 
     def test_pair_agreed_verdict_wins_and_scores_average(self):
-        case = compare.load()[0]
+        case = wf_cases()[0]
         arms = {a: {"plan": f"{a} plan", "cost": 0.1} for a in ("workflow", "single", "baseline")}
         prompts = []
 
@@ -401,7 +464,7 @@ class Compare(unittest.TestCase):
         self.assertEqual(got["better"], "workflow")
 
     def test_baseline_arm_runs_in_a_rotating_order(self):
-        cases = [c for c in compare.load() if "workflow" in c]
+        cases = wf_cases()
         for c in cases:
             self.assertEqual(sorted(compare.arm_order(c)), ["baseline", "single", "workflow"])
         self.assertGreater(len({compare.arm_order(c)[0] for c in cases}), 1)
@@ -503,13 +566,13 @@ class ComparePlans(unittest.TestCase):
     def test_lead_cases_load(self):
         leads = [c for c in compare.load() if "lead" in c]
         self.assertEqual(sorted(c["id"] for c in leads),
-                         ["acme-channel-pick", "acme-first-hire", "acme-price-change",
-                          "acme-rival-price-check", "acme-stack-choice", "acme-vendor-pick"])
+                         sorted(["acme-channel-pick", "acme-first-hire", "acme-price-change",
+                                 "acme-rival-price-check", "acme-stack-choice", "acme-vendor-pick", *LAUNCH]))
         for c in leads:
-            self.assertEqual(set(c), {"id", "lead", "checker", "brief", "intake"})
+            self.assertEqual(set(c) - {"checker"}, {"id", "lead", "brief", "intake"})
             self.assertIn("acme", (c["brief"] + c["intake"]).lower())
         good = leads[0]
-        wf = next(c for c in compare.load() if "workflow" in c)
+        wf = wf_cases()[0]
         bad = {"both": [dict(good, workflow=wf["workflow"])],
                "neither": [{k: v for k, v in good.items() if k != "lead"}],
                "baseline without workflow": [dict(good, baseline=wf["baseline"])],
@@ -520,7 +583,7 @@ class ComparePlans(unittest.TestCase):
                     compare.load(self.write(tmp, data))
 
     def test_pairs_per_case_shape(self):
-        wf = next(c for c in compare.load() if "workflow" in c)
+        wf = wf_cases()[0]
         lead = next(c for c in compare.load() if "lead" in c)
         plain = {k: v for k, v in wf.items() if k != "baseline"}
         self.assertEqual(compare.pairs(wf), [("workflow", "single"), ("workflow", "baseline")])
@@ -594,7 +657,7 @@ class ComparePlans(unittest.TestCase):
         self.assertGreaterEqual(seen["limit"], 6 * compare.TICKS_PER_STEP)
 
     def test_auto_pairs_and_order(self):
-        wf = next(c for c in compare.load() if "workflow" in c)
+        wf = wf_cases()[0]
         lead = next(c for c in compare.load() if "lead" in c)
         # A flag now runs what it names: --auto alone no longer also pays for the plan arm.
         self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
@@ -675,7 +738,7 @@ class ComparePlans(unittest.TestCase):
     def test_single_arm_asks_for_the_bots_own_answer(self):
         lead = next(c for c in compare.load() if "lead" in c)
         self.assertEqual(compare.alone(lead), f"@{lead['lead']} {lead['brief']}\n\n{compare.OWN_ANSWER}")
-        wf = next(c for c in compare.load() if "workflow" in c)
+        wf = wf_cases()[0]
         step = compare._one_step(wf["workflow"]).steps[0]
         self.assertEqual(compare.alone(wf), f"@{step.bot} /{step.skill} {wf['brief']}")
         from dashboard import workflow_turns
@@ -710,7 +773,7 @@ class ComparePlans(unittest.TestCase):
         got = compare.judge_case(lead, arms, judge)
         self.assertEqual((got["better"], got["lead"], got["workflow"]), ("plan", lead["lead"], None))
         self.assertEqual(got["pairs"]["plan:single"]["scores"], {"plan": 22.0, "single": 20.0})
-        wf = next(c for c in compare.load() if "workflow" in c)
+        wf = wf_cases()[0]
         arms = {a: {"plan": f"{a} plan", "cost": 0.1} for a in ("workflow", "single", "baseline", "plan")}
         got = compare.judge_case(wf, arms, judge, ("plan",))
         self.assertEqual(sorted(got["pairs"]), ["baseline", "plan:single", "plan:workflow", "single"])
@@ -734,7 +797,7 @@ class ComparePlans(unittest.TestCase):
             compare.main(["--case", "acme-soft-launch"])
         run.assert_not_called()
         self.assertIn("drafted plan", asked[0])
-        self.assertNotIn("drafted plan", asked[1])
+        self.assertIn("drafted plan", asked[1])  # a lead case always runs the plan arm
 
     def test_turn_outcome_reports_a_plan(self):
         good = ("Needs two areas.\nPLAN: Pricing change\nbrief: New price for acme.\n"
@@ -754,10 +817,10 @@ class AccuracyArms(unittest.TestCase):
     """The measurement arms: one extra-arm tuple per case, and repeated runs of the same case."""
 
     def lead(self):
-        return next(c for c in compare.load() if "lead" in c)
+        return next(c for c in compare.load() if "checker" in c)
 
     def test_extra_tuple_orders_the_pairs_and_the_head(self):
-        lead, wf = self.lead(), next(c for c in compare.load() if "workflow" in c)
+        lead, wf = self.lead(), wf_cases()[0]
         self.assertEqual(compare.pairs(lead), [("plan", "single")])
         self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
         self.assertEqual(compare.pairs(lead, ("plan", "best2", "xcheck")),
@@ -820,14 +883,15 @@ class AccuracyArms(unittest.TestCase):
         from core import bots
         defs = bots.load_defs()
         leads = [c for c in compare.load() if "lead" in c]
-        self.assertEqual(len(leads), 6)
-        for c in leads:
+        checked = [c for c in leads if "checker" in c]
+        self.assertEqual((len(leads), len(checked)), (12, 6))  # the measured six carry a checker
+        for c in checked:
             self.assertEqual(set(c), {"id", "lead", "checker", "brief", "intake"})
             self.assertIn(c["checker"], defs)
             self.assertNotEqual(c["checker"], c["lead"])
 
     def test_a_bad_checker_is_refused(self):
-        good, wf = self.lead(), next(c for c in compare.load() if "workflow" in c)
+        good, wf = self.lead(), wf_cases()[0]
         bad = {"unknown checker": [dict(good, checker="nobody")],
                "checker is the lead": [dict(good, checker=good["lead"])],
                "checker without a lead": [dict(wf, checker="cos")]}

@@ -187,13 +187,34 @@ def arm_order(case, extra=(), run=1):
     return fixed + rest[k:] + rest[:k]
 
 
-def drive(post, first, limit=12):
-    """Send `first`, then the browser's next ticks while the run says next, at most `limit`. A middle
-    step's save card is approved as the owner would (the run goes on); the last step's card ends it.
+SETTLE_EVERY = 3.0  # seconds between looks at a run the server is driving
+SETTLE_MAX = 4 * 3600  # a run still running after this long is given up on
+
+
+def settle(get, chat, wf, every=SETTLE_EVERY, limit=SETTLE_MAX, sleep=time.sleep, now=time.monotonic):
+    """The run's view once the server stops driving it (done, paused, stopped). `get(chat)` reads
+    /api/workflow; a run still running after `limit` seconds comes back failed."""
+    start = now()
+    while wf.get("status") == "running":
+        if now() - start > limit:
+            return {**wf, "status": "failed", "why": "The run was still going after the eval's time limit."}
+        sleep(every)
+        got = get(chat)
+        if isinstance(got, dict) and got.get("name"):
+            wf = got
+    return wf
+
+
+def drive(post, first, limit=12, get=None):
+    """Send `first`, then follow the run while it says next, at most `limit` owner actions. The server
+    runs each next step itself: with `get(chat)` (the run's view, as the browser polls it) the eval
+    waits for that; without it, it sends the old browser tick. A middle step's save card is approved as
+    the owner would (the run goes on); the last step's card ends it.
     A step paused on an open question is answered with a generic go-ahead (AUTO_ANSWER): there is no
     real owner here to ask, and leaving it unanswered would stop the run with nothing to judge.
     `post(payload)` returns the turn's events. Returns {"chat", "status", "why", "ticks"}, plus the
     run's "step" and "total" when the server reports them."""
+    get = get or getattr(getattr(post, "__self__", None), "workflow", None)
     events, ticks, chat, status, why, at = post(first), 0, first.get("chat_id"), "failed", "", {}
     base = {k: v for k, v in first.items() if k not in ("messages", "workflow", "plan_ref")}
     while True:
@@ -203,6 +224,8 @@ def drive(post, first, limit=12):
             why = next((str(e["error"]) for e in events if e.get("error")), "The turn gave no workflow event.")
             status = "failed"
             break
+        if get is not None and wf.get("next"):  # the server drives the steps: wait until it stops
+            wf = settle(get, wf.get("chat") or chat, wf)
         chat, status, why = wf.get("chat") or chat, wf.get("status"), wf.get("why") or ""
         at = {k: wf[k] for k in ("step", "total") if k in wf}
         middle_card = (wf.get("phase") == "approve" and status == "paused"
@@ -473,6 +496,12 @@ class _Client:
         self.base = f"http://127.0.0.1:{port}"
         self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.op.open(f"{self.base}/?token={token}", timeout=30).read()
+
+    def workflow(self, chat):
+        """The thread's run as the browser polls it (/api/workflow), or {}."""
+        from urllib.parse import quote
+        with self.op.open(f"{self.base}/api/workflow?chat={quote(str(chat or ''))}", timeout=60) as r:
+            return json.loads(r.read() or b"{}")
 
     def post(self, payload):
         import urllib.request

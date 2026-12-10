@@ -284,6 +284,7 @@ class Turn(Base):
         self.assertEqual((os_ctx["canvas_token"], os_ctx["canvas_port"]), (tok, PORT))
         self.assertEqual(request({"cmd": "list-canvases", "params": {}}, token=os_ctx["canvas_token"])[0], 403)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_consulted_teammate_ctx_is_readonly(self):
         ctxs = []
         server.bots.set_active("research", True, self.root, "hq")

@@ -1255,6 +1255,7 @@ def _chat_workspace(rec):
 # after the lead. At most MAX_TEAMMATES extra runs per message, no chains.
 # --------------------------------------------------------------------------- #
 MAX_TEAMMATES = 2
+CHAT_CONSULTS = False  # bots never call teammates in from chat; workflow team steps still consult
 MAX_CONSULT_CHARS = 500  # a question a model wrote is bounded before it becomes a prompt
 _CONSULT_RE = re.compile(r"^[ \t>*_-]*CONSULT[*_ \t]+@([a-z][a-z0-9-]*)[*_ \t]*:[ \t]*(.+?)[ \t*_]*$",
                          re.M | re.I)
@@ -2012,13 +2013,6 @@ JOB_NOTES = {
 }
 # Claude Code allows osctl only as a plain command (claude_code.BASE_ALLOWED_TOOLS): anything wrapped
 # around it is refused, and a bot that gives up after that answers without the project's data.
-OSCTL_BASH_NOTE = ("## Running osctl\nRun each osctl command as its own Bash call, exactly "
-                   "`python3 -m dashboard.osctl <command> ...` from the folder you start in: no `cd`, no pipe "
-                   "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full.")
-AGENTS_NOTE = ("## Sub-agents\nFor a big job with independent parts (research 30 people, check several sites, "
-               "build and test separate pieces), start sub-agents with the Task tool so the parts run in "
-               "parallel. Each gets your tools and rules; give each a complete brief and merge what they "
-               "report. Small jobs: do them yourself.")
 SHELL_NOTE = (
     "## Shell ({level})\n"
     "The owner gave you a shell for this work, in your edit folders ({folders}): your shell tool, or "
@@ -2065,9 +2059,12 @@ def _job_notepad(job):
     return text + JOB_OFFER.format(names=", ".join(f"/{n}" for n in names))
 
 
-JOB_OFFER = ("\n\nTo suggest that the owner start a workflow ({names}; nothing else is one), end with one "
-             "line `START: /<workflow> <brief>`: the owner gets a Start button; nothing starts by itself. "
+JOB_OFFER = ("\n\nTo run a saved workflow ({names}; nothing else is one) when this job's work needs it, end "
+             "with one line `START: /<workflow> <brief, written to stand alone>`: it starts at once in a new "
+             "thread of #general and runs to its end on its own, in this job's mode (Auto saves its steps' "
+             "work without asking; Approval waits on the owner's cards; Report only saves nothing). "
              "You may instead end with a PLAN block (see Plans): it shows as a card the owner approves later.")
+JOB_MODE_LABELS = {"auto": "Auto", "approval": "Approval", "report": "Report only"}
 JOB_STOP = ("\n\n## When this loop stops\nStop condition (set when the job was made): {stop}\n"
             "When it holds, end your reply with one line `LOOP DONE: <why>`: the job turns itself off "
             "and the owner sees why. A quiet run (nothing new, nothing to do) is not the stop condition: "
@@ -2180,6 +2177,9 @@ def run_job(job, srv):
         h._handle_ask(body, viewer={"kind": "job", "job": job, "live": live})
     finally:
         _JOB_RUN["live"] = None
+    start = live.get("start")
+    if start and not live.get("stopped") and not halt.halted(ROOT):  # the run is the job's: its mode, its cap
+        start_workflow_run(srv, ws, start["name"], start["brief"], job)
     chat = live.get("chat")
     rec = chat_store.load(chat) if chat else None
     events = [ln[6:] for ln in h.wfile.getvalue().decode(errors="replace").splitlines()
@@ -2238,6 +2238,182 @@ def stop_job():
                 traceback.print_exc()
 
 
+# --- workflow runs on the server (dashboard/workflow_turns.py) ----------------------------------
+# Each step of a plan or workflow run is one turn through the normal ask path, on a handler with no
+# socket, as the owner: the browser only shows progress, so a run goes on with the tab closed. One
+# driver thread per thread id; it ends when the run stops running (done, paused on a card, a
+# question, a cap, a weak step, Stop). A run a scheduled job starts takes the job's mode.
+DRIVE_RUNS = True  # tests that fake the server never start a driver (see _can_drive)
+WF_BUSY_WAIT = 2.0  # seconds between looks while someone else's turn holds the thread
+WF_BUSY_MAX = 1800  # a thread busy this long pauses the run
+_WF_DRIVING = set()  # thread ids with a driver
+_WF_DRIVE_LOCK = threading.Lock()
+_WF_SESS = set()  # sessions of driven step turns in flight: Stop workflow and Stop everything close them
+WF_STUCK = "The next step could not start."
+WF_STILL_BUSY = "This thread stayed busy, so the next step did not start. Continue picks it up."
+WF_HALTED = "Stop everything is on. Resume, then Continue."
+
+
+def _can_drive(srv):
+    """A real server only: a test's fake handler has no server to run turns on."""
+    import socketserver
+    return DRIVE_RUNS and isinstance(srv, socketserver.BaseServer)
+
+
+def _drive_turn(srv, body, drive):
+    """One step turn as the owner on a handler with no socket; the turn's SSE events."""
+    h = Handler.__new__(Handler)
+    h.wfile = io.BytesIO()
+    h.client_address = ("workflow", 0)
+    h.server = srv
+    h.send_response = h.send_header = h.end_headers = lambda *a, **k: None
+    h._handle_ask({"context": "", **body}, viewer={**OWNER, "drive": drive})
+    out = []
+    for ln in h.wfile.getvalue().decode(errors="replace").splitlines():
+        if ln.startswith("data: {"):
+            try:
+                out.append(json.loads(ln[6:]))
+            except ValueError:
+                pass
+    return out
+
+
+def _said(events):
+    """What a turn that never ran said instead (a refusal line or an error)."""
+    text = "".join(e["delta"] for e in events if isinstance(e.get("delta"), str))
+    err = next((str(e["error"]) for e in events if e.get("error")), "")
+    return " ".join((err or text).split())[:300]
+
+
+def _busy(chat):
+    with _BUSY_LOCK:
+        return chat in _BUSY
+
+
+def drive_workflow(chat, srv):
+    """Run the thread's workflow on from here, in the background. False when a driver already runs
+    it, the chat is unknown, or `srv` is no real server."""
+    if not _can_drive(srv) or not isinstance(chat, str) or not chat:
+        return False
+    with _WF_DRIVE_LOCK:
+        if chat in _WF_DRIVING:
+            return False
+        _WF_DRIVING.add(chat)
+    threading.Thread(target=_drive_loop, args=(chat, srv), name="workflow-driver", daemon=True).start()
+    return True
+
+
+def _drive_loop(chat, srv):
+    waited, stuck = 0.0, 0
+    try:
+        while True:
+            with _WF_DRIVE_LOCK:  # a turn that sets the run running again kicks under this lock
+                run = workflows.get(ROOT, chat)
+                if run and run.get("status") == "running" and halt.halted(ROOT):
+                    workflows.save(ROOT, dict(run, status="paused", why=WF_HALTED))  # Continue once resumed
+                    run = None
+                if not run or run.get("status") != "running":
+                    _WF_DRIVING.discard(chat)
+                    return
+            if _busy(chat):  # the owner's own message, or a card answer, runs in the thread now
+                if waited >= WF_BUSY_MAX:
+                    workflows.save(ROOT, dict(run, status="paused", why=WF_STILL_BUSY))
+                    continue
+                time.sleep(WF_BUSY_WAIT)
+                waited += WF_BUSY_WAIT
+                continue
+            waited = 0.0
+            events = _drive_turn(srv, {"messages": [{"role": "user", "content": "Continue"}], "chat_id": chat,
+                                       "room_id": run.get("room"), "workflow": "next"}, {})
+            after = workflows.get(ROOT, chat)
+            if after and after.get("status") == "running" and after.get("updated") == run.get("updated"):
+                stuck += 1  # the turn never moved the run: a refusal, a busy thread, or an error
+                why = WF_STUCK if any("workflow_live" in e for e in events) else _said(events)
+                if why or stuck >= 3:
+                    workflows.save(ROOT, dict(after, status="paused", why=(why or WF_STUCK)))
+                else:
+                    time.sleep(WF_BUSY_WAIT)
+            else:
+                stuck = 0
+    except Exception:  # noqa: BLE001 - a driver never takes the server down; the run waits
+        traceback.print_exc()
+        run = workflows.get(ROOT, chat)
+        if run and run.get("status") == "running":
+            workflows.save(ROOT, dict(run, status="paused", why=WF_STUCK))
+    finally:
+        with _WF_DRIVE_LOCK:
+            _WF_DRIVING.discard(chat)
+
+
+def start_workflow_run(srv, ws, name, brief, job):
+    """A scheduled job's START line: `/name brief` runs in a new thread of the workspace's #general, in
+    the job's mode, driven to its end in the background. False when it cannot start here."""
+    if not _can_drive(srv):
+        return False
+
+    def go():
+        try:
+            events = _drive_turn(srv, {"messages": [{"role": "user", "content": f"/{name} {brief}".strip()}],
+                                       "room_id": f"{ws}/general"},
+                                 {"mode": jobs.mode_of(job), "job": job["id"]})
+            chat = next((e["chat_id"] for e in events if isinstance(e.get("chat_id"), str)), None)
+            if chat:
+                drive_workflow(chat, srv)
+        except Exception:  # noqa: BLE001 - the job's own run already ended; the thread shows how far it got
+            traceback.print_exc()
+    threading.Thread(target=go, name="workflow-start", daemon=True).start()
+    return True
+
+
+def stop_driven(chat=None):
+    """Close the driven step turns in flight: one thread's (Stop workflow), or all of them."""
+    for sess in list(_WF_SESS):
+        if chat is None or getattr(sess, "session_id", None) == chat:
+            try:
+                sess.close()
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+
+
+def _drive_session(chat_id, project_scope, linked):
+    """The session of one driven step turn: the thread reopened from its record (the owner's open
+    session on it closes first: the record is the one copy), or a fresh one for a run's first turn."""
+    if chat_id:
+        with _SLOTS_LOCK:
+            _release_elsewhere(chat_id, "workflow")
+    rec = chat_store.load(chat_id) if chat_id else None
+    return _reopen(rec, project_scope, linked) if rec else new_chat_session()
+
+
+class _KeepGoing:
+    """A workflow turn's stream: a closed tab never stops the step (the run goes on without it);
+    writes after the reader left are dropped. Stop ends a step, never a closed connection."""
+
+    def __init__(self, f):
+        self.f, self.gone = f, False
+
+    def write(self, data):
+        if not self.gone:
+            try:
+                return self.f.write(data)
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                self.gone = True
+        return len(data)
+
+    def flush(self):
+        if not self.gone:
+            try:
+                self.f.flush()
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                self.gone = True
+
+    def __getattr__(self, name):  # closed, close, getvalue: the stream's own (socketserver.finish reads them)
+        return getattr(self.f, name)
+
+
+_STOP_ASKED = set()  # owner threads whose turn the owner stopped (chat-stop): a workflow step there pauses
+
+
 def stop_everything(by="owner"):
     """The owner's kill switch (core/halt.py). Deterministic: sets the stop flag first (no new
     turn or job starts), revokes every turn token (a tool call on its way is refused at its relay),
@@ -2258,6 +2434,7 @@ def stop_everything(by="owner"):
     with _SLOTS_LOCK:
         sessions += [slot[0] for slot in _PERSON_CHATS.values()]
     sessions += [v for v in list(_EXTRA.values()) if v is not None]
+    sessions += list(_WF_SESS)
     for sess in sessions:
         try:
             sess.close()
@@ -3819,6 +3996,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._local_request() or DEPLOYMENT == "server":
                 return self._send(403, {"error": "add CLI agents on the machine running Leo Bot"})
             engine_config.upsert_acp(body, ROOT)
+        elif path == "/api/engines/search":  # the search key for engines with no search of their own
+            engine_config.set_search(body.get("provider"), body.get("key"), ROOT)
+        elif path == "/api/engines/cli-models":  # a CLI engine's fast and strong models
+            engine_config.set_cli_models(str(body.get("id") or ""), body.get("fast"), body.get("strong"), ROOT)
         elif path == "/api/engines/acp/remove":
             engine_config.remove_acp(str(body.get("id") or ""), ROOT)
         elif path == "/api/engines/choice":
@@ -4370,15 +4551,21 @@ class Handler(BaseHTTPRequestHandler):
             body, wf_ctx = got
             if wf_ctx:
                 viewer = {**viewer, "workflow": wf_ctx}
+                self.wfile = _KeepGoing(self.wfile)  # a closed tab never stops a step
         chat_id = body.get("chat_id") if isinstance(body.get("chat_id"), str) else None
         if not _mark_busy(chat_id):
             workflow_turns.release(viewer.get("workflow"))  # an Approve that never ran stays open
             return self._send(409, {"error": BUSY_MSG})
+        if viewer.get("drive") is not None:
+            viewer = {**viewer, "drive_sess": []}  # _ask_turn puts the driven turn's session here
         try:
             return self._ask_turn(body, viewer)
         finally:
             _unmark_busy(chat_id)
             workflow_turns.release(viewer.get("workflow"))  # refused or failed before its step began
+            for s_ in viewer.get("drive_sess") or ():
+                _WF_SESS.discard(s_)
+                s_.close()
 
     def _plan_post(self, path, body):
         """Reject or Save as template on a plan card: owner only (an invited person never reaches here)."""
@@ -4467,6 +4654,17 @@ class Handler(BaseHTTPRequestHandler):
         live = viewer.setdefault("live", {}) if job else {}
         job_cap = (job["id"], job["cap"]) if job and job.get("cap") else None  # a cap is optional
         job_mode = jobs.mode_of(job) if job else None
+        # A step of a run a scheduled job started: the job's mode, its cap and its write rules hold,
+        # whoever sent the turn (the server's driver, or the owner's Continue). A card's answer is
+        # the owner's own turn.
+        wf_step = viewer.get("workflow") if (viewer.get("workflow") or {}).get("kind") not in (None, "turn") else None
+        run_mode = workflows.mode_of(wf_step["run"]) if wf_step else None
+        run_job_id = str(wf_step["run"].get("job") or "") if run_mode else ""
+        if run_mode and not job:
+            job_mode = run_mode
+            run_job = jobs.get(ROOT, run_job_id) if run_job_id else None
+            if run_job and run_job.get("cap"):
+                job_cap = (run_job["id"], run_job["cap"])
         # A job run or a workflow step holds every send for its own click, even on a grant that
         # sends without asking: approving a loop or a plan never approves what is inside it.
         hold_sends = bool(job) or bool(viewer.get("workflow"))
@@ -4488,8 +4686,19 @@ class Handler(BaseHTTPRequestHandler):
             live["sess"] = sess
         elif person:
             sess = person_chat_session(person["id"], project_scope, chat_id, new=not chat_id, linked=linked)
+        elif viewer.get("drive") is not None:  # a step the server runs: its own session, never the owner's open one
+            sess = _drive_session(chat_id, project_scope, linked)
+            _WF_SESS.add(sess)
+            viewer["drive_sess"].append(sess)
         else:
             sess = get_chat_session(project_scope, chat_id, new=not chat_id, linked=linked)
+        if chat_id:
+            _STOP_ASKED.discard(chat_id)  # a Stop pressed before this turn began is not this turn's
+        # A job-started run's step: osctl runs the job's mode (Approval and Report only save nothing).
+        mode_before = (getattr(sess, "readonly", False), getattr(sess, "job_id", None), getattr(sess, "job_mode", None))
+        if run_mode and not job:
+            sess.readonly = run_mode != "auto"
+            sess.job_id, sess.job_mode = run_job_id or "workflow", run_mode
         card_bot = None
         held_ran = []
         if chat_id:
@@ -4528,6 +4737,8 @@ class Handler(BaseHTTPRequestHandler):
         # app actions or card.
         wf_advice = workflow_turns.advisory(wf_ctx)
         wf_solo = workflow_turns.solo(wf_ctx)  # a step with consults: the workflow asks, not the bot
+        patch_failed = False  # a second try's fixes that did not fit its first reply (workflow_turns.patched)
+        patch_used = False  # a second try's fixes went into its first reply
         wf_team = workflow_turns.team(wf_ctx)  # a team stage: the bot picks its consultants
         # The sender's own Mac when it is connected (apps stay on the server).
         sender = person["id"] if person else "owner"
@@ -4555,7 +4766,7 @@ class Handler(BaseHTTPRequestHandler):
             # The bot's permission level (Settings, Bots): "edits" and "full" change files on any
             # private turn; only the owner's own turns ever get more than "ask".
             level = "ask" if shared or person else engine_config.access(ws, bot_id, ROOT)
-            may_edit = False if not edit_ok or wf_advice else (job_mode == "auto" if job
+            may_edit = False if not edit_ok or wf_advice else (job_mode == "auto" if job or run_mode
                                                   else routed or level != "ask"
                                                   or _may_edit(explicit, room, user_msg, team, sess))
             # A bot's granted apps are on every private turn its engine can carry them: the bot
@@ -4572,7 +4783,7 @@ class Handler(BaseHTTPRequestHandler):
                           else engine_registry.pick(ROOT, ws, bot_id, invited=bool(person), shared=shared))
             except EngineRefused as e:
                 return str(e)
-            if job and not engine_registry.metered(engine):
+            if (job or run_mode) and not engine_registry.metered(engine):
                 return JOB_UNMETERED.format(label=engine.label, bot=bot_id)
             sess.engine = engine
             locked = shared or engine.kind == "runner"
@@ -4622,8 +4833,13 @@ class Handler(BaseHTTPRequestHandler):
             if plan_asked and route_[0] == route[0]:  # /plan: drafting the plan is the hard part
                 model, reason = chat_session.ESCALATED_MODEL, "plan"
             # A workflow's check turn reads one reply and answers one line: the fast tier.
-            if wf_ctx and wf_ctx.get("kind") == "check" and route_[0] == route[0]:
+            if wf_ctx and wf_ctx.get("kind") in ("check", "advise") and route_[0] == route[0]:
                 model, reason = chat_session.CHAT_MODEL, "check-turn"
+            # Every other turn of a run (steps, consults, card answers), skill tag or not: the strong
+            # tier. Steps need it (fast steps lost 5 of 6 A/B cases), and the run is one session, so
+            # one fast turn makes the next strong one write the whole thread to the cache again.
+            elif wf_ctx and route_[0] == route[0]:
+                model, reason = chat_session.ESCALATED_MODEL, "run-turn"
             # The owner pinned this bot's model (Team, Details; Settings, Bots): no tiering.
             pinned = engine_config.model(ws, bot_id, ROOT)
             if pinned:
@@ -4702,8 +4918,7 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = "\n\n".join(x for x in (workspace, API_NOTE) if x)
             elif engine.full_disk:
                 workspace = "\n\n".join(x for x in (workspace, CLI_NOTE) if x)
-            if not locked and engine.id == chat_session.ClaudeCodeEngine.id:
-                workspace = "\n\n".join(x for x in (workspace, OSCTL_BASH_NOTE, AGENTS_NOTE) if x)
+            # The osctl and sub-agent notes ride in the engine's system prompt (engines/base.py).
             if getattr(sess, "shell", False):
                 lvl, rv = SHELL_LEVELS.get(sess.level, SHELL_LEVELS["full"])
                 workspace = "\n\n".join(x for x in (workspace, SHELL_NOTE.format(
@@ -4730,7 +4945,7 @@ class Handler(BaseHTTPRequestHandler):
                           or bool(provenance.pending(ROOT, ws))
                           or bool(job and jobs.notes_outside(jobs.get(ROOT, job["id"]) or job)),
                           who={"ws": ws, "chat": chat_id,
-                               "person": (person or {}).get("id"), "job": (job or {}).get("id")})
+                               "person": (person or {}).get("id"), "job": (job or {}).get("id") or run_job_id or None})
         if wf_ctx and wf_ctx.get("outside"):  # a plan drafted after outside content: its run carries it
             turn.saw_outside()
         files_scan = provenance.scan(ROOT, ws)  # what this request changes is labeled if it is tainted
@@ -5007,7 +5222,7 @@ class Handler(BaseHTTPRequestHandler):
                 emit({"error": str(e)})
                 msg.setdefault("notices", []).append(f"Run failed: {str(e)[:300]}")  # kept on reload
                 raise _RunFailed from None
-            if job and not engine_registry.metered(c.engine):  # its spend would escape the job's cap
+            if (job or run_mode) and not engine_registry.metered(c.engine):  # its spend would escape the job's cap
                 why = JOB_MATE_UNMETERED.format(bot=b2, label=c.engine.label)
                 emit({"error": why})
                 msg.setdefault("notices", []).append(f"Run failed: {why[:300]}")
@@ -5035,11 +5250,9 @@ class Handler(BaseHTTPRequestHandler):
                                       projects, project_slug or None, shared=shared, helper=helper,
                                       workflow_note=workflow_turns.teammate_note(wf_ctx, msgs[0]["content"])
                                       if wf_team else "",
-                                      folders_block="\n\n".join(x for x in (
-                                          linked_workspace_prompt(project_slug, c_rows),
-                                          OSCTL_BASH_NOTE if not locked and c.engine.id == chat_session.ClaudeCodeEngine.id
-                                          else "") if x))
-            slot = person["id"] if person else ("job" if job else f"sess-{next(_EXTRA_SEQ)}")
+                                      folders_block=linked_workspace_prompt(project_slug, c_rows))
+            slot = person["id"] if person else ("job" if job else
+                                                 f"{'wf' if viewer.get('drive') is not None else 'sess'}-{next(_EXTRA_SEQ)}")
             _EXTRA[slot] = c
             c_kw = {"read_dirs": c_read, "edit_dirs": ()}
             if locked or c.engine.full_disk:  # its own read-only token, revoked when it answers
@@ -5052,7 +5265,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 if isinstance(getattr(c, "session_id", None), str):
                     skill_loads.clear(ROOT, c.session_id)  # a consult's own loads never carry over
-                if slot.startswith("sess-"):
+                if slot.startswith(("sess-", "wf-")):
                     _EXTRA.pop(slot, None)  # one key per owner turn: never left behind
                 else:
                     _EXTRA[slot] = None
@@ -5154,10 +5367,10 @@ class Handler(BaseHTTPRequestHandler):
             lead_text, lead_reacts = _extract_reacts(lead_text)  # a teammate never sees the marker
             reacts.extend((bot_id, e) for e in lead_reacts)
             lead_text, asks = _extract_consults(lead_text, team)
-            if wf_solo:
-                asks = []
-            elif wf_team:
+            if wf_team:
                 asks = workflow_turns.team_asks(wf_ctx, asks, members)
+            elif wf_ctx or not CHAT_CONSULTS:  # no councils: a task stays with its owner, who tags teammates in a thread
+                asks = []
             lead_text, finds = helpers.extract(lead_text)
             if wf_ctx:  # a workflow step decides its own phases: the lines go, nothing runs
                 finds = []
@@ -5166,6 +5379,10 @@ class Handler(BaseHTTPRequestHandler):
                 if asks:  # one message never spends on both: the lookups win
                     notice(CONSULTS_DROPPED)
                 asks = finds
+            if wf_ctx:  # a second try that sends only its fixes: the step's whole output, fixes put in
+                sent = lead_text
+                lead_text, patch_failed = workflow_turns.patched(wf_ctx, (saved_rec or {}).get("messages"), lead_text)
+                patch_used = lead_text != sent
             named_handoff = _names_other(lead_text, team, bot_id)
             lead_text, handoff = _extract_handoff(lead_text, team, speaker=bot_id, members=members)
             if wf_solo or wf_advice:  # the workflow decides who goes next, not this turn's bot
@@ -5279,6 +5496,8 @@ class Handler(BaseHTTPRequestHandler):
                 named = _names_other(text4, team, target)
                 text4, nxt = _extract_handoff(text4, team, speaker=target, members=members)
                 text4, h_asks = _extract_consults(text4, team)
+                if not CHAT_CONSULTS:  # no councils: a handed-off bot does the work itself
+                    h_asks = []
                 text4 = helpers.extract(text4)[0]  # a hop looks nothing up: the lines go
                 if text4 != m4["content"]:
                     m4["content"] = text4
@@ -5374,6 +5593,20 @@ class Handler(BaseHTTPRequestHandler):
                     if asked and asked[0] != i:
                         dropped.append(asked[0])
                     asked = (i, summary, writers.get(i, may_write))
+            # A workflow step's save waits for its check: the line is held, and a PASS raises the card.
+            if asked and asked[2] and workflow_turns.holds_card(wf_ctx):
+                wf_out["held"] = asked[1]
+                asked = None
+            held_card = workflow_turns.held_card(wf_ctx, [(m.get("bot"), m.get("content") or "") for m in msgs])
+            if held_card and isinstance(getattr(sess, "session_id", None), str):
+                i = len(msgs) - 1
+                rec = approvals.add(ROOT, ws=ws, room=(room or {}).get("id"), chat=sess.session_id,
+                                    bot=held_card[0], summary=held_card[1])
+                msgs[i]["approval"] = rec["id"]
+                wf_out["card"] = True
+                emit({"approval": rec, "msg": i})
+                if job:
+                    live["status"] = "waiting"
             # A chat-only turn's stray marker gets no buttons; a Report only job saves nothing.
             if (asked and asked[2] and job_mode != "report" and not wf_advice
                     and isinstance(getattr(sess, "session_id", None), str)):
@@ -5465,8 +5698,9 @@ class Handler(BaseHTTPRequestHandler):
                     emit({"clean": clean, "msg": i})
                     if m["bot"] == job["bot"] and not m.get("asked_by") and loop_done is None:
                         loop_done = why or "its stop condition holds"
-            # A loop never starts a workflow, and an owner's lead offers a saved one before planning
-            # (workflow_turns.OFFER_RULE): either gets a Start button, never a run.
+            # A loop's START line starts that workflow in #general, in the job's mode (run_job starts it
+            # once this turn is saved); where #general is shared it is only offered. An owner's lead
+            # offers a saved one before planning (workflow_turns.OFFER_RULE): a Start button, never a run.
             if job or (plan_turn and not planned):
                 offer = None
                 for i, m in enumerate(msgs):
@@ -5482,7 +5716,13 @@ class Handler(BaseHTTPRequestHandler):
                     wf = workflows.load(name)
                     bad = ([f"no workflow /{name}"] if not wf else workflows.problems(wf, team))
                     if bad:
-                        note = f"Could not offer /{name}: {bad[0]}"
+                        note = f"Could not {'start' if job else 'offer'} /{name}: {bad[0]}"
+                        msgs[i].setdefault("notices", []).append(note)
+                        emit({"notice": note, "msg": i})
+                    elif job and not _shared_room(ws, rooms.get_room(f"{ws}/general", team, ROOT)):
+                        live["start"] = {"name": wf.name, "brief": brief[:workflow_turns.BRIEF_MAX]}
+                        note = (f"Started /{wf.name} in #general in this loop's mode "
+                                f"({JOB_MODE_LABELS.get(job_mode, job_mode)}): it runs to its end on its own.")
                         msgs[i].setdefault("notices", []).append(note)
                         emit({"notice": note, "msg": i})
                     else:
@@ -5509,6 +5749,8 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if wf_advice:
                 sess.readonly = readonly_before
+            if run_mode and not job:  # the owner's open session goes back to its own rights
+                sess.readonly, sess.job_id, sess.job_mode = mode_before
             if job and cap_hit and live.get("status") == "done":
                 live["status"] = "capped"
             if job and loop_done is not None:
@@ -5619,8 +5861,10 @@ class Handler(BaseHTTPRequestHandler):
                     ev = workflow_turns.finish(wf_ctx, {
                         "chat": getattr(sess, "session_id", None),
                         "cost": sum(m.get("cost") or 0 for m in msgs),
-                        "card": wf_out["card"], "answer": body.get("approval"),
-                        "stopped": wf_out["stopped"] or bool(live.get("stopped")) or halt.halted(ROOT),
+                        "card": wf_out["card"], "answer": body.get("approval"), "held": wf_out.get("held"),
+                        "patch_failed": patch_failed, "patched": patch_used,
+                        "stopped": (wf_out["stopped"] or bool(live.get("stopped")) or halt.halted(ROOT)
+                                    or getattr(sess, "session_id", None) in _STOP_ASKED),
                         "failed": wf_out["failed"] or any(str(n).startswith("Run failed")
                                                           for m in msgs for n in m.get("notices") or ()),
                         "replies": [(m.get("bot"), m.get("content") or "") for m in msgs],
@@ -5630,6 +5874,9 @@ class Handler(BaseHTTPRequestHandler):
                     ev = None
                 if ev:
                     _quiet(emit, ev)
+                    if (ev.get("workflow") or {}).get("next") and not halt.halted(ROOT):
+                        drive_workflow(ev["workflow"].get("chat"), getattr(self, "server", None))
+                _STOP_ASKED.discard(getattr(sess, "session_id", None))
             try:
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
@@ -5904,7 +6151,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, _chain_view(ws))
             if path == "/api/workflow":  # the open thread's workflow run, or {}
                 chat = (parse_qs(urlparse(self.path).query).get("chat") or [""])[0]
-                return self._send(200, workflow_turns.current(ROOT, chat))
+                return self._send(200, workflow_turns.current(ROOT, chat, busy=_busy(chat)))
             if path in ("/api/approvals", "/api/costs", "/api/memory"):
                 qs = parse_qs(urlparse(self.path).query)
                 ws, record = _resolve_workspace((qs.get("ws") or [None])[0], db.tree())
@@ -6577,6 +6824,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._team_change_post(path, body)
             if path == "/api/workflow/stop":  # the run ends where it is; the thread stays
                 got = workflow_turns.stop(ROOT, body.get("chat") if isinstance(body.get("chat"), str) else "")
+                if got:
+                    stop_driven(body["chat"])  # a step the server runs ends now
                 return self._send(200, got) if got else self._send(404, {"error": "no workflow in this thread"})
             if path == "/api/chat-stop":
                 if "ws" in body or "bot" in body:
@@ -6590,6 +6839,8 @@ class Handler(BaseHTTPRequestHandler):
                 # stops consuming tokens) but KEEP the session so the next
                 # message resumes the same context. Unlike chat-reset.
                 if _CHAT is not None:
+                    if isinstance(getattr(_CHAT, "session_id", None), str):
+                        _STOP_ASKED.add(_CHAT.session_id)  # a workflow step there pauses, not goes on
                     _CHAT.close()
                 for extra in _owner_extras():
                     extra.close()
@@ -6723,6 +6974,11 @@ def main():
     # No bot-mode browser child starts until the startup close (below) has finished: held before
     # anything that can reach POOL.get (jobs, the sweeper, requests) runs.
     browser_upstream.POOL.hold_starts()
+    # A run left running had its step cut off: it waits for the owner's Continue.
+    try:
+        workflows.recover(ROOT)
+    except OSError:
+        traceback.print_exc()
     # Scheduled jobs and the daily HQ digest (core/jobs.py): one job turn at a time.
     job_runner.Runner(ROOT, run_turn=lambda job: run_job(job, srv), stop_turn=stop_job,
                       threads=chat_store.records, post=chat_store.post_note,

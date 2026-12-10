@@ -7,7 +7,9 @@
  "acp_agents": [{id, name, command, args}],
  "terminal": "shell" | "claude" | "codex",
  "access": {"slug/bot" | "*/bot": "ask" | "edits" | "approve" | "full"},   a bot's permission level (ACCESS)
- "models": {"slug/bot" | "*/bot": "fast" | "strong"}}   a bot's model (MODELS; unset is auto)
+ "models": {"slug/bot" | "*/bot": "fast" | "strong"},   a bot's model (MODELS; unset is auto)
+ "cli_models": {"codex": {"fast", "strong"}},   a CLI engine's two models ("" is its login's default)
+ "search": {"provider": "tavily" | "brave", "key"}}   web search for engines with none of their own
 
 "*/bot" is the bot's default for every workspace; "slug/bot" overrides it in one workspace.
 
@@ -99,10 +101,75 @@ def load(root=ROOT):
     raw = data.get("models") if isinstance(data.get("models"), dict) else {}
     data["models"] = {k: v for k, v in raw.items() if isinstance(k, str)
                       and (v in MODELS or (v == "auto" and not _every(k)))}
+    raw = data.get("cli_models") if isinstance(data.get("cli_models"), dict) else {}
+    data["cli_models"] = {e: {t: m[t] for t in ("fast", "strong") if _model_name_ok(m.get(t))}
+                          for e, m in raw.items() if e in CLI_MODEL_ENGINES and isinstance(m, dict)}
+    raw = data.get("search") if isinstance(data.get("search"), dict) else {}
+    data["search"] = ({"provider": raw["provider"], "key": raw["key"]}
+                      if raw.get("provider") in SEARCH_PROVIDERS and isinstance(raw.get("key"), str) and raw["key"]
+                      else {})
     for key in ("default", "people", "terminal"):
         if not isinstance(data.get(key), str):
             data.pop(key, None)
     return data
+
+
+# CLI engines whose fast and strong models the owner names (an API key names its own per provider).
+CLI_MODEL_ENGINES = ("codex",)
+_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
+
+
+def _model_name_ok(name):
+    return isinstance(name, str) and bool(_MODEL_RE.match(name))
+
+
+def set_cli_models(engine_id, fast, strong, root=ROOT):
+    """A CLI engine's fast and strong models; "" leaves that one to its login's default."""
+    if engine_id not in CLI_MODEL_ENGINES:
+        raise ValueError("unknown engine")
+    picked = {}
+    for tier, name in (("fast", fast), ("strong", strong)):
+        name = str(name or "").strip()
+        if name and not _model_name_ok(name):
+            raise ValueError(f"{tier} model: letters, digits and . _ : / - only")
+        if name:
+            picked[tier] = name
+    data = load(root)
+    if picked:
+        data["cli_models"][engine_id] = picked
+    else:
+        data["cli_models"].pop(engine_id, None)
+    save(data, root)
+
+
+SEARCH_PROVIDERS = ("tavily", "brave")
+
+
+def set_search(provider, key, root=ROOT):
+    """The search key engines without their own search use. No provider clears it; an empty key
+    keeps the saved one (the screen never shows it)."""
+    provider, key = str(provider or ""), str(key or "").strip()
+    data = load(root)
+    if not provider:
+        data["search"] = {}
+    elif provider not in SEARCH_PROVIDERS:
+        raise ValueError(f"search: one of {', '.join(SEARCH_PROVIDERS)}")
+    else:
+        key = key or (data["search"].get("key") if data["search"].get("provider") == provider else "")
+        if not key or len(key) > 300 or any(ch.isspace() for ch in key):
+            raise ValueError("search: a key is required")
+        data["search"] = {"provider": provider, "key": key}
+    save(data, root)
+
+
+def search(root=ROOT):
+    """{"provider", "key"} the owner added, or {}."""
+    return dict(load(root)["search"])
+
+
+def cli_models(engine_id, root=ROOT):
+    """{"fast", "strong"} the owner named for a CLI engine, each possibly missing."""
+    return dict(load(root)["cli_models"].get(engine_id) or {})
 
 
 def _every(key):
@@ -321,7 +388,9 @@ def public(root=ROOT):
                      "key_hint": key[-4:] if key else "", "no_key": not key})
     return {"providers": rows, "default": data.get("default") or "", "people": data.get("people") or "",
             "workspaces": data["workspaces"], "bots": data["bots"], "access": data["access"],
-            "models": data["models"],
+            "models": data["models"], "cli_models": data["cli_models"],
+            "search": ({"provider": data["search"]["provider"], "key_hint": data["search"]["key"][-4:]}
+                       if data["search"] else {}),
             "terminal": data.get("terminal") or "shell", "acp_agents": data["acp_agents"],
             "acp_presets": ACP_PRESETS,
             "presets": {k: {f: v.get(f) for f in ("name", "format", "base_url", "models", "no_key")}

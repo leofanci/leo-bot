@@ -23,12 +23,14 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from dashboard import shell_rules
-from dashboard.engines import prices
-from dashboard.engines.base import TURN_ENV, Engine, SessionLost, drain, gate_vars, stop_child, turn_vars
-from dashboard.engines.claude_code import (
+from dashboard.engines import config, prices
+from dashboard.engines.base import (AGENTS_NOTE, TURN_ENV, Engine, SessionLost, drain, gate_vars, stop_child,
+                                    system_prompt, turn_vars)
+from dashboard.engines.claude_code import (CHAT_MODEL, ESCALATED_MODEL,
     APPS_MCP_PATH, APPS_TOKEN_ENV, APPS_USED_ENV, BROWSER_MCP_PATH, BROWSER_TOKEN_ENV, ENGINE_ENV, HOOK_COMMAND,
     OS_MCP_PATH, OS_TOKEN_ENV, RUNNER_TOKEN_ENV,
 )
@@ -39,6 +41,7 @@ _INSTRUCTIONS_FILE = Path(__file__).with_name("codex_instructions.md")
 # Bump when changing the base role: resumed Codex sessions retain their old instructions.
 _INSTRUCTIONS_VERSION = 1
 OS_TOOL_TIMEOUT = 600  # seconds; matches os_relay.TIMEOUT
+COMPLETE_TIMEOUT = 300  # one tool-free call
 _OFF = ("features.shell_tool=false", "features.apps=false", "features.multi_agent=false",
         "features.image_generation=false", "features.goals=false")
 
@@ -82,14 +85,32 @@ class CodexEngine(Engine):
     shared_safe = False
     full_disk = True
     own_sandbox = True  # a shell level runs in Codex's sandbox: Leo Bot's gate does not rewrite commands
-    supports = frozenset({"shell", "review", "apps", "browser"})
+    supports = frozenset({"shell", "review", "apps", "browser", "complete", "subagents"})
     reports_tokens = True  # turn.completed carries usage; the login's model is priced as UNKNOWN
 
-    def __init__(self, codex_bin="codex"):
+    def __init__(self, codex_bin="codex", root=None):
         self.codex_bin = codex_bin
+        self.root = root
 
     def resolve_model(self, model):
-        return None if model in ("haiku", "sonnet", None) else model  # the login's own default
+        """The server's quick tier (haiku) is the fast model the owner named for Codex, its real-work
+        tier (sonnet) the strong one; one not named is the login's own default (None)."""
+        if model not in (CHAT_MODEL, ESCALATED_MODEL, None):
+            return model
+        named = config.cli_models(self.id, *([self.root] if self.root else []))
+        if model == ESCALATED_MODEL:
+            return named.get("strong") or named.get("fast") or None
+        return named.get("fast") or named.get("strong") or None
+
+    def known_models(self):
+        """Model names this Mac's Codex login lists (its own cache), for the Settings field."""
+        try:
+            data = json.loads((Path.home() / ".codex" / "models_cache.json").read_text())
+        except (OSError, ValueError):
+            return []
+        rows = data.get("models") if isinstance(data, dict) else data
+        names = [r.get("slug") or r.get("id") for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        return [n for n in names if config._model_name_ok(n)][:40]
 
     def is_fresh(self, session):
         state = session.engine_state.get(self.id) or {}
@@ -135,7 +156,9 @@ class CodexEngine(Engine):
                 "-c", f"model_instructions_file={_toml(str(_INSTRUCTIONS_FILE))}",
                 "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
                 "-c", "skills.bundled.enabled=false",
-                "-c", f"developer_instructions={_toml(session.rail)}"]
+                # Its own sub-agents (spawn_agent): same sandbox, tools and Leo Bot relays as the turn.
+                "-c", "features.multi_agent_v2=true",
+                "-c", f"developer_instructions={_toml(system_prompt(session.rail, policy, (AGENTS_NOTE,)))}"]
         for off in _OFF:
             if not (dirs and off == "features.shell_tool=false"):
                 cmd += ["-c", off]
@@ -233,6 +256,54 @@ class CodexEngine(Engine):
             except OSError:
                 pass
             session._proc = None
+
+    # ---- one-shot calls (workflow checks, the contradiction judge, memory tidy-up) ---- #
+    def complete(self, prompt, stdin_text, model):
+        return self.complete_metered(prompt, stdin_text, model)["text"]
+
+    def complete_metered(self, prompt, stdin_text, model):
+        """One Codex call with no tools: no shell, web, apps or MCP, a read-only sandbox, an
+        empty folder, nothing saved. `prompt` replaces Codex's own base instructions, and the
+        input is untrusted text, so nothing in it can run anything."""
+        with tempfile.TemporaryDirectory(prefix="leobot-codex-") as tmp:
+            role = Path(tmp) / "role.md"
+            role.write_text(prompt)
+            cmd = [self.codex_bin, "exec", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules",
+                   "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"',
+                   "-c", 'web_search="disabled"', "-c", f"model_instructions_file={_toml(str(role))}",
+                   "-c", "project_doc_max_bytes=0", "-c", "skills.include_instructions=false",
+                   "-c", "skills.bundled.enabled=false"]
+            for off in _OFF:
+                cmd += ["-c", off]
+            picked = self.resolve_model(model)
+            if picked:
+                cmd += ["-m", picked]
+            env = {k: v for k, v in os.environ.items()
+                   if k not in (*TURN_ENV, OS_TOKEN_ENV, APPS_TOKEN_ENV, BROWSER_TOKEN_ENV, RUNNER_TOKEN_ENV)}
+            try:
+                proc = subprocess.run(cmd, input=stdin_text or "Begin.", capture_output=True, text=True,
+                                      cwd=tmp, env=env, timeout=COMPLETE_TIMEOUT)
+            except FileNotFoundError:
+                raise RuntimeError("Codex is not installed on this machine.") from None
+            except subprocess.TimeoutExpired:
+                raise RuntimeError("Codex took too long.") from None
+        text, done, errors = [], None, []
+        for line in proc.stdout.splitlines():
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            for kind, payload in parse_event(obj) if isinstance(obj, dict) else ():
+                if kind == "delta":
+                    text.append(payload)
+                elif kind == "done":
+                    done = payload
+                elif kind == "error":
+                    errors.append(payload)
+        if proc.returncode != 0 or errors or done is None:
+            raise RuntimeError(errors[-1] if errors else (proc.stderr.strip()[:300] or "Codex failed"))
+        return {"text": "".join(text).strip(), "model": picked or "codex", "usage": done["usage"],
+                "cost": None, "truncated": False}
 
     def status(self):
         path = shutil.which(self.codex_bin)

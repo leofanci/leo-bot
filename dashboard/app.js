@@ -3359,7 +3359,10 @@ async function renderEngines(tab = "engines"){
     const apiOnly = usable.filter(e => e.kind === "api");
     const rows = (d.engines || []).map(e => {
       const p = (d.providers || []).find(x => `api:${x.id}` === e.id);
-      const models = p ? `<span class="eng-chip">fast · ${esc(p.models?.fast || "-")}</span><span class="eng-chip">strong · ${esc(p.models?.strong || "-")}</span>` : "";
+      const cli = d.cli_models?.[e.id] || {};
+      const named = e.model_names ? { fast: cli.fast || "login default", strong: cli.strong || "login default" } : null;
+      const tiers = p ? { fast: p.models?.fast || "-", strong: p.models?.strong || "-" } : named;
+      const models = tiers ? `<span class="eng-chip">fast · ${esc(tiers.fast)}</span><span class="eng-chip">strong · ${esc(tiers.strong)}</span>` : "";
       const note = (e.folder_edit === false ? (e.shell
           ? `<span class="eng-chip warm" title="Bots on this engine change files in linked folders only on Approve for me or Full access, through its own sandbox and shell (Settings, Bots).">Edits linked folders on Approve for me or Full access</span>`
           : `<span class="eng-chip warm" title="Bots on this engine can read your linked folders but never change files in them. Leo Bot can't enforce its never-touch list (git, editor and secret files) on this engine's own tools.">Can read linked folders, can't edit them</span>`) : "")
@@ -3370,14 +3373,21 @@ async function renderEngines(tab = "engines"){
           ${models || note ? `<div class="eng-chips">${models}${note}</div>` : ""}</div>
         <div class="eng-actions"><button class="btn sm" data-test="${esc(e.id)}">Test</button>
           ${p ? `<button class="btn sm" data-edit="${esc(p.id)}">Edit</button><button class="btn sm ghost" data-remove="${esc(p.id)}">Remove</button>` : ""}
-          ${e.acp ? `<button class="btn sm ghost" data-remove-acp="${esc(e.id.slice(4))}">Remove</button>` : ""}</div></div>`;
+          ${e.acp ? `<button class="btn sm ghost" data-remove-acp="${esc(e.id.slice(4))}">Remove</button>` : ""}
+          ${named ? `<button class="btn sm" data-edit-cli="${esc(e.id)}">Models</button>` : ""}</div></div>
+        ${named && adding === "cli:" + e.id ? `<form class="integ-key eng-cli-form" data-cli="${esc(e.id)}">
+          <datalist id="cli-models-${esc(e.id)}">${e.model_names.map(m => `<option value="${esc(m)}">`).join("")}</datalist>
+          <input name="fast" list="cli-models-${esc(e.id)}" placeholder="Fast model" aria-label="Fast model" value="${esc(cli.fast || "")}">
+          <input name="strong" list="cli-models-${esc(e.id)}" placeholder="Strong model" aria-label="Strong model" value="${esc(cli.strong || "")}">
+          <button class="btn sm primary" type="submit">Save</button><button class="btn sm ghost" type="button" data-cancel>Cancel</button>
+          <small class="eng-hint">${esc(e.label)}'s models for Fast and Strong. Leave one empty to use your login's default.</small></form>` : ""}`;
     }).join("");
     const presets = Object.entries(d.presets || {}).filter(([k]) => !(d.providers || []).some(x => x.id === k));
     if (tab === "engines" && d.deployment === "server") drawRunners($("#eng-runners"), stillOn);
     const acpMine = (d.acp_agents || []).map(a => a.id);
     const acpAdd = d.deployment === "server" ? "" : Object.entries(d.acp_presets || {}).filter(([k]) => !acpMine.includes(k))
       .map(([k, v]) => `<button class="eng-add" data-add-acp="${esc(k)}">${engineLogo("acp:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("");
-    const form = adding === null ? `<div class="add-prov">${presets.map(([k, v]) => `<button class="eng-add" data-add="${esc(k)}">${engineLogo("api:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("")}<button class="eng-add" data-add="custom">${engineLogo("custom", 22)}<span>Other (any OpenAI-compatible address)</span></button>${acpAdd}</div>`
+    const form = adding === null || String(adding).startsWith("cli:") ? `<div class="add-prov">${presets.map(([k, v]) => `<button class="eng-add" data-add="${esc(k)}">${engineLogo("api:" + k, 22)}<span>${esc(v.name)}</span></button>`).join("")}<button class="eng-add" data-add="custom">${engineLogo("custom", 22)}<span>Other (any OpenAI-compatible address)</span></button>${acpAdd}</div>`
       : (() => {
         const old = (d.providers || []).find(x => x.id === adding) || {};
         const pre = d.presets?.[adding] || {};
@@ -3406,7 +3416,13 @@ async function renderEngines(tab = "engines"){
     box.innerHTML = tab === "engines" ? `<section class="eng-intro"><h2>Pick the minds behind your team</h2>
         <p>Every bot can think with a different model. Connect a provider here, then choose who uses it in Bots.</p></section>
       <section class="integ-group"><h3>Your engines</h3><div class="eng-list">${rows}</div>
-        <h3 class="eng-sub">Connect another</h3>${form}</section>` : `
+        <h3 class="eng-sub">Connect another</h3>${form}
+        <h3 class="eng-sub">Web search for keys without their own</h3>
+        <p class="eng-hint">Claude Code, Codex, Anthropic, OpenAI and OpenRouter search with their own tools. Bots on any other key (Ollama, DeepSeek, LM Studio...) search with this key. Tavily and Brave both have a free tier.</p>
+        <form class="integ-key eng-search-form">
+          <select name="provider" aria-label="Search service">${[["", "Off"], ["tavily", "Tavily"], ["brave", "Brave Search"]].map(([v, l]) => `<option value="${v}"${(d.search?.provider || "") === v ? " selected" : ""}>${l}</option>`).join("")}</select>
+          <input name="key" type="password" autocomplete="off" aria-label="Search key" placeholder="${d.search?.key_hint ? `Key ending ${esc(d.search.key_hint)} (leave empty to keep)` : "API key"}">
+          <button class="btn sm primary" type="submit">Save</button></form></section>` : `
       <section class="integ-group"><h3>Defaults</h3>
         <p class="eng-hint">Most specific wins: a bot's pick in a workspace, then that workspace's, then the bot's pick for every workspace, then your default.</p>
         <p class="eng-hint">Access, per bot: <b>Ask</b> changes files only when you tag it. <b>Auto-accept edits</b> changes files in its edit folders on any of your messages. <b>Approve for me</b> also runs shell commands there, each one approved by a reviewer (the engine's own, or on an API key a call to the same model). <b>Full access</b> runs any shell command there on every engine, this Mac only: build, test, commit. Commands that could wreck the machine never run. After it reads mail, pages or app data, nothing that sends data out runs, and other commands run in a sandbox with no internet.</p>
@@ -3419,6 +3435,22 @@ async function renderEngines(tab = "engines"){
       <section class="integ-group"><h3>By workspace</h3><p class="eng-hint">Only bots switched on in that workspace. Switch them on or off in its Team.</p>${wsCards || `<div class="empty">No bots yet.</div>`}</section>`;
     box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { adding = b.dataset.add; draw(); });
     box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { adding = b.dataset.edit; draw(); });
+    box.querySelectorAll("[data-edit-cli]").forEach(b => b.onclick = () => { adding = "cli:" + b.dataset.editCli; draw(); });
+    const searchForm = box.querySelector(".eng-search-form");
+    if (searchForm) searchForm.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await jpost("/api/engines/search", { provider: searchForm.elements.provider.value, key: searchForm.elements.key.value });
+        toast("Saved ✓"); draw();
+      } catch (err) { toast("✗ " + err.message); }
+    };
+    box.querySelectorAll(".eng-cli-form").forEach(f => f.onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await jpost("/api/engines/cli-models", { id: f.dataset.cli, fast: f.elements.fast.value, strong: f.elements.strong.value });
+        adding = null; draw(); toast("Saved ✓");
+      } catch (err) { toast("✗ " + err.message); }
+    });
     box.querySelector("[data-cancel]")?.addEventListener("click", () => { adding = null; draw(); });
     box.querySelectorAll("[data-remove]").forEach(b => b.onclick = async () => {
       if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Click again to remove"; return; }
@@ -6215,8 +6247,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   function busyNote(){ statusEl.textContent = "Reply in progress · Esc to stop"; }
 
   // ── workflow run bar: the open thread's run (dashboard/workflow_turns.py) ──
-  // The server keeps the run; this tab sends each next step as soon as one ends.
-  // Stop (Esc or the button) ends the chain of steps here; Continue picks it up.
+  // The server keeps the run and runs each next step itself, tab open or not; this bar shows
+  // where it is (pollThread reads it again while it runs). Stop workflow ends it; Continue
+  // picks up a paused one.
   const wfBar = document.getElementById("wf-bar");
   let wfView = null;
   function paintWorkflow(v){
@@ -6224,11 +6257,12 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     wfBar.hidden = !wfView;
     if (!wfView) { wfBar.innerHTML = ""; return; }
     // A step that asked the owner a question: the next message in this thread is the answer.
-    const state = wfView.status === "running" ? (busy ? "running" : "waiting to continue")
+    const auto = wfView.mode ? ` · ${{ auto: "Auto", approval: "Approval", report: "Report only" }[wfView.mode] || wfView.mode}` : "";
+    const state = wfView.status === "running" ? "running" + auto
       : wfView.asked ? `asks: ${wfView.asked} (reply here to answer, or Continue without one)`
       : `paused: ${wfView.why || "waiting"}`;
     wfBar.innerHTML = `<span class="wf-sum"><b>${wfView.plan ? "" : "/"}${esc(wfView.name)}</b> · step ${wfView.step} of ${wfView.total} · ${esc(state)}</span>
-      <span class="wf-btns">${!busy ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
+      <span class="wf-btns">${!busy && wfView.status === "paused" ? `<button class="btn sm primary" type="button" data-wf="go">Continue</button>` : ""}
       <button class="btn sm" type="button" data-wf="stop">Stop workflow</button></span>`;
     wfBar.querySelector('[data-wf="go"]')?.addEventListener("click", wfContinue);
     wfBar.querySelector('[data-wf="stop"]').addEventListener("click", wfStop);
@@ -6240,7 +6274,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (id === activeChatId && !busy) paintWorkflow(v);
   }
   function wfContinue(){
-    if (wfView && !busy) send(wfView.label || `Continue ${wfView.plan ? "" : "/"}${wfView.name}`, { workflow: "next" });
+    if (wfView && !busy && wfView.status === "paused") send(wfView.label || `Continue ${wfView.plan ? "" : "/"}${wfView.name}`, { workflow: "next" });
   }
   async function wfStop(){
     const id = activeChatId;
@@ -6338,6 +6372,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   let polling = false;
   async function pollThread(){
     if (polling || busy || !activeChatId || document.visibilityState !== "visible") return;
+    if (wfView && wfView.status === "running") loadWorkflow();   // the server runs its steps: follow it
     polling = true;
     const id = activeChatId, seq = chatSeq;
     try {
@@ -7454,10 +7489,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       renderAppCards();
       // Re-read the saved thread: this turn's rows get their index (reactions) and final form.
       if (reload) { seenSig = null; pollThread(); }
-      // A workflow step ended: its next step goes out now, unless you stopped it.
+      // A workflow step ended: the server runs the next one itself; the bar follows it (pollThread).
       if (wfNext) paintWorkflow(wfNext);
-      if (wfNext?.next && !aborted) setTimeout(() => send(wfNext.label, { workflow: "next" }), 0);
-      else if (aborted || (extra?.workflow && !wfNext)) setTimeout(loadWorkflow, aborted ? 1500 : 0);   // a refusal or Stop: show where it is
+      if (aborted || (extra?.workflow && !wfNext)) setTimeout(loadWorkflow, aborted ? 1500 : 0);   // a refusal or Stop: show where it is
     }
   }
 

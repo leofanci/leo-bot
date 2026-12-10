@@ -220,6 +220,7 @@ class TeamTurns(_TurnBase):
         self.assertNotIn("## Changing yourself", self.runs[1]["text"])
         self.assertFalse([m for m in rec["messages"] if "TEAM:" in (m.get("content") or "") or m.get("team")])
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_followup_prompt_cuts_teammate_block(self):
         out, rec = self.ask("@gtm x", ["CONSULT @research: rivals?",
                                        "Rivals.\n\nTEAM: Me\n1. update: research | name: R2", "final"])
