@@ -297,6 +297,8 @@ def run_problem(run, team):
 #   debate  one turn per bot in `panel`: AGREE or OBJECT: <problem> on the revised output
 #   answer  the step's bot rewrites the output answering the objections (and a weak check's notes)
 #   check   the checker bot answers PASS, WEAK: <notes>, or ASK: <question> (the run waits for the owner)
+#   advise  a plan's last step still weak after its retry: one teammate gives terse advice once
+#           (`_advise`), then the maker sends fixes and the checker checks again
 #   save    approval gate with a checker: the step's bot proposes the save once the check passed
 #   approve waiting on a card raised in `card_phase`
 
@@ -482,7 +484,7 @@ def _last_reply(out, bot_id):
 def _step_done(wf, run):
     run.update(step=run["step"] + 1, phase="stage", card_phase="", consulted=0, retried=False, notes="",
                status="running", why="", team=[], round=0, panel=[], debated=0, objections=[], open="", asked="",
-               ask_phase="", held="", full=False, fix_answer=False)
+               ask_phase="", held="", full=False, fix_answer=False, advisor="", advice="", advised=False)
     if run["step"] >= len(wf.steps):
         run["status"] = "done"
 
@@ -504,6 +506,31 @@ def _unattended(wf, run, step, n, phase, notes, retry):
         return
     run["weak"] = [*(run.get("weak") or []), [n, notes[:600]]]
     _go(wf, run, step, phase)
+
+
+ADVICE_MAX = 800  # the advice a doubt round hands the maker
+
+
+def advisor(wf, step):
+    """The teammate a plan's still-weak last step asks once: the first other bot the plan names
+    (another step's maker or checker), or None."""
+    for s in wf.steps:
+        for b in (s.bot, s.checker):
+            if b and b not in (step.bot, step.checker):
+                return b
+    return None
+
+
+def _advise(wf, run, step, notes):
+    """True when a plan's last step, still weak after its retry, gets one advisor round instead of
+    a pause: a hard task, shown by two failed checks, not by the model's own say-so."""
+    if not wf.plan or not run.get("retried") or run.get("advised") or run["step"] != len(wf.steps) - 1:
+        return False
+    who = advisor(wf, step)
+    if not who:
+        return False
+    run.update(phase="advise", advisor=who, notes=notes, status="running", why="")
+    return True
 
 
 def _weak(run, n, notes, phase="stage"):
@@ -646,7 +673,9 @@ def advance(wf, run, out, cap):
         _go(wf, run, step, phase)
     elif phase == "check":
         state, notes = verdict(_last_reply(out, step.checker))
-        if state in ("ask", "weak") and mode_of(run) == "auto":
+        if state == "weak" and _advise(wf, run, step, notes):
+            pass
+        elif state in ("ask", "weak") and mode_of(run) == "auto":
             _unattended(wf, run, step, n, phase, ASSUME.format(q=notes) if state == "ask" else notes,
                         retry=weak_phase(step))
         elif state == "ask":
@@ -655,6 +684,9 @@ def advance(wf, run, out, cap):
             _weak(run, n, notes, weak_phase(step))
         else:
             _go(wf, run, step, phase)
+    elif phase == "advise":  # advice only: the maker's fixes-only try comes next, then the last check
+        run.update(advice=_last_reply(out, run.get("advisor"))[:ADVICE_MAX], advised=True,
+                   phase=weak_phase(step))
     else:  # save
         _step_done(wf, run)
     if run["status"] != "done" and cap > 0 and run["cost"] >= cap:

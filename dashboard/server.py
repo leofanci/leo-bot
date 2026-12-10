@@ -4832,7 +4832,7 @@ class Handler(BaseHTTPRequestHandler):
             if plan_asked and route_[0] == route[0]:  # /plan: drafting the plan is the hard part
                 model, reason = chat_session.ESCALATED_MODEL, "plan"
             # A workflow's check turn reads one reply and answers one line: the fast tier.
-            if wf_ctx and wf_ctx.get("kind") == "check" and route_[0] == route[0]:
+            if wf_ctx and wf_ctx.get("kind") in ("check", "advise") and route_[0] == route[0]:
                 model, reason = chat_session.CHAT_MODEL, "check-turn"
             # Every other turn of a run (steps, consults, card answers), skill tag or not: the strong
             # tier. Steps need it (fast steps lost 5 of 6 A/B cases), and the run is one session, so

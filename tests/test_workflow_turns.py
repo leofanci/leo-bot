@@ -1648,5 +1648,62 @@ class FixesOnlySecondTry(unittest.TestCase):
         self.assertIn("Second try. What was missing last time", workflow_turns._instructions(nxt, self.wf))
 
 
+class DoubtAdvisor(unittest.TestCase):
+    """A plan's last step still weak after its fixes-only retry gets one terse advisor round, then a
+    last fixes-only try and check; weak again, the run pauses as before."""
+
+    LINES = ["bot: cmo | output: the pricing memo | gate: no",
+             "bot: gtm | output: the launch plan | gate: approval | checker: product"]
+
+    def setUp(self):
+        self.wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "a launch", "lines": self.LINES})
+        self.run = dict(workflows.new_run(self.wf, "a launch", "acme", "acme/general"), step=1, phase="check",
+                        retried=True, notes="no kill line")
+
+    def weak(self, run, text="WEAK: still no kill line"):
+        return workflows.advance(self.wf, run, {"replies": [("product", text)]}, 0)
+
+    def test_second_weak_asks_one_advisor_then_pauses_on_the_third(self):
+        nxt = self.weak(self.run)
+        self.assertEqual((nxt["phase"], nxt["advisor"], nxt["status"]), ("advise", "cmo", "running"))
+        self.assertEqual(workflow_turns.label(nxt, self.wf), "@cmo Advise on step 2 of Demo")
+        got = workflow_turns._instructions(nxt, self.wf, where="below")
+        self.assertIn("still no kill line", got)
+        self.assertIn("Terse bullets", got)
+        adv = workflows.advance(self.wf, nxt, {"replies": [("cmo", "- kill: under 10 signups by 2027-02-01")]}, 0)
+        self.assertEqual((adv["phase"], adv["advised"]), ("stage", True))
+        fix = workflow_turns._instructions(adv, self.wf)
+        self.assertIn("Reply with the fixes alone", fix)
+        self.assertIn("@cmo advised", fix)
+        self.assertIn("under 10 signups", fix)
+        again = workflows.advance(self.wf, dict(adv, phase="check"), {"replies": [("product", "WEAK: x")]}, 0)
+        self.assertEqual(again["status"], "paused")
+        done = workflows.advance(self.wf, dict(adv, phase="check"), {"replies": [("product", "PASS")]}, 0)
+        self.assertNotEqual(done["phase"], "advise")
+
+    def test_no_advisor_on_a_first_weak_a_middle_step_or_a_workflow_file(self):
+        self.assertEqual(self.weak(dict(self.run, retried=False))["phase"], "stage")
+        two = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": [
+            "bot: cmo | output: m | gate: no | checker: product", self.LINES[1]]})
+        mid = workflows.advance(two, dict(self.run, step=0), {"replies": [("product", "WEAK: x")]}, 0)
+        self.assertEqual(mid["status"], "paused")
+        one = workflow_turns.plan_workflow({"title": "Demo", "brief": "x",
+                                            "lines": ["bot: gtm | output: a | gate: approval | checker: product"]})
+        run = dict(workflows.new_run(one, "x", "acme", "acme/general"), phase="check", retried=True, notes="x")
+        self.assertEqual(workflows.advance(one, run, {"replies": [("product", "WEAK: x")]}, 0)["status"], "paused")
+        file_wf = workflows.Workflow("Demo", "", self.wf.steps, "", plan=False)
+        self.assertEqual(workflows.advance(file_wf, self.run, {"replies": [("product", "WEAK: x")]}, 0)["status"],
+                         "paused")
+
+    def test_the_advice_is_a_fresh_cheap_call(self):
+        nxt = self.weak(self.run)
+        ctx = {"kind": "advise", "run": nxt, "wf": self.wf}
+        prompt, reply = workflow_turns.fresh_check(ctx, [{"role": "assistant", "bot": "gtm", "content": "plan"}], None)
+        self.assertTrue(prompt.startswith("You are @cmo"))
+        self.assertEqual(reply, "plan")
+        _, tctx = workflow_turns._turn({}, nxt, self.wf)
+        self.assertEqual((tctx["route"][0], tctx["advice"]), ("cmo", True))
+
+
 if __name__ == "__main__":
     unittest.main()
