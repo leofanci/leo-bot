@@ -1149,6 +1149,35 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn(f"Compare runs {len(compare.load())} cases", asked[0])  # none skipped
         self.assertIn("revise turn", asked[0])
 
+    def test_criteria_asks_once_with_the_judges_criteria_in_the_message(self):
+        from evals import arms
+        case = {"id": "c", "lead": "cmo", "brief": "Price it.", "intake": "x"}
+        sent = []
+        with mock.patch.object(compare, "_arm", side_effect=lambda post, first, maker, wf: sent.append(
+                (first, maker, wf)) or {"plan": "An answer.", "cost": 0.06, "turns": 1}):
+            got = arms.criteria_arm(lambda p: None, case, "cmo")
+        first, maker, wf = sent[0]
+        ask = first["messages"][0]["content"]
+        self.assertEqual(len(first["messages"]), 1)  # one turn, nothing after it
+        self.assertTrue(ask.startswith(compare.alone(case)))  # the baseline's own message, extended
+        self.assertIn(arms.CRITERIA_RULE, ask)
+        self.assertEqual((maker, wf, got["plan"]), ("cmo", False, "An answer."))
+
+    def test_the_criteria_arm_stands_alone_and_needs_no_draft(self):
+        case = next(c for c in compare.load() if "lead" in c and "checker" not in c)
+        self.assertNotIn("criteria", compare.DEPENDENT)  # not built on the single arm's draft
+        self.assertNotIn("criteria", compare.NEEDS_CHECKER)
+        self.assertEqual(sorted(compare.arm_order(case, ("criteria",))), ["criteria", "single"])
+        self.assertEqual(compare.pairs(case, ("criteria",)), [("criteria", "single")])
+        asked = []
+        with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
+                mock.patch.object(compare.subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["--criteria"])
+        run.assert_not_called()
+        self.assertIn(f"Compare runs {len(compare.load())} cases", asked[0])  # none skipped
+        self.assertIn("criteria in the message", asked[0])
+
     def test_xcheck_needs_codex_ready(self):
         from dashboard.engines import registry
         with mock.patch.object(registry, "statuses", return_value=[{"id": "codex", "ok": False}]), \
@@ -1218,17 +1247,17 @@ class Cli(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(entry.main(["--bogus"]), 2)
         self.assertIn("--compare [--plan]", err.getvalue())
-        for flag in ("--best2", "--xcheck", "--revise", "--repeat N"):
+        for flag in ("--best2", "--xcheck", "--revise", "--criteria", "--repeat N"):
             self.assertIn(flag, err.getvalue())
 
     def test_the_measurement_flags_pass_through(self):
         args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck",
-                                                 "--revise", "--repeat", "2", "--yes"])
+                                                 "--revise", "--criteria", "--repeat", "2", "--yes"])
         with mock.patch.object(leobot.subprocess, "call", return_value=0) as call:
             self.assertEqual(leobot.cmd_eval(args), 0)
         cmd = call.call_args[0][0]
         self.assertEqual(cmd[cmd.index("--repeat") + 1], "2")
-        for flag in ("--best2", "--xcheck", "--revise"):
+        for flag in ("--best2", "--xcheck", "--revise", "--criteria"):
             self.assertIn(flag, cmd)
 
     def test_the_measurement_flags_need_compare(self):

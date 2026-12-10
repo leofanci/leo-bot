@@ -25,12 +25,14 @@ start from the single arm's own draft, so an arm differs from it in its lever an
 best2 drafts a second answer and the checker bot picks one blind, xcheck has the checker bot on
 another provider read the draft and the lead revise it once when the check comes back weak, and
 `--revise` has the lead revise its own draft once with nobody checking, which is `--xcheck` minus
-its check turn and prices what that check is worth on top of the revision. An arm
+its check turn and prices what that check is worth on top of the revision, and `--criteria` asks the
+lead once with the judge's criteria in the message, which is `--revise` minus its second turn. An arm
 whose lever did not fire hands back the baseline's own text: that pair is a tie and spends no judge
 call. `--repeat N` runs every case N times (1 to 3), reseeding the arm order and the A/B order from
 the second run on, because one run of a case is noise.
 
-    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--repeat N] [--case ID ...]
+    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria] [--repeat N]
+                              [--case ID ...]
                               [--cases-file PATH] [--engine ID] [--yes]
 
 `--cases-file` reads the same JSON shape from any path, for real tasks kept out of tracked files.
@@ -56,7 +58,7 @@ ARMS = ("workflow", "single")
 RIVALS = ("single", "baseline")  # each judged against the workflow
 # A lead case's extra arms, highest precedence first: the first one a run asks for is its headline
 # pair. An arm built on the single arm's own draft (DEPENDENT) runs right after it.
-LEAD_ARMS = ("best2", "xcheck", "revise", "find", "plan", "auto")
+LEAD_ARMS = ("best2", "xcheck", "revise", "criteria", "find", "plan", "auto")
 DEPENDENT = ("best2", "xcheck", "revise")  # built on the single arm's draft, so they run after it
 NEEDS_CHECKER = ("best2", "xcheck")  # the revise arm has nobody checking, so it needs no checker
 MAX_REPEAT = 3  # one run of a case is noise; more than three is spend with little to show
@@ -716,7 +718,7 @@ def skipped(case, arm, run=1):
 def case_runs(post, case, lead, rows, find=False, run=1):
     """Every arm's runner for one case, by name. A dependent arm reads the single arm's finished row
     out of `rows`, which `run_arms` fills as it goes, so `single` has to run before it."""
-    from evals.arms import best2_arm, revise_arm, xcheck_arm  # by name: arms builds on this module's helpers
+    from evals.arms import best2_arm, criteria_arm, revise_arm, xcheck_arm  # by name: arms builds on this module's helpers
 
     def flow(name):
         maker = _one_step(name).steps[0].bot
@@ -734,7 +736,9 @@ def case_runs(post, case, lead, rows, find=False, run=1):
             "best2": lambda: best2_arm(post, case, lead, rows["single"], run=run, ask=alone(case, find)),
             "xcheck": lambda: xcheck_arm(post, case, lead, rows["single"]),
             # The same revise turn with nobody checking: what the check is worth on top of it.
-            "revise": lambda: revise_arm(post, case, lead, rows["single"])}
+            "revise": lambda: revise_arm(post, case, lead, rows["single"]),
+            # One turn, the criteria in the first message: the revise arm without its second pass.
+            "criteria": lambda: criteria_arm(post, case, lead)}
     if "workflow" in case:
         runs["workflow"] = flow(case["workflow"])
     if case.get("baseline"):
@@ -802,6 +806,8 @@ def main(argv=None):
                     help="also have the case's checker bot on Codex check the lead's own draft, against the lead alone")
     ap.add_argument("--revise", action="store_true",
                     help="also have the lead revise its own draft once, with no checker, against the lead alone")
+    ap.add_argument("--criteria", action="store_true",
+                    help="also ask the lead once with the judge's criteria in the message, against the lead alone")
     ap.add_argument("--repeat", type=int, default=1,
                     help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
@@ -848,6 +854,8 @@ def main(argv=None):
             more += " plus a second draft and a pick turn per lead case"
         if lead_cases and "revise" in asked:
             more += " plus one revise turn per lead case"
+        if lead_cases and "criteria" in asked:
+            more += " plus one more answer per lead case, asked with the criteria in the message"
         if lead_cases and "xcheck" in asked:
             more += " plus a check turn on Codex (its cost is an upper-bound estimate) and, when it "\
                     "finds the draft weak, one revise turn per lead case"
@@ -880,6 +888,8 @@ def main(argv=None):
             cmd.append("--xcheck")
         if args.revise:
             cmd.append("--revise")
+        if args.criteria:
+            cmd.append("--criteria")
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})

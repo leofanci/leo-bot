@@ -332,3 +332,30 @@ turn. Only what it fails to reach belongs to the revision.
 Nothing ships from this run either. One more observation worth keeping: the baseline's own mean
 score ranged from 12.5 to 17.0 of 25 across these twelve runs of six cases, so cross-arm score
 comparisons are weak evidence and the blind pairwise verdict within a run is the number to trust.
+
+## The criteria arm, and its gate before the run
+
+`--criteria` is the revise arm with its second turn taken out: one turn, the single arm's own
+message with the judge's criteria added, nothing after it. The added lines are the same ones the
+check and revise messages carry, so the two arms differ in the extra turn and nothing else. It needs
+no checker and starts from no draft, so it is not a dependent arm and its order rotates with the
+baseline's. It runs on the same six cases as the others, by `--case`.
+
+The gate against the baseline is unchanged: at least 4 wins of 12 and more wins than losses, a mean
+at least 1.0 point of 25 above the baseline's, and an extra cost per run under 2x the draft. One
+turn against one turn, so the cost clause should be met easily and is not the interesting number.
+
+The comparison that decides what the revision is worth, fixed here before the run:
+
+- If criteria comes within one win and 1.0 point of revise's 12 wins and +8.2, the lever is the
+  wording, not the second pass. The shipping change is then a rail line that names these criteria,
+  at 1.0x cost and no extra turn, and the revise arm is dropped like the two before it.
+- If criteria falls clearly short of revise on either count, the second pass earns its turn, and the
+  shipping PR is revise-once with its own gate.
+- If criteria matches revise on wins but its replies stay near the baseline's length while revise's
+  were 1.93x, that separates the length confound from the content: the judge was reading substance,
+  not words.
+
+What this arm cannot settle: the first message now carries both the criteria and a consistency
+instruction, so a null result would not say which of the two mattered. That split is only worth
+measuring if this arm wins.
