@@ -114,18 +114,7 @@ class Templates(unittest.TestCase):
         self.assertTrue(wf.steps[3].gate)
         self.assertEqual(workflows.problems(wf, venture_team()), [])
         self.assertTrue(workflows.problems(wf, bots.team()))  # HQ starts with cos only
-        team = workflows.load("team-launch-plan")
-        self.assertIsNotNone(team)
-        self.assertEqual(len(team.steps), 1)
-        step = team.steps[0]
-        self.assertEqual((step.skill, step.bot, step.checker, step.gate, step.consult),
-                         ("launch-plan", "gtm", "product", True, ("research", "cmo")))
-        self.assertEqual(workflows.problems(team, venture_team()), [])
-        debate = workflows.load("team-launch-debate")
-        step = debate.steps[0]
-        self.assertEqual((step.bot, step.checker, step.gate, step.team, step.debate, step.consult),
-                         ("gtm", "product", True, True, 2, ("research", "cmo")))
-        self.assertEqual(workflows.problems(debate, venture_team()), [])
+        self.assertIsNone(workflows.load("team-launch-plan"))  # council templates are gone
 
     def test_parse_consult(self):
         base = "1. skill: experiment-design | bot: product | output: test | gate: no | checker: gtm"
@@ -733,18 +722,18 @@ class PlanRunsAndSavedTemplates(unittest.TestCase):
 
     def test_shipped_wins_and_broken_saved_skipped(self):
         self.saved.mkdir(parents=True)
-        for name in ("launch-plan", "team-launch-plan"):  # a shipped skill, a shipped workflow
+        for name in ("launch-plan", "idea-to-experiment"):  # a shipped skill, a shipped workflow
             (self.saved / f"{name}.md").write_text("---\nkind: workflow\n---\n## Steps\n1. bot: cto | output: x\n")
         (self.saved / "broken.md").write_text("---\nkind: workflow\n---\nno steps\n")
         (self.saved / "notes.md").write_text("---\nname: notes\n---\n## Steps\n1. bot: cto | output: x\n")
         self.assertIsNone(workflows.load("launch-plan"))  # a shipped name is never shadowed
-        self.assertNotEqual(workflows.load("team-launch-plan").steps[0].bot, "cto")
+        self.assertNotEqual(workflows.load("idea-to-experiment").steps[0].bot, "cto")
         self.assertIsNone(workflows.load("broken"))
         self.assertIsNone(workflows.load("notes"))  # not kind: workflow
         names = workflows.names()
         self.assertNotIn("broken", names)
         self.assertNotIn("launch-plan", names)
-        self.assertEqual(names.count("team-launch-plan"), 1)
+        self.assertEqual(names.count("idea-to-experiment"), 1)
 
     def test_plan_name_reserved(self):
         from unittest import mock

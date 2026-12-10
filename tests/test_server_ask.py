@@ -680,6 +680,7 @@ class TurnFolders(unittest.TestCase):
         self.assertEqual(mate["edit_dirs"], ())
         self.assertIn("## Linked folders", mate["text"])
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_followup_keeps_the_leads_folders(self):
         self.reply = "Let me check.\nCONSULT @cmo: what tone?"
         seen = self.turn("@cto fix the login copy")

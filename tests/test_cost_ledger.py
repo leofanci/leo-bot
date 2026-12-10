@@ -190,6 +190,7 @@ class LedgerFields(AskHarness):
         self.assertFalse(rec["messages"][-1]["metered"])
         self.assertNotIn("spend", rec)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_teammate_reply_carries_its_own_reason(self):
         _, rec = self.ask("@cmo plan for acme", ["Lead.\nCONSULT @research: rivals?", "Mate.", "Done."])
         mate = [m for m in rec["messages"] if m.get("bot") == "research"][0]
@@ -234,6 +235,7 @@ class CapWiring(AskHarness):
         self.assertEqual(last["content"], "Lead text.")
         self.assertTrue(any("daily cap" in n for n in last["notices"]))  # saved: survives the reload
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_followup_refused_after_teammate(self):
         with env(LEOBOT_OWNER_DAILY_CAP="0.03"):
             out, rec = self.ask("@cmo plan for acme",

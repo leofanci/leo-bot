@@ -1255,6 +1255,7 @@ def _chat_workspace(rec):
 # after the lead. At most MAX_TEAMMATES extra runs per message, no chains.
 # --------------------------------------------------------------------------- #
 MAX_TEAMMATES = 2
+CHAT_CONSULTS = False  # bots never call teammates in from chat; workflow team steps still consult
 MAX_CONSULT_CHARS = 500  # a question a model wrote is bounded before it becomes a prompt
 _CONSULT_RE = re.compile(r"^[ \t>*_-]*CONSULT[*_ \t]+@([a-z][a-z0-9-]*)[*_ \t]*:[ \t]*(.+?)[ \t*_]*$",
                          re.M | re.I)
@@ -5366,10 +5367,10 @@ class Handler(BaseHTTPRequestHandler):
             lead_text, lead_reacts = _extract_reacts(lead_text)  # a teammate never sees the marker
             reacts.extend((bot_id, e) for e in lead_reacts)
             lead_text, asks = _extract_consults(lead_text, team)
-            if wf_solo:
-                asks = []
-            elif wf_team:
+            if wf_team:
                 asks = workflow_turns.team_asks(wf_ctx, asks, members)
+            elif wf_ctx or not CHAT_CONSULTS:  # no councils: a task stays with its owner, who tags teammates in a thread
+                asks = []
             lead_text, finds = helpers.extract(lead_text)
             if wf_ctx:  # a workflow step decides its own phases: the lines go, nothing runs
                 finds = []
@@ -5495,6 +5496,8 @@ class Handler(BaseHTTPRequestHandler):
                 named = _names_other(text4, team, target)
                 text4, nxt = _extract_handoff(text4, team, speaker=target, members=members)
                 text4, h_asks = _extract_consults(text4, team)
+                if not CHAT_CONSULTS:  # no councils: a handed-off bot does the work itself
+                    h_asks = []
                 text4 = helpers.extract(text4)[0]  # a hop looks nothing up: the lines go
                 if text4 != m4["content"]:
                     m4["content"] = text4
