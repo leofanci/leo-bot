@@ -1601,6 +1601,13 @@ class FixesOnlySecondTry(unittest.TestCase):
         done = workflows.advance(self.wf, nxt, {"replies": [("product", self.FIRST)]}, 0)
         self.assertEqual((done["phase"], done["fix_answer"]), ("check", False))
 
+    def test_the_owner_answer_wins_over_notes_left_from_a_weak_check(self):
+        run = dict(self.run, retried=True, notes="no stop line", phase="check", status="paused",
+                   asked="Free accounts?", ask_phase="stage")
+        got = workflow_turns._instructions(workflows.answer(run, "yes"), self.wf)
+        self.assertIn(workflow_turns.ANSWER_FIX, got)
+        self.assertNotIn("no stop line", got)
+
     def test_checker_of_a_held_step_does_not_judge_the_save(self):
         lines = ["bot: product | output: the launch plan, saved | gate: approval | checker: research"]
         wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
@@ -1718,6 +1725,14 @@ class DoubtAdvisor(unittest.TestCase):
         file_wf = workflows.Workflow("Demo", "", self.wf.steps, "", plan=False)
         self.assertEqual(workflows.advance(file_wf, self.run, {"replies": [("product", "WEAK: x")]}, 0)["status"],
                          "paused")
+
+    def test_a_full_rerun_uses_the_advice_too(self):
+        adv = workflows.advance(self.wf, self.weak(self.run), {"replies": [("cmo", "- kill: under 10 signups")]}, 0)
+        for run in (dict(adv, mode="auto"), dict(adv, full=True)):  # saves inline; fixes that did not fit
+            got = workflow_turns._instructions(run, self.wf)
+            self.assertNotIn("Reply with the fixes alone", got)
+            self.assertIn("@cmo advised", got)
+            self.assertIn("under 10 signups", got)
 
     def test_the_advice_is_a_fresh_cheap_call(self):
         nxt = self.weak(self.run)
