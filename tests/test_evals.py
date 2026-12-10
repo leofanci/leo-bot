@@ -1152,6 +1152,20 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual(seen["cmd"][seen["cmd"].index("--repeat") + 1], "2")
         self.assertIn("2 times", asked[0])
 
+    def test_the_spend_prompt_counts_only_the_cases_an_arm_can_run(self):
+        asked = []
+        with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
+                mock.patch.object(compare.subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["--best2"])
+            compare.main([])
+        run.assert_not_called()
+        total = len(compare.load())
+        checked = len([c for c in compare.load() if "checker" in c])
+        self.assertIn(f"Compare runs {checked} cases", asked[0])
+        self.assertIn(f"({total - checked} of {total} name no checker bot", asked[0])
+        self.assertIn(f"Compare runs {total} cases", asked[1])  # no dependent arm: every case runs
+
 
 class Cli(unittest.TestCase):
     def test_usage_names_plan_flag(self):

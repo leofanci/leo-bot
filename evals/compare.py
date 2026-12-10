@@ -753,16 +753,15 @@ def _child(args):
                           for c in load(args.cases_file)]:
             if args.case and case["id"] not in args.case:
                 continue
+            if "lead" in case and not case.get("checker") and any(a in extra for a in DEPENDENT):
+                results.append(skipped(case, next(a for a in DEPENDENT if a in extra), run))
+                print(f"{'skipped':>8} {case['id']} run {run}", file=sys.stderr, flush=True)
+                continue  # before the fixture: a case that cannot run builds nothing
             _fixture(root, case)
-
             # the single bot: the workflow's maker with its skill, or the case's lead
             lead = _one_step(case["workflow"]).steps[0].bot if "workflow" in case else case["lead"]
             rows = {}  # each arm's row as it finishes: an arm built on the single arm's draft reads it here
             runs = case_runs(client.post, case, lead, rows, args.find, run)
-            if "lead" in case and not case.get("checker") and any(a in extra for a in DEPENDENT):
-                results.append(skipped(case, next(a for a in DEPENDENT if a in extra), run))
-                print(f"{'skipped':>8} {case['id']} run {run}", file=sys.stderr, flush=True)
-                continue
             try:
                 order = arm_order(case, extra, run)
                 got = run_arms(order, {a: runs[a] for a in order}, rows)
@@ -844,8 +843,13 @@ def main(argv=None):
             more += " plus a check turn on Codex (its cost is an upper-bound estimate) and, when it "\
                     "finds the draft weak, one revise turn per lead case"
         times = f", {args.repeat} times each" if args.repeat > 1 else ""
-        answer = input(f"Compare runs {len(cases)} cases on {engine}: about 6 to 15 bot turns and 2 to 4 "
-                       f"strong-model judge calls each{more}{times}, billed to your account. Continue? [y/N] ")
+        # a case the asked-for arm cannot run sends nothing, so the prompt counts what really runs
+        no_checker = [c for c in cases if "lead" in c and not c.get("checker")
+                      and any(a in asked for a in DEPENDENT)]
+        few = f" ({len(no_checker)} of {len(cases)} name no checker bot and are skipped)" if no_checker else ""
+        answer = input(f"Compare runs {len(cases) - len(no_checker)} cases on {engine}: about 6 to 15 bot "
+                       f"turns and 2 to 4 strong-model judge calls each{more}{times}{few}, billed to your "
+                       "account. Continue? [y/N] ")
         if answer.strip().lower() not in ("y", "yes"):
             print("Nothing was sent.")
             return 1
