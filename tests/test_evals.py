@@ -569,7 +569,7 @@ class ComparePlans(unittest.TestCase):
                          sorted(["acme-channel-pick", "acme-first-hire", "acme-price-change",
                                  "acme-rival-price-check", "acme-stack-choice", "acme-vendor-pick", *LAUNCH]))
         for c in leads:
-            self.assertEqual(set(c), {"id", "lead", "brief", "intake"})
+            self.assertEqual(set(c) - {"checker"}, {"id", "lead", "brief", "intake"})
             self.assertIn("acme", (c["brief"] + c["intake"]).lower())
         good = leads[0]
         wf = wf_cases()[0]
@@ -586,15 +586,15 @@ class ComparePlans(unittest.TestCase):
         wf = wf_cases()[0]
         lead = next(c for c in compare.load() if "lead" in c)
         plain = {k: v for k, v in wf.items() if k != "baseline"}
-        self.assertEqual(compare.pairs(wf, False), [("workflow", "single"), ("workflow", "baseline")])
-        self.assertEqual(compare.pairs(plain, False), [("workflow", "single")])
-        self.assertEqual(compare.pairs(wf, True), [("workflow", "single"), ("workflow", "baseline"),
-                                                   ("plan", "single"), ("plan", "workflow")])
-        self.assertEqual(compare.pairs(lead, False), [("plan", "single")])
-        self.assertEqual(compare.pairs(lead, True), [("plan", "single")])
-        self.assertEqual(sorted(compare.arm_order(wf, True)), ["baseline", "plan", "single", "workflow"])
+        self.assertEqual(compare.pairs(wf), [("workflow", "single"), ("workflow", "baseline")])
+        self.assertEqual(compare.pairs(plain), [("workflow", "single")])
+        self.assertEqual(compare.pairs(wf, ("plan",)), [("workflow", "single"), ("workflow", "baseline"),
+                                                        ("plan", "single"), ("plan", "workflow")])
+        self.assertEqual(compare.pairs(lead), [("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("plan",)), [("plan", "single")])
+        self.assertEqual(sorted(compare.arm_order(wf, ("plan",))), ["baseline", "plan", "single", "workflow"])
         self.assertEqual(sorted(compare.arm_order(lead)), ["plan", "single"])
-        self.assertEqual(compare.arm_order(wf), compare.arm_order(wf, False))  # unchanged without --plan
+        self.assertEqual(compare.arm_order(wf), compare.arm_order(wf, ()))  # unchanged without --plan
 
     def plan_events(self):
         return [{"chat_id": "c1"}, {"plan": {"title": "T", "lines": ["bot: research | output: x",
@@ -659,9 +659,11 @@ class ComparePlans(unittest.TestCase):
     def test_auto_pairs_and_order(self):
         wf = wf_cases()[0]
         lead = next(c for c in compare.load() if "lead" in c)
-        self.assertEqual(compare.pairs(lead, False, False, True), [("plan", "single"), ("auto", "single")])
-        self.assertEqual(compare.pairs(wf, False, False, True), compare.pairs(wf, False))  # lead cases only
-        self.assertEqual(sorted(compare.arm_order(lead, False, False, True)), ["auto", "plan", "single"])
+        # A flag now runs what it names: --auto alone no longer also pays for the plan arm.
+        self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
+        self.assertEqual(compare.pairs(lead, ("auto", "plan")), [("plan", "single"), ("auto", "single")])
+        self.assertEqual(compare.pairs(wf, ("auto",)), compare.pairs(wf))  # lead cases only
+        self.assertEqual(sorted(compare.arm_order(lead, ("auto", "plan"))), ["auto", "plan", "single"])
 
     def test_check_cost_counts_check_replies_only(self):
         msgs = [{"role": "user", "content": "@gtm Step 1 of 1 of T"},
@@ -773,7 +775,7 @@ class ComparePlans(unittest.TestCase):
         self.assertEqual(got["pairs"]["plan:single"]["scores"], {"plan": 22.0, "single": 20.0})
         wf = wf_cases()[0]
         arms = {a: {"plan": f"{a} plan", "cost": 0.1} for a in ("workflow", "single", "baseline", "plan")}
-        got = compare.judge_case(wf, arms, judge, with_plan=True)
+        got = compare.judge_case(wf, arms, judge, ("plan",))
         self.assertEqual(sorted(got["pairs"]), ["baseline", "plan:single", "plan:workflow", "single"])
         self.assertEqual(got["pairs"]["plan:workflow"]["better"], "plan")
 
@@ -811,6 +813,360 @@ class ComparePlans(unittest.TestCase):
         self.assertEqual(sorted(c["msg"].split()[0] for c in no_plan), ["@cmo", "@gtm", "@research"])
 
 
+class AccuracyArms(unittest.TestCase):
+    """The measurement arms: one extra-arm tuple per case, and repeated runs of the same case."""
+
+    def lead(self):
+        return next(c for c in compare.load() if "checker" in c)
+
+    def test_extra_tuple_orders_the_pairs_and_the_head(self):
+        lead, wf = self.lead(), wf_cases()[0]
+        self.assertEqual(compare.pairs(lead), [("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("auto",)), [("auto", "single")])
+        self.assertEqual(compare.pairs(lead, ("plan", "best2", "xcheck")),
+                         [("best2", "single"), ("xcheck", "single"), ("plan", "single")])
+        self.assertEqual(compare.pairs(lead, ("find", "plan")), [("find", "single"), ("plan", "single")])
+        self.assertEqual(compare.pairs(wf, ("best2",)), compare.pairs(wf))  # lead cases only
+        self.assertEqual(compare.pairs(wf, ("plan",)),
+                         [("workflow", "single"), ("workflow", "baseline"),
+                          ("plan", "single"), ("plan", "workflow")])
+
+    def test_a_dependent_arm_keeps_single_first(self):
+        lead = self.lead()
+        for extra in (("best2",), ("xcheck",), ("best2", "xcheck"), ("best2", "find")):
+            with self.subTest(extra):
+                order = compare.arm_order(lead, extra)
+                self.assertEqual(order[:2], ["single", extra[0]])
+                self.assertEqual(sorted(order),
+                                 sorted({a for p in compare.pairs(lead, extra) for a in p}))
+
+    def test_run_one_keeps_todays_seeds_and_later_runs_differ(self):
+        lead = self.lead()
+        self.assertEqual(compare.order_for(lead["id"], 1), compare.order_for(lead["id"]))
+        self.assertEqual(compare.arm_order(lead, ("find",), 1), compare.arm_order(lead, ("find",)))
+        self.assertTrue([c["id"] for c in compare.load()
+                         if compare.order_for(c["id"], 2) != compare.order_for(c["id"], 1)])
+
+    def test_run_arms_fills_the_callers_rows(self):
+        rows, ran = {}, []
+        runs = {"single": lambda: ran.append("single") or {"arm": "single"},
+                "best2": lambda: ran.append(rows.get("single", {}).get("arm")) or {"arm": "best2"}}
+        out = compare.run_arms(["single", "best2"], runs, rows)
+        self.assertEqual(ran, ["single", "single"])  # the dependent arm saw the finished row
+        self.assertEqual(out, rows)
+
+    def test_every_case_in_a_run_reaches_the_dependent_arms(self):
+        # One runner set per case, and the next case's set must still reach the arm helpers: the
+        # runners live outside the case loop so no local of the loop can shadow them.
+        from evals import arms
+        seen = []
+        with mock.patch.object(arms, "best2_arm", side_effect=lambda *a, **k: seen.append(a[3])), \
+                mock.patch.object(arms, "xcheck_arm", side_effect=lambda *a, **k: seen.append(a[3])):
+            for case in [c for c in compare.load() if "checker" in c][:2]:
+                rows = {"single": {"plan": f"{case['id']} draft"}}
+                runs = compare.case_runs(lambda p: None, case, case["lead"], rows)
+                runs["best2"]()
+                runs["xcheck"]()
+        self.assertEqual(len(seen), 4)
+        self.assertEqual(len({r["plan"] for r in seen}), 2)  # each case's own draft, not the first's
+
+    def test_repeat_bounds(self):
+        for bad in ("0", "4"):
+            with self.subTest(bad), mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(compare.main(["--repeat", bad]), 2)
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            compare.main(["--repeat", "x"])  # argparse refuses a non-integer itself
+
+    def test_summary_lists_every_run_and_their_agreement(self):
+        def row(run, better):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": better,
+                    "scores": {"best2": 21, "single": 20}, "why": "", "judge_cost": 0.02,
+                    "arms": {"best2": {"cost": 0.2}, "single": {"cost": 0.1}},
+                    "pairs": {"best2:single": {"better": better, "scores": {"best2": 21, "single": 20}}}}
+        text = compare.summary([row(1, "best2"), row(2, "single")])
+        self.assertIn("acme-price-change run 1: best2", text)
+        self.assertIn("acme-price-change run 2: single", text)
+        self.assertIn("Repeat agreement: 0 of 1 cases", text)
+        self.assertIn("best2 vs single: best2 better in 1/2", text)
+        agreed = compare.summary([row(1, "best2"), row(2, "best2")])
+        self.assertIn("Repeat agreement: 1 of 1 cases", agreed)
+        once = compare.summary([row(1, "best2")])  # one run each: no agreement line
+        self.assertNotIn("Repeat agreement", once)
+
+    def test_a_skipped_case_says_why_and_is_left_out_of_the_agreement(self):
+        case = next(c for c in compare.load() if "lead" in c and "checker" not in c)
+        rows = [compare.skipped(case, "best2", r) for r in (1, 2)]
+        text = compare.summary(rows)
+        self.assertIn(f"{case['id']} run 1: none  the best2 arm did not run", text)
+        self.assertNotIn("Repeat agreement", text)  # two runs of nothing is not an agreement
+        both = compare.summary(rows + [{"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": r,
+                                        "better": "best2", "scores": {}, "why": "", "judge_cost": 0.0,
+                                        "arms": {"best2": {"cost": 0.2}}, "pairs": {}} for r in (1, 2)])
+        self.assertIn("Repeat agreement: 1 of 1 cases", both)
+
+    def test_lead_cases_name_a_checker_that_is_not_the_lead(self):
+        from core import bots
+        defs = bots.load_defs()
+        leads = [c for c in compare.load() if "lead" in c]
+        checked = [c for c in leads if "checker" in c]
+        self.assertEqual((len(leads), len(checked)), (12, 6))  # the measured six carry a checker
+        for c in checked:
+            self.assertEqual(set(c), {"id", "lead", "checker", "brief", "intake"})
+            self.assertIn(c["checker"], defs)
+            self.assertNotEqual(c["checker"], c["lead"])
+
+    def test_a_bad_checker_is_refused(self):
+        good, wf = self.lead(), wf_cases()[0]
+        bad = {"unknown checker": [dict(good, checker="nobody")],
+               "checker is the lead": [dict(good, checker=good["lead"])],
+               "checker without a lead": [dict(wf, checker="cos")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cases.json"
+            for why, data in bad.items():
+                path.write_text(json.dumps(data))
+                with self.subTest(why), self.assertRaises(ValueError):
+                    compare.load(path)
+
+    def test_fixture_switches_the_checker_on(self):
+        from core import bots
+        case = {"id": "c", "lead": "ops", "checker": "cto", "brief": "b", "intake": "# Acme\n"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("index.build"):
+            compare._fixture(Path(tmp), case)
+            team = bots.team(Path(tmp), compare.WS)
+        self.assertTrue(team.bots["cto"].active and team.bots["ops"].active)
+
+    def test_a_case_without_a_checker_is_skipped_not_lost(self):
+        row = compare.skipped({"id": "x", "lead": "cmo"}, "best2", 2)
+        self.assertEqual((row["better"], row["scores"], row["arms"], row["run"]), ("none", {}, {}, 2))
+        self.assertEqual((row["lead"], row["pairs"]), ("cmo", {}))
+        self.assertIn(compare.NO_CHECKER, row["why"])
+        self.assertIn("best2", row["why"])
+
+    def test_read_pick(self):
+        from evals import arms
+        self.assertEqual(arms.read_pick("PICK: 2\nIt names the risk."), 2)
+        self.assertEqual(arms.read_pick("**PICK: 1**"), 1)
+        for bad in ("PICK: 3", "PICK: 1\nPICK: 2", "Draft 2 is better", "", None):
+            with self.subTest(bad):
+                self.assertIsNone(arms.read_pick(bad))
+
+    def test_the_pick_label_order_is_seeded_per_case_and_run(self):
+        from evals import arms
+        self.assertEqual({arms.label_order(c["id"], 1) for c in compare.load()}, {(1, 2), (2, 1)})
+        self.assertTrue([c["id"] for c in compare.load()
+                         if arms.label_order(c["id"], 2) != arms.label_order(c["id"], 1)])
+
+    def test_best2_runs_one_more_draft_then_picks(self):
+        from evals import arms
+        sent = []
+        threads = {"c2": [{"role": "user", "content": "x"},
+                          {"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "user", "content": "x"},
+                          {"role": "assistant", "bot": "gtm", "content": "PICK: 2\nmore specific",
+                           "cost": 0.01}]}
+
+        def post(payload):
+            sent.append(payload)
+            return [{"chat_id": "c2" if len(sent) == 1 else "c3"}]
+        case = {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "Price it.", "intake": "x"}
+        draft = {"plan": "Draft one, by @research.", "cost": 0.05, "status": "done", "chat": "c1", "turns": 1}
+        with mock.patch.object(arms, "label_order", return_value=(1, 2)):
+            got = arms.best2_arm(post, case, "cmo", draft, thread=lambda c: threads.get(c, []))
+        self.assertEqual(sent[0]["messages"][0]["content"], compare.alone(case))
+        pick = sent[1]["messages"][0]["content"]
+        self.assertTrue(pick.startswith("@gtm "))
+        self.assertIn("Draft 1:", pick)
+        self.assertIn("the research bot", pick)  # blinded: the judge's own rule, no handles
+        self.assertNotIn("@research", pick)
+        self.assertEqual((got["plan"], got["picked"], got["same"]), ("Draft two.", 2, False))
+        # the shared draft, the second draft and the pick: every turn the arm spent
+        self.assertEqual((got["cost"], got["drafts"], got["turns"]), (0.1, 2, 3))
+
+    def test_best2_maps_the_pick_back_through_a_swapped_label_order(self):
+        from evals import arms
+        threads = {"c2": [{"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "assistant", "bot": "gtm", "content": "PICK: 1", "cost": 0.01}]}
+        sent = []
+        with mock.patch.object(arms, "label_order", return_value=(2, 1)):  # draft B sits in slot 1
+            got = arms.best2_arm(lambda p: sent.append(p) or [{"chat_id": "c2" if len(sent) == 1 else "c3"}],
+                                 {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                 "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                                 thread=lambda c: threads.get(c, []))
+        self.assertEqual((got["plan"], got["picked"]), ("Draft two.", 2))
+        self.assertLess(sent[1]["messages"][0]["content"].index("Draft two."),
+                        sent[1]["messages"][0]["content"].index("Draft one."))
+
+    def test_best2_keeps_the_first_draft_when_the_pick_does_not_hold_up(self):
+        from evals import arms
+        threads = {"c2": [{"role": "assistant", "bot": "cmo", "content": "Draft two.", "cost": 0.04}],
+                   "c3": [{"role": "assistant", "bot": "gtm", "content": "Both are fine.", "cost": 0.01}]}
+        sent = []
+        got = arms.best2_arm(lambda p: sent.append(p) or [{"chat_id": "c2" if len(sent) == 1 else "c3"}],
+                             {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                             "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                             thread=lambda c: threads.get(c, []))
+        self.assertEqual((got["plan"], got["picked"], got["same"]), ("Draft one.", "none", True))
+
+    def test_best2_with_no_second_draft_keeps_the_first_and_says_why(self):
+        from evals import arms
+        got = arms.best2_arm(lambda p: [{"chat_id": "c2"}, {"error": "Daily cap reached."}],
+                             {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                             "cmo", {"plan": "Draft one.", "cost": 0.05, "status": "done", "chat": "c1"},
+                             thread=lambda c: [])
+        self.assertEqual((got["plan"], got["picked"], got["same"], got["drafts"]), ("Draft one.", "none", True, 1))
+        self.assertEqual(got["status"], "failed")
+        self.assertIn("Daily cap reached.", got["why"])
+
+    def test_an_identical_arm_is_a_tie_and_spends_no_judge_call(self):
+        calls = []
+        rows = {"best2": {"plan": "Same text.", "cost": 0.2, "same": True},
+                "single": {"plan": "Same text.", "cost": 0.1}}
+        got = compare.judge_pair(self.lead(), rows, "single",
+                                 lambda p: calls.append(p) or ("{}", 0.06), "best2")
+        self.assertEqual((got["better"], got["judge_cost"], got["same"]), ("tie", 0.0, True))
+        self.assertEqual(calls, [])
+        self.assertIn(compare.SAME_TIE, got["why"])
+        empty = compare.judge_pair(self.lead(), {"best2": {"plan": ""}, "single": {"plan": ""}}, "single",
+                                   lambda p: calls.append(p) or ("{}", 0.06), "best2")
+        self.assertEqual((empty["better"], calls), ("none", []))  # no plan at all still reports that
+
+    def test_read_check(self):
+        from evals import arms
+        self.assertEqual(arms.read_check("PASS"), ("pass", ""))
+        self.assertEqual(arms.read_check("WEAK: no numbers for the second month."),
+                         ("weak", "no numbers for the second month."))
+        self.assertEqual(arms.read_check("**ASK: which city?**"), ("ask", "which city?"))
+        for bad in ("Looks good to me.", "", None):
+            with self.subTest(bad):
+                self.assertEqual(arms.read_check(bad), ("none", ""))
+
+    def test_xcheck_revises_only_on_weak(self):
+        from evals import arms
+        sent = []
+        threads = {"c9": [{"role": "user", "content": "check"},
+                          {"role": "assistant", "bot": "gtm", "content": "WEAK: no dates.", "cost": 0.02}],
+                   "c1": [{"role": "user", "content": "@cmo b"},
+                          {"role": "assistant", "bot": "cmo", "content": "Draft one.", "cost": 0.05},
+                          {"role": "user", "content": "revise"},
+                          {"role": "assistant", "bot": "cmo", "content": "Revised, with dates.", "cost": 0.04}]}
+
+        def post(payload):
+            sent.append(payload)
+            return [{"chat_id": "c9" if len(sent) == 1 else "c1"}]
+        case = {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"}
+        draft = {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"}
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(post, case, "cmo", draft, thread=lambda c: threads.get(c, []))
+        self.assertTrue(sent[0]["messages"][0]["content"].startswith("@gtm "))
+        self.assertIn("Draft one.", sent[0]["messages"][0]["content"])
+        self.assertIn("PASS", sent[0]["messages"][0]["content"])
+        self.assertEqual(sent[1]["chat_id"], "c1")  # the lead revises in its own thread
+        self.assertIn("no dates.", sent[1]["messages"][0]["content"])
+        self.assertEqual((got["plan"], got["weak"], got["same"], got["verdict"]),
+                         ("Revised, with dates.", True, False, "weak"))
+        # the draft and the revise out of the lead's own thread, plus the check turn
+        self.assertEqual((got["cost"], got["cost_codex"], got["turns"]), (0.11, 0.02, 3))
+
+    def test_xcheck_on_pass_keeps_the_draft_and_sends_nothing_more(self):
+        from evals import arms
+        sent = []
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(lambda p: sent.append(p) or [{"chat_id": "c9"}],
+                                  {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done",
+                                          "turns": 1},
+                                  thread=lambda c: [{"role": "assistant", "bot": "gtm", "content": "PASS",
+                                                     "cost": 0.01}])
+        self.assertEqual(len(sent), 1)
+        self.assertEqual((got["plan"], got["weak"], got["verdict"], got["same"]),
+                         ("Draft one.", False, "pass", True))
+        self.assertEqual((got["cost"], got["cost_codex"], got["turns"]), (0.06, 0.01, 2))
+
+    def test_the_codex_pin_is_cleared_even_when_the_turn_raises(self):
+        from dashboard.engines import config
+        from evals import arms
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "team").mkdir()
+            with self.assertRaises(RuntimeError), arms.xcheck_engine("gtm", root=root):
+                self.assertEqual(config.load(root)["bots"], {f"{compare.WS}/gtm": arms.CROSS_ENGINE})
+                raise RuntimeError("boom")
+            self.assertEqual(config.load(root)["bots"], {})
+
+    def test_a_failed_check_leaves_the_draft_and_says_why(self):
+        from evals import arms
+        with mock.patch.object(arms, "xcheck_engine"):
+            got = arms.xcheck_arm(lambda p: [{"chat_id": "c9"},
+                                             {"error": "Codex is not installed on this machine."}],
+                                  {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
+                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"},
+                                  thread=lambda c: [])
+        self.assertEqual((got["plan"], got["weak"], got["status"]), ("Draft one.", False, "failed"))
+        self.assertIn("Codex is not installed", got["why"])
+
+    def test_xcheck_needs_codex_ready(self):
+        from dashboard.engines import registry
+        with mock.patch.object(registry, "statuses", return_value=[{"id": "codex", "ok": False}]), \
+                mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(compare.main(["--xcheck", "--case", "acme-price-change"]), 2)
+        self.assertIn("codex login", err.getvalue())
+
+    def test_summary_reports_the_weak_rate_and_the_codex_share(self):
+        def row(run, weak):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": "tie",
+                    "scores": {}, "why": "", "judge_cost": 0.0,
+                    "arms": {"xcheck": {"cost": 0.11, "cost_codex": 0.02, "weak": weak},
+                             "single": {"cost": 0.05}},
+                    "pairs": {"xcheck:single": {"better": "tie", "scores": {}}}}
+        text = compare.summary([row(1, True), row(2, False)])
+        self.assertIn("xcheck found the draft weak in 1 of 2 runs.", text)
+        self.assertIn("Codex check turns: $0.0400 of $0.2200, an upper-bound estimate", text)
+
+    def test_summary_counts_how_often_best2_took_the_second_draft(self):
+        def row(run, picked):
+            return {"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": run, "better": "tie",
+                    "scores": {}, "why": "", "judge_cost": 0.0,
+                    "arms": {"best2": {"cost": 0.2, "picked": picked}, "single": {"cost": 0.1}},
+                    "pairs": {"best2:single": {"better": "tie", "scores": {}}}}
+        text = compare.summary([row(1, 2), row(2, 1)])
+        self.assertIn("best2 picked the second draft in 1 of 2 runs.", text)
+
+    def test_the_repeat_count_reaches_the_child_and_the_spend_prompt(self):
+        seen = {}
+
+        def fake_run(cmd, cwd, env):
+            seen["cmd"] = cmd
+            Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([
+                {"id": "acme-price-change", "lead": "cmo", "run": r, "better": "tie", "scores": {}, "why": "",
+                 "judge_cost": 0.0, "arms": {}, "pairs": {}} for r in (1, 2)]))
+            return mock.Mock(returncode=0)
+        asked = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(compare, "_runs_dir", return_value=Path(tmp)), \
+                mock.patch.object(compare.subprocess, "run", side_effect=fake_run), \
+                mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "y"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(compare.main(["--case", "acme-price-change", "--repeat", "2"]), 0)
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--repeat") + 1], "2")
+        self.assertIn("2 times", asked[0])
+
+    def test_the_spend_prompt_counts_only_the_cases_an_arm_can_run(self):
+        asked = []
+        with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
+                mock.patch.object(compare.subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["--best2"])
+            compare.main([])
+        run.assert_not_called()
+        total = len(compare.load())
+        checked = len([c for c in compare.load() if "checker" in c])
+        self.assertIn(f"Compare runs {checked} cases", asked[0])
+        self.assertIn(f"({total - checked} of {total} name no checker bot", asked[0])
+        self.assertIn(f"Compare runs {total} cases", asked[1])  # no dependent arm: every case runs
+
+
 class Cli(unittest.TestCase):
     def test_usage_names_plan_flag(self):
         from evals import __main__ as entry
@@ -818,6 +1174,25 @@ class Cli(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(entry.main(["--bogus"]), 2)
         self.assertIn("--compare [--plan]", err.getvalue())
+        for flag in ("--best2", "--xcheck", "--repeat N"):
+            self.assertIn(flag, err.getvalue())
+
+    def test_the_measurement_flags_pass_through(self):
+        args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck",
+                                                 "--repeat", "2", "--yes"])
+        with mock.patch.object(leobot.subprocess, "call", return_value=0) as call:
+            self.assertEqual(leobot.cmd_eval(args), 0)
+        cmd = call.call_args[0][0]
+        self.assertEqual(cmd[cmd.index("--repeat") + 1], "2")
+        for flag in ("--best2", "--xcheck"):
+            self.assertIn(flag, cmd)
+
+    def test_the_measurement_flags_need_compare(self):
+        for argv in (["eval", "--best2"], ["eval", "--repeat", "2"]):
+            args = leobot.build_parser().parse_args(argv)
+            with self.subTest(argv), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(leobot.cmd_eval(args), 2)
+            self.assertIn("--compare", err.getvalue())
 
     def test_live_flags_need_live(self):
         args = leobot.build_parser().parse_args(["eval", "--engine", "claude-code"])
