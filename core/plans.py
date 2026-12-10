@@ -22,6 +22,8 @@ _FENCE_RE = re.compile(r"^\s*(```|~~~)[\w-]*\s*$")
 LEAN_CHECK = "checker removed: only the last step and saving steps are checked"
 LEAN_MERGED = "merged with the same bot's next step"
 LEAN_ADVICE = "advisors removed: the checker covers review"
+LEAN_GATE = "save moved to the last step"
+LAST_SAVES = "; it also saves what the earlier steps worked on"
 _STEP_REF_RE = re.compile(r"\bsteps?\s+\d", re.I)  # "built on steps 1 and 2": a merge would renumber them
 
 
@@ -129,6 +131,7 @@ def lean(lines, steps):
     Advice (consult, team, debate) is dropped first: each advisor costs an advice turn and a full
     rewrite of the step, and a lone maker with a checker scored as well at less cost."""
     lines, steps = _no_advice(lines, steps)
+    lines, steps = _last_saves(lines, steps)
     out, numbered = [], any(_STEP_REF_RE.search(s.output) for s in steps)
     for line, step in zip(lines, steps):
         if out and not numbered and _joins(out[-1][1], step):
@@ -156,3 +159,21 @@ def _no_advice(lines, steps):
         out_lines.append(line)
         out_steps.append(step)
     return out_lines, tuple(out_steps)
+
+
+def _last_saves(lines, steps):
+    """(lines, steps) where only the last step saves: a middle step's gate moves to the last step,
+    whose output then also covers the earlier steps' saves. A middle save raises a card mid-run
+    and makes that step write a whole output instead of short notes for the next step."""
+    if len(steps) < 2 or not any(s.gate for s in steps[:-1]):
+        return lines, steps
+    lines, steps = list(lines), list(steps)
+    for i, step in enumerate(steps[:-1]):
+        if step.gate:
+            lines[i] = workflows.with_field(lines[i], "gate", "no")
+            steps[i] = replace(step, gate=False, lean="; ".join(x for x in (step.lean, LEAN_GATE) if x))
+    last = steps[-1]
+    output = last.output + LAST_SAVES
+    lines[-1] = workflows.with_field(workflows.with_field(lines[-1], "output", output), "gate", "approval")
+    steps[-1] = replace(last, output=output, gate=True)
+    return lines, tuple(steps)
