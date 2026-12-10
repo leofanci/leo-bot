@@ -348,6 +348,10 @@ LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. T
                   "it is the whole result the request asks for, not only your own part. Write out in full every "
                   "part an earlier step worked on, such as its plan, numbers, dates and decisions, then add your own. "
                   "Never point to an earlier step instead.")
+RESULT_WORDS = 700
+TIGHT_RULE = ("Write it tight for a busy owner: headings, short bullets and small tables; each fact once; no "
+              "introduction, restated brief, recap or sign-off; fragments fine. Keep every number, date, owner "
+              f"and decision. Under {RESULT_WORDS} words.")
 SELF_CHECK = ("@{checker} checks this output next and sends it back when something is missing. Before you "
               "hand it on, check it yourself: does it give everything the output above asks for, does every date, "
               "number and threshold agree wherever it appears, does every outcome between the success and stop "
@@ -572,6 +576,8 @@ def _instructions(run, wf, where="above"):
         notes = NOTES_RULE
     else:
         notes = LAST_STEP_RULE if last and run["step"] > 0 else ""
+        if last and wf.plan:  # output tokens are most of the cost: the owner's result, written tight
+            notes = " ".join(x for x in (notes, TIGHT_RULE) if x)
     own = SELF_CHECK.format(checker=step.checker) if final and step.checker else ""
     parts = [head, wf.body.strip(), brief, f"Your output for this step: {step.output}.", task, notes, own,
              gate, _blocked_line(run)]
