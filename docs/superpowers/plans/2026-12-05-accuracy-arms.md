@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Precondition, met:** the `--auto` arm merged first as its own PR, and main's later work (the councils out, the server driving runs, the plan-shape changes) is merged into this branch. This plan edits the same functions (`pairs`, `arm_order`, `judge_case`, `summary`, `_child`, `main`).
-- Nothing outside `evals/`, `tests/` and `docs/superpowers/` changes. No step field, no rail line, no marker, no server, workflow, plan or chat-turn behavior. If an arm passes the gate, shipping it is a separate PR.
+- Nothing changes outside `evals/`, `tests/`, `docs/superpowers/`, the eval entry points (`evals/__main__.py` and `leobot eval`'s flag passthrough) and the guide line that names the new flags. No step field, no rail line, no marker, no server, workflow, plan or chat-turn behavior. If an arm passes the gate, shipping it is a separate PR.
 - Public repo, zero usage data: tracked files, tests and commit messages use generic slugs only (`acme`, `demo`, `profile-a`). `tests/test_no_usage_data.py` enforces it; run it before every commit.
 - Plain commit messages. No `Co-Authored-By` trailer: the privacy gate fails on any non-`example.*` email reachable in `git log --all`.
 - Never an em dash in code, comments, prompts or docs. Comma, period or colon.
@@ -37,7 +37,7 @@
 - Create `evals/arms.py`: the two new arms and their pure parts (the picker and check prompts, `read_pick`, `read_check`, the blinded draft block). Pure functions plus two arm runners that take `post` and a `thread` reader, mirroring `plan_arm`'s shape in `evals/compare.py`. Kept out of `compare.py` because that file is already the harness: the arms are what this PR adds and what a later PR deletes or promotes.
 - Modify `evals/compare.py`: the `extra` tuple, the arm-order dependency, the repeat loop and seeds, the per-run and agreement summary lines, the `checker` case key, the fixture's second bot, the two flags and the spend prompt.
 - Modify `evals/cases/compare.json`: a `checker` on the six lead cases that had a lead of their own before the councils came out. The six ex-launch cases, all led by `@gtm`, stay without one and are recorded as skipped.
-- Modify `evals/__main__.py`: the usage line and the two flags.
+- Modify `evals/__main__.py` and `leobot.py`: the usage line, the two flags and `--repeat` forwarded from `leobot eval`.
 - Modify `tests/test_evals.py`: a new `AccuracyArms` class, plus the existing `pairs`/`arm_order` expectations that move to `extra`.
 - Modify `docs/superpowers/specs/2026-12-05-accuracy-arms-design.md`: the `## Outcome` section (Task 6).
 
