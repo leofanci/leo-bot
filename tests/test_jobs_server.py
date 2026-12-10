@@ -306,6 +306,7 @@ class JobTurn(unittest.TestCase):
         self.assertTrue(any("stop condition" in n for n in last.get("notices", [])))
         self.assertTrue(any("the market is sized. Turn" in n for n in last.get("notices", [])))  # one period
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_loop_done_in_consult_answer_ignored(self):
         bots.set_active("research", True, self.root, WS, {"slug": WS, "kind": "venture"})
         job = self.saved_job(mode="report")
@@ -550,6 +551,7 @@ class JobTurn(unittest.TestCase):
             self.run_job()
         self.assertEqual(len(runs), 1)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_teammate_on_unmetered_engine_is_not_consulted(self):
         mate = _Engine()
         mate.id = "api:mate"

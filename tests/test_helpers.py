@@ -132,6 +132,7 @@ class Flow(unittest.TestCase):
         msgs = server.chat_store.load(self.SID)["messages"]
         self.assertEqual(msgs[1]["content"], "Checking two things.")
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_find_lines_drop_the_consults_with_a_notice(self):
         events, mates, _ = self.turn([
             [("delta", "CONSULT @research: rivals?\nFIND: what does our intake assume?"),

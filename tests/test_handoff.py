@@ -219,6 +219,7 @@ class HandoffTurn(unittest.TestCase):
         self.assertIn("@research passed this to you", self.runs[2]["text"])
         self.assertEqual(self.sess._last_bot, "cmo")
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_target_consult_then_handoff(self):
         bots.set_active("social", True, self.root, "acme")
         _, rec = self.ask("x?", ["HANDOFF @research: a", "CONSULT @cmo: tone?\nHANDOFF @social: posts",
@@ -236,6 +237,7 @@ class HandoffTurn(unittest.TestCase):
         self.assertEqual(len(self.runs), 3)
         self.assertEqual([m["bot"] for m in rec["messages"][-3:]].count("cmo"), 1)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_hop_consult_reads_only_what_the_hop_may_read(self):
         a, b = self.root / "a", self.root / "b"
         a.mkdir()
@@ -328,6 +330,7 @@ class HandoffTurn(unittest.TestCase):
                 self.assertEqual(rec["messages"][-1]["content"], "Done.")
                 self.assertNotIn("Could not pass this on", self.notices(rec))
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_consults_run_before_the_handoff(self):
         out, rec = self.ask("x?", ["CONSULT @cmo: tone?\nHANDOFF @research: size it", "warm", "follow-up", "sized"])
         self.assertEqual([m["bot"] for m in rec["messages"][-4:]], ["cos", "cmo", "cos", "research"])
@@ -434,6 +437,7 @@ class HandoffTurn(unittest.TestCase):
         self.assertEqual(rec["engines"]["claude-code"]["seen"], n - 2)
         self.assertIn("Sized.", server.chat_store.recap(rec, "claude-code"))
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_a_hop_follow_up_may_react(self):
         self.ask("tone?", ["HANDOFF @research: check it", "CONSULT @cmo: tone?", "warm",
                            "Warm it is.\nREACT: 👍"])
@@ -460,6 +464,7 @@ class HandoffTurn(unittest.TestCase):
             self.ask("y?", ["FAIL"])
         self.assertEqual(list((self.root / "team" / "skill_loads").glob("*.json")), [])
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_consulted_teammates_handoff_never_reaches_the_follow_up(self):
         self.ask("x?", ["CONSULT @cmo: tone?", "warm\nHANDOFF @research: take it", "done"])
         self.assertEqual(len(self.runs), 3)

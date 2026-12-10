@@ -183,6 +183,7 @@ class BotTurn(unittest.TestCase):
         msgs = store.load(self.SID)["messages"]
         self.assertLessEqual(msgs[0]["ts"], msgs[1]["ts"])
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_marker_never_reaches_a_teammate(self):
         _, mates, _ = self.turn([
             [("delta", "Checking.\nREACT: 👀\nCONSULT @research: rivals?"), ("done", {})],
@@ -190,6 +191,7 @@ class BotTurn(unittest.TestCase):
         ])
         self.assertNotIn("REACT", mates[0].prompt)
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_follow_up_never_reads_a_teammate_marker(self):
         real = server._followup_prompt
         seen = []

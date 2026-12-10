@@ -1253,8 +1253,8 @@ class WorkflowTurns(_Turns):
     def test_topic_channel_offers_only_workflows_its_bots_can_run(self):
         team = bots.team(self.root, "acme", self.tree[0])
         rule = workflow_turns.offer_rule(team, ["gtm", "research", "cmo"])
-        self.assertNotIn("/team-launch-plan", rule)  # @product checks it: not in the channel
-        self.assertIn("/team-launch-plan", workflow_turns.offer_rule(team))
+        self.assertNotIn("/idea-to-experiment", rule)  # @product runs it: not in the channel
+        self.assertIn("/idea-to-experiment", workflow_turns.offer_rule(team))
         self.assertEqual(workflow_turns.offer_rule(team, ["social"]), "")
 
     def test_owner_lead_start_line_becomes_an_offer(self):

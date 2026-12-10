@@ -109,6 +109,7 @@ class Flow(unittest.TestCase):
                   if l.startswith("data: {")]
         return events, mates, lead_prompts
 
+    @mock.patch("dashboard.server.CHAT_CONSULTS", True)  # the consult machinery team steps use
     def test_lead_consults_teammate_then_follows_up(self):
         events, mates, lead_prompts = self.turn([
             [("delta", "Let me check prices.\nCONSULT @research: cheapest 3 rivals?"),
