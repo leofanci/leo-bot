@@ -387,19 +387,24 @@ def summary(results):
 
 
 def _run_line(result):
-    """One run of a lead case: its verdict, the scores and what each arm cost."""
+    """One run of a lead case: its verdict, the scores and what each arm cost, or, when no arm ran,
+    why not: six `none` lines with no reason read like failures."""
     arms, sc = result.get("arms") or {}, result.get("scores") or {}
+    if not arms:
+        return f"{result['id']} run {result.get('run') or 1}: {result['better']}  {result.get('why') or ''}".rstrip()
     costs = ", ".join(f"{a} ${(arms.get(a) or {}).get('cost') or 0:.4f}" for a in sorted(arms))
     scores = "  (" + ", ".join(f"{a} {sc[a]}/25" for a in sorted(sc)) + ")" if sc else ""
     return f"{result['id']} run {result.get('run') or 1}: {result['better']}{scores}  {costs}".rstrip()
 
 
 def _agreement_line(results):
-    """How many repeated cases gave the same verdict every run ("" when no case ran twice)."""
+    """How many repeated cases gave the same verdict every run ("" when no case ran twice). A case
+    that reached no verdict in a run (skipped, crashed, an arm with no text) is left out: two runs
+    of nothing agreeing with each other is not a measurement."""
     per_case = {}
     for r in results:
         per_case.setdefault(r["id"], []).append(r.get("better"))
-    repeated = {k: v for k, v in per_case.items() if len(v) > 1}
+    repeated = {k: v for k, v in per_case.items() if len(v) > 1 and all(b and b != "none" for b in v)}
     if not repeated:
         return ""
     same = sum(len(set(v)) == 1 for v in repeated.values())

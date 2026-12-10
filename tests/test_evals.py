@@ -894,6 +894,17 @@ class AccuracyArms(unittest.TestCase):
         once = compare.summary([row(1, "best2")])  # one run each: no agreement line
         self.assertNotIn("Repeat agreement", once)
 
+    def test_a_skipped_case_says_why_and_is_left_out_of_the_agreement(self):
+        case = next(c for c in compare.load() if "lead" in c and "checker" not in c)
+        rows = [compare.skipped(case, "best2", r) for r in (1, 2)]
+        text = compare.summary(rows)
+        self.assertIn(f"{case['id']} run 1: none  the best2 arm did not run", text)
+        self.assertNotIn("Repeat agreement", text)  # two runs of nothing is not an agreement
+        both = compare.summary(rows + [{"id": "acme-price-change", "lead": "cmo", "workflow": None, "run": r,
+                                        "better": "best2", "scores": {}, "why": "", "judge_cost": 0.0,
+                                        "arms": {"best2": {"cost": 0.2}}, "pairs": {}} for r in (1, 2)])
+        self.assertIn("Repeat agreement: 1 of 1 cases", both)
+
     def test_lead_cases_name_a_checker_that_is_not_the_lead(self):
         from core import bots
         defs = bots.load_defs()

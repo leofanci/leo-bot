@@ -143,9 +143,11 @@ the Codex part also reported on its own as `cost_codex`.
 **Repeats.** `--repeat N` loops over the selected cases N times, rebuilding the fixture per case as
 it does today. Each result row carries `run: k`. Run 1 keeps today's seeds so it stays comparable
 with the saved runs; later repeats add the index, so the A/B order and the arm rotation differ. The
-summary prints one line per case and repeat (verdict, scores, whether the lever fired), then the
-existing aggregate pair line over every row, then one line of cross-repeat agreement: in how many
-cases every repeat gave the same verdict.
+summary prints one line per case and repeat (verdict, scores, whether the lever fired, or why the
+case did not run), then the existing aggregate pair line over every row, then one line of
+cross-repeat agreement: in how many cases every repeat gave the same verdict. A case that reached no
+verdict in a repeat, skipped or crashed, is left out of that count, because two runs of nothing
+agree with each other and would read as a stable result.
 
 **Cases.** A lead case gains an optional `checker`: a known bot that is not the lead, switched on by
 the fixture like the lead. Six of the twelve shipped lead cases get one whose area the brief
