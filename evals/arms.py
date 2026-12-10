@@ -12,6 +12,12 @@ baseline in its lever and in nothing else:
 - revise: the lead revises its own draft once, against the same criteria, with nobody checking.
   This is xcheck minus its check turn. The first xcheck run never answered `PASS`, so what it
   measured may have been the revision and not the check; the two arms together separate them.
+- criteria: one turn, the same criteria in the first message instead of a later one. The revise arm
+  wrote replies 1.93x as long as the draft, so its gain may be those lines rather than its second
+  pass. This arm is the revise arm without the extra turn, which separates the two.
+
+The criteria arm is the one that does not start from the single arm's draft: it is a different first
+message, so it runs on its own.
 
 An arm whose lever did not fire (the picker took the first draft, the check passed, no revision came
 back) hands back the baseline's own text. `compare.judge_pair` records that as a tie and spends no
@@ -230,3 +236,24 @@ def revise_arm(post, case, lead, draft, thread=None):
             "same": not revised or revised == first, "cost": round(_cost(msgs_r), 6),
             "turns": sum(1 for m in msgs_r if m.get("role") != "user"),
             "seconds": round(time.time() - started, 1)}
+
+
+# The same criteria the check and revise messages name, in the first message instead of a later one.
+# The revise arm's gain could be its second pass or just these lines, which the single arm's message
+# never carries: this is the half of that question that costs no extra turn.
+CRITERIA_RULE = (
+    "Your answer should give what the request asks for: specifics, numbers, dates and owners; "
+    "nothing presented as known that the request and the project notes do not carry; the risks "
+    "named; and a first step the owner can take this week. Before you finish, check that every "
+    "date, number and threshold agrees wherever it appears, and that the work fits the team the "
+    "project notes describe.")
+
+
+def criteria_arm(post, case, lead, thread=None):
+    """The criteria arm: one turn, the single arm's own message with CRITERIA_RULE added. No second
+    draft, no check, no revision, so it differs from the baseline in the message and nothing else.
+
+    It is not built on the single arm's draft, so it is not a DEPENDENT arm and its order rotates."""
+    return compare._arm(post, {"messages": [{"role": "user",
+                                             "content": f"{compare.alone(case)}\n\n{CRITERIA_RULE}"}],
+                               "room_id": compare.ROOM}, lead, False)

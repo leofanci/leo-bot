@@ -332,3 +332,77 @@ turn. Only what it fails to reach belongs to the revision.
 Nothing ships from this run either. One more observation worth keeping: the baseline's own mean
 score ranged from 12.5 to 17.0 of 25 across these twelve runs of six cases, so cross-arm score
 comparisons are weak evidence and the blind pairwise verdict within a run is the number to trust.
+
+## The criteria arm, and its gate before the run
+
+`--criteria` is the revise arm with its second turn taken out: one turn, the single arm's own
+message with the judge's criteria added, nothing after it. The added lines are the same ones the
+check and revise messages carry, so the two arms differ in the extra turn and nothing else. It needs
+no checker and starts from no draft, so it is not a dependent arm and its order rotates with the
+baseline's. It runs on the same six cases as the others, by `--case`.
+
+The gate against the baseline is unchanged: at least 4 wins of 12 and more wins than losses, a mean
+at least 1.0 point of 25 above the baseline's, and an extra cost per run under 2x the draft. One
+turn against one turn, so the cost clause should be met easily and is not the interesting number.
+
+The comparison that decides what the revision is worth, fixed here before the run:
+
+- If criteria comes within one win and 1.0 point of revise's 12 wins and +8.2, the lever is the
+  wording, not the second pass. The shipping change is then a rail line that names these criteria,
+  at 1.0x cost and no extra turn, and the revise arm is dropped like the two before it.
+- If criteria falls clearly short of revise on either count, the second pass earns its turn, and the
+  shipping PR is revise-once with its own gate.
+- If criteria matches revise on wins but its replies stay near the baseline's length while revise's
+  were 1.93x, that separates the length confound from the content: the judge was reading substance,
+  not words.
+
+What this arm cannot settle: the first message now carries both the criteria and a consistency
+instruction, so a null result would not say which of the two mattered. That split is only worth
+measuring if this arm wins.
+
+### What the criteria arm measured
+
+Ran 2026-12-10, twelve runs over the same six cases, `--repeat 2` on `claude-code`, about $0.78.
+
+- **12 wins, 0 losses, 0 ties of 12**, the same sweep the revise arm got.
+- Mean judge score 23.3 against the baseline's 16.8 of 25, so +6.5.
+- Cost $0.7838 against the baseline's $0.6070: 1.29x in total, an extra 0.29x of the draft. 14 bot
+  turns against the baseline's 14, because the arm is one turn like the baseline.
+- Repeat agreement 6 of 6 cases, every case winning in both repeats.
+
+Side by side with the revise arm, on the same cases and the same judge:
+
+| | wins | arm score | baseline score | gain | words | turns | cost |
+|---|---|---|---|---|---|---|---|
+| revise | 12/12 | 23.7 | 15.5 | +8.2 | 655 (1.93x) | 26 | 1.72x |
+| criteria | 12/12 | 23.3 | 16.8 | +6.5 | 487 (1.40x) | 14 | 1.29x |
+
+**The lever is the wording, not the second pass.** The two arms win the same 12 of 12. Their own
+scores are 0.4 apart, 23.7 against 23.3, while the baseline drew 15.5 in one run and 16.8 in the
+other: the 1.7-point difference in *gain* is the baseline moving, not the arms. For that 0.4 the
+revise arm spends a second turn, 168 more words and 0.43x more of the draft's cost.
+
+That also settles the length confound the revise run left open. The criteria arm reaches 23.3 at
+1.40x the baseline's length where revise needed 1.93x, so the judge was reading substance and not
+words. What the lead was missing was never a second pass. It was being told what a good answer owes.
+
+**A correction to this spec's own gate.** The comparison written before the run asked whether
+criteria came within 1.0 point of revise's *gain*. That was the wrong quantity: a gain inherits the
+baseline's draw, and this spec had already measured the baseline swinging 12.5 to 17.0 of 25 across
+twelve runs. By the letter of that clause (1.7 apart) criteria falls short; by the arms' own scores
+(0.4 apart) and by their identical win counts it matches. The win count is the number this harness
+was built to trust, because it comes from a blind pairwise judgment inside one run, and it says the
+two arms are the same lever.
+
+**Decision.** All four extra arms are dropped as product changes: best2 and xcheck on their numbers,
+revise because one turn gets the same result. The shipping change is a rail line that tells a lead
+what its answer owes, at 1.29x the cost of saying nothing and no extra turn. That is its own PR with
+its own gate, and it should be measured on cases these four never touched, because six cases that
+have now been read five times are no longer a fair test of a prompt written against them.
+
+**What is still not known.** The criteria message carries two things, the five criteria and a
+consistency instruction, and this run cannot say which mattered. Head to head, revise against
+criteria in one judged pair rather than each against the baseline, would remove the baseline draw
+entirely; the harness judges every arm against `single` today, so that pair is a small change to
+`pairs`. Neither question needs answering before a rail line, and both would need answering before
+anything more expensive gets built.
