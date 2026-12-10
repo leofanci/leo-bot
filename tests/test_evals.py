@@ -959,7 +959,7 @@ class AccuracyArms(unittest.TestCase):
             sent.append(payload)
             return [{"chat_id": "c2" if len(sent) == 1 else "c3"}]
         case = {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "Price it.", "intake": "x"}
-        draft = {"plan": "Draft one, by @research.", "cost": 0.05, "status": "done", "chat": "c1"}
+        draft = {"plan": "Draft one, by @research.", "cost": 0.05, "status": "done", "chat": "c1", "turns": 1}
         with mock.patch.object(arms, "label_order", return_value=(1, 2)):
             got = arms.best2_arm(post, case, "cmo", draft, thread=lambda c: threads.get(c, []))
         self.assertEqual(sent[0]["messages"][0]["content"], compare.alone(case))
@@ -969,7 +969,8 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn("the research bot", pick)  # blinded: the judge's own rule, no handles
         self.assertNotIn("@research", pick)
         self.assertEqual((got["plan"], got["picked"], got["same"]), ("Draft two.", 2, False))
-        self.assertEqual((got["cost"], got["drafts"], got["turns"]), (0.1, 2, 2))
+        # the shared draft, the second draft and the pick: every turn the arm spent
+        self.assertEqual((got["cost"], got["drafts"], got["turns"]), (0.1, 2, 3))
 
     def test_best2_maps_the_pick_back_through_a_swapped_label_order(self):
         from evals import arms
@@ -1053,7 +1054,8 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn("no dates.", sent[1]["messages"][0]["content"])
         self.assertEqual((got["plan"], got["weak"], got["same"], got["verdict"]),
                          ("Revised, with dates.", True, False, "weak"))
-        self.assertEqual((got["cost"], got["cost_codex"]), (0.11, 0.02))
+        # the draft and the revise out of the lead's own thread, plus the check turn
+        self.assertEqual((got["cost"], got["cost_codex"], got["turns"]), (0.11, 0.02, 3))
 
     def test_xcheck_on_pass_keeps_the_draft_and_sends_nothing_more(self):
         from evals import arms
@@ -1061,13 +1063,14 @@ class AccuracyArms(unittest.TestCase):
         with mock.patch.object(arms, "xcheck_engine"):
             got = arms.xcheck_arm(lambda p: sent.append(p) or [{"chat_id": "c9"}],
                                   {"id": "c", "lead": "cmo", "checker": "gtm", "brief": "b", "intake": "x"},
-                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"},
+                                  "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done",
+                                          "turns": 1},
                                   thread=lambda c: [{"role": "assistant", "bot": "gtm", "content": "PASS",
                                                      "cost": 0.01}])
         self.assertEqual(len(sent), 1)
         self.assertEqual((got["plan"], got["weak"], got["verdict"], got["same"]),
                          ("Draft one.", False, "pass", True))
-        self.assertEqual((got["cost"], got["cost_codex"]), (0.06, 0.01))
+        self.assertEqual((got["cost"], got["cost_codex"], got["turns"]), (0.06, 0.01, 2))
 
     def test_the_codex_pin_is_cleared_even_when_the_turn_raises(self):
         from dashboard.engines import config

@@ -112,6 +112,7 @@ def best2_arm(post, case, lead, draft, thread=None, run=1, ask=None):
     thread = thread or compare._thread
     started = time.time()
     first = (draft.get("plan") or "").strip()
+    drafted = int(draft.get("turns") or 0)  # the shared draft's own turns, part of what this arm costs
     events = post({"messages": [{"role": "user", "content": ask or compare.alone(case)}],
                    "room_id": compare.ROOM})
     chat_b = next((e["chat_id"] for e in events if isinstance(e.get("chat_id"), str)), None)
@@ -119,8 +120,8 @@ def best2_arm(post, case, lead, draft, thread=None, run=1, ask=None):
     second = _reply(msgs_b, lead)
     err = next((str(e["error"]) for e in events if e.get("error")), "")
     base = {"chat": chat_b, "ticks": 0, "cost": round((draft.get("cost") or 0) + _cost(msgs_b), 6),
-            "turns": sum(1 for m in msgs_b if m.get("role") != "user"), "picked": "none", "same": True,
-            "plan": first, "drafts": 2}
+            "turns": drafted + sum(1 for m in msgs_b if m.get("role") != "user"), "picked": "none",
+            "same": True, "plan": first, "drafts": 2}
     if not second:
         return {**base, "status": "failed", "why": " ".join(x for x in (NO_SECOND, err) if x),
                 "drafts": 1, "seconds": round(time.time() - started, 1)}
@@ -140,7 +141,7 @@ def best2_arm(post, case, lead, draft, thread=None, run=1, ask=None):
             "why": why or ("" if taken else "The checker picked neither draft."),
             "plan": second if taken == 2 else first, "picked": taken or "none", "same": taken != 2,
             "cost": round((draft.get("cost") or 0) + _cost(msgs_b) + _cost(msgs_p), 6),
-            "turns": sum(1 for m in (*msgs_b, *msgs_p) if m.get("role") != "user"),
+            "turns": drafted + sum(1 for m in (*msgs_b, *msgs_p) if m.get("role") != "user"),
             "seconds": round(time.time() - started, 1)}
 
 
@@ -168,7 +169,8 @@ def xcheck_arm(post, case, lead, draft, thread=None, engine=CROSS_ENGINE):
     codex = round(_cost(msgs_c), 6)
     base = {"chat": chat_c, "ticks": 0, "plan": first, "weak": False, "verdict": verdict, "same": True,
             "cost": round((draft.get("cost") or 0) + codex, 6), "cost_codex": codex,
-            "turns": sum(1 for m in msgs_c if m.get("role") != "user")}
+            # the shared draft's own turns too: the revise path reads them back from its thread
+            "turns": int(draft.get("turns") or 0) + sum(1 for m in msgs_c if m.get("role") != "user")}
     if verdict != "weak":
         return {**base, "status": "failed" if err or not said else "done",
                 "why": err or ("" if said else NO_CHECK),
