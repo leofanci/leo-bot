@@ -1,7 +1,7 @@
-"""The measurement arms of `evals --compare`: two accuracy levers, priced before either one ships.
+"""The measurement arms of `evals --compare`: accuracy levers, priced before any of them ships.
 
 Nothing here is product behavior. Each arm is built from messages the owner could type in the
-fixture workspace, and both start from the single arm's own draft, so an arm differs from the
+fixture workspace, and each starts from the single arm's own draft, so an arm differs from the
 baseline in its lever and in nothing else:
 
 - best2: the lead drafts a second answer to the same message, a checker bot reads both drafts
@@ -9,9 +9,13 @@ baseline in its lever and in nothing else:
   The lever is selection, so nothing is rewritten.
 - xcheck: a checker bot on another provider reads the draft with the workflow check phase's own
   wording, and on `WEAK:` the lead revises it once in its own thread.
+- revise: the lead revises its own draft once, against the same criteria, with nobody checking.
+  This is xcheck minus its check turn. The first xcheck run never answered `PASS`, so what it
+  measured may have been the revision and not the check; the two arms together separate them.
 
-An arm whose lever did not fire (the picker took the first draft, the check passed) hands back the
-baseline's own text. `compare.judge_pair` records that as a tie and spends no judge call.
+An arm whose lever did not fire (the picker took the first draft, the check passed, no revision came
+back) hands back the baseline's own text. `compare.judge_pair` records that as a tie and spends no
+judge call.
 
 See docs/superpowers/specs/2026-12-05-accuracy-arms-design.md.
 """
@@ -53,6 +57,17 @@ REVISE_ASK = (
     "@{lead} A reviewer read your answer above and found this missing: {note}\n\n"
     "Fix what holds up. For anything that does not, keep your choice and give the reason in one "
     "line at the end, starting `Kept:`. {rules}\n\nWrite the output in your reply. Do not save anything.")
+NO_REVISE = "The lead did not revise."
+# The same criteria the check phase names, asked of the lead itself with nobody checking: this arm
+# is the xcheck arm minus its check turn, so the two differ in the check and in nothing else.
+SELF_REVISE_ASK = (
+    "@{lead} Read your answer above once more and make it stronger wherever it is weak.\n\n"
+    "It should give what the request asks for: specifics, numbers, dates and owners; nothing "
+    "presented as known that the request and the project notes do not carry; the risks named; and "
+    "a first step the owner can take this week.\n\n"
+    "Fix what does not hold up. For anything that already does, keep your choice and give the "
+    "reason in one line at the end, starting `Kept:`. {rules}\n\nWrite the output in your reply. "
+    "Do not save anything.")
 
 
 def label_order(case_id, run=1):
@@ -183,8 +198,35 @@ def xcheck_arm(post, case, lead, draft, thread=None, engine=CROSS_ENGINE):
     revised = _reply(msgs_r, lead)
     why = next((str(e["error"]) for e in rev if e.get("error")), "")
     return {**base, "chat": chat_r, "status": "failed" if why or not revised else "done",
-            "why": why or ("The lead did not revise." if not revised else ""),
+            "why": why or (NO_REVISE if not revised else ""),
             "plan": revised or first, "weak": True, "same": not revised or revised == first,
             "cost": round(_cost(msgs_r) + codex, 6),
             "turns": sum(1 for m in (*msgs_c, *msgs_r) if m.get("role") != "user"),
+            "seconds": round(time.time() - started, 1)}
+
+
+def revise_arm(post, case, lead, draft, thread=None):
+    """The revise-once arm: `draft` is the single arm's finished row, and the lead revises it once in
+    its own thread, against the same criteria the check phase names, with nobody checking and no note
+    to answer. It is the xcheck arm minus the cross-provider turn, so the two together price what the
+    check itself is worth on top of the revision.
+
+    `same` says whether the text is the baseline's, which happens when no revision came back."""
+    from dashboard import workflow_turns
+    thread = thread or compare._thread
+    started = time.time()
+    first = (draft.get("plan") or "").strip()
+    rev = post({"messages": [{"role": "user", "content": SELF_REVISE_ASK.format(
+        lead=lead, rules=workflow_turns.REVISE_RULES)}],
+        "room_id": compare.ROOM, "chat_id": draft.get("chat")})
+    chat_r = next((e["chat_id"] for e in rev if isinstance(e.get("chat_id"), str)), draft.get("chat"))
+    msgs_r = thread(chat_r)
+    revised = _reply(msgs_r, lead)
+    why = next((str(e["error"]) for e in rev if e.get("error")), "")
+    # The revise turn runs in the draft's own thread, so its messages carry the draft's cost and turn
+    # as well: that is the whole arm, the same way the xcheck arm counts its revise path.
+    return {"chat": chat_r, "ticks": 0, "status": "failed" if why or not revised else "done",
+            "why": why or ("" if revised else NO_REVISE), "plan": revised or first,
+            "same": not revised or revised == first, "cost": round(_cost(msgs_r), 6),
+            "turns": sum(1 for m in msgs_r if m.get("role") != "user"),
             "seconds": round(time.time() - started, 1)}

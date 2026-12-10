@@ -1105,6 +1105,50 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual((got["plan"], got["weak"], got["status"]), ("Draft one.", False, "failed"))
         self.assertIn("Codex is not installed", got["why"])
 
+    def test_revise_asks_the_lead_to_strengthen_its_own_draft(self):
+        from evals import arms
+        sent = []
+        threads = {"c1": [{"role": "user", "content": "@cmo b"},
+                          {"role": "assistant", "bot": "cmo", "content": "Draft one.", "cost": 0.05},
+                          {"role": "user", "content": "revise"},
+                          {"role": "assistant", "bot": "cmo", "content": "Stronger, with dates.", "cost": 0.04}]}
+        got = arms.revise_arm(lambda p: sent.append(p) or [{"chat_id": "c1"}],
+                              {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"},
+                              "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done",
+                                      "turns": 1},
+                              thread=lambda c: threads.get(c, []))
+        self.assertEqual(len(sent), 1)  # one turn only: nobody checks
+        self.assertEqual(sent[0]["chat_id"], "c1")  # the lead revises in its own thread
+        ask = sent[0]["messages"][0]["content"]
+        self.assertTrue(ask.startswith("@cmo "))
+        self.assertNotIn("reviewer", ask)
+        self.assertIn("specifics, numbers, dates and owners", ask)  # the check phase's own criteria
+        self.assertEqual((got["plan"], got["same"], got["status"]), ("Stronger, with dates.", False, "done"))
+        self.assertEqual((got["cost"], got["turns"]), (0.09, 2))  # the draft and the revise
+
+    def test_revise_with_nothing_back_keeps_the_draft(self):
+        from evals import arms
+        got = arms.revise_arm(lambda p: [{"chat_id": "c1"}],
+                              {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"},
+                              "cmo", {"plan": "Draft one.", "cost": 0.05, "chat": "c1", "status": "done"},
+                              thread=lambda c: [])
+        self.assertEqual((got["plan"], got["same"], got["status"]), ("Draft one.", True, "failed"))
+        self.assertEqual(got["why"], arms.NO_REVISE)
+
+    def test_the_revise_arm_needs_no_checker_and_runs_every_lead_case(self):
+        case = next(c for c in compare.load() if "lead" in c and "checker" not in c)
+        self.assertIn("revise", compare.DEPENDENT)  # still built on the single arm's draft
+        self.assertNotIn("revise", compare.NEEDS_CHECKER)
+        self.assertEqual(compare.arm_order(case, ("revise",))[:2], ["single", "revise"])
+        asked = []
+        with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
+                mock.patch.object(compare.subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["--revise"])
+        run.assert_not_called()
+        self.assertIn(f"Compare runs {len(compare.load())} cases", asked[0])  # none skipped
+        self.assertIn("revise turn", asked[0])
+
     def test_xcheck_needs_codex_ready(self):
         from dashboard.engines import registry
         with mock.patch.object(registry, "statuses", return_value=[{"id": "codex", "ok": False}]), \
@@ -1174,17 +1218,17 @@ class Cli(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(entry.main(["--bogus"]), 2)
         self.assertIn("--compare [--plan]", err.getvalue())
-        for flag in ("--best2", "--xcheck", "--repeat N"):
+        for flag in ("--best2", "--xcheck", "--revise", "--repeat N"):
             self.assertIn(flag, err.getvalue())
 
     def test_the_measurement_flags_pass_through(self):
         args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck",
-                                                 "--repeat", "2", "--yes"])
+                                                 "--revise", "--repeat", "2", "--yes"])
         with mock.patch.object(leobot.subprocess, "call", return_value=0) as call:
             self.assertEqual(leobot.cmd_eval(args), 0)
         cmd = call.call_args[0][0]
         self.assertEqual(cmd[cmd.index("--repeat") + 1], "2")
-        for flag in ("--best2", "--xcheck"):
+        for flag in ("--best2", "--xcheck", "--revise"):
             self.assertIn(flag, cmd)
 
     def test_the_measurement_flags_need_compare(self):
