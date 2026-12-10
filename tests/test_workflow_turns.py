@@ -1648,6 +1648,22 @@ class FixesOnlySecondTry(unittest.TestCase):
         self.assertIn("Second try. What was missing last time", workflow_turns._instructions(nxt, self.wf))
 
 
+class TightResult(unittest.TestCase):
+    """A plan's last step writes the owner's result tight, under a word cap; middle steps and
+    workflow files are unchanged."""
+
+    def test_only_a_plans_last_step_is_capped(self):
+        lines = ["bot: cmo | output: notes | gate: no", "bot: gtm | output: the plan | gate: approval | checker: product"]
+        wf = workflow_turns.plan_workflow({"title": "Demo", "brief": "x", "lines": lines})
+        run = workflows.new_run(wf, "x", "acme", "acme/general")
+        self.assertNotIn(workflow_turns.TIGHT_RULE, workflow_turns._instructions(run, wf))
+        last = workflow_turns._instructions(dict(run, step=1), wf)
+        self.assertIn(workflow_turns.TIGHT_RULE, last)
+        self.assertIn("Never point to an earlier step", last)
+        file_wf = workflows.Workflow("Demo", "", wf.steps, "", plan=False)
+        self.assertNotIn(workflow_turns.TIGHT_RULE, workflow_turns._instructions(dict(run, step=1), file_wf))
+
+
 class DoubtAdvisor(unittest.TestCase):
     """A plan's last step still weak after its fixes-only retry gets one terse advisor round, then a
     last fixes-only try and check; weak again, the run pauses as before."""
