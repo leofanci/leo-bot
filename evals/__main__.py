@@ -17,7 +17,7 @@ def main(argv):
     if argv:
         print("usage: python -m evals [--live [--engine ID] [--case ID ...] [--yes]]\n"
               "       python -m evals --compare [--plan] [--find] [--auto] [--best2] [--xcheck] "
-              "[--repeat N] [--engine ID] [--case ID ...] [--cases-file PATH] [--yes]",
+              "[--revise] [--repeat N] [--engine ID] [--case ID ...] [--cases-file PATH] [--yes]",
               file=sys.stderr)
         return 2
     # Offline evals never touch the real home folder: a temp one, set before anything imports paths.
