@@ -705,12 +705,38 @@ def skipped(case, arm, run=1):
     return out
 
 
+def case_runs(post, case, lead, rows, find=False, run=1):
+    """Every arm's runner for one case, by name. A dependent arm reads the single arm's finished row
+    out of `rows`, which `run_arms` fills as it goes, so `single` has to run before it."""
+    from evals.arms import best2_arm, xcheck_arm  # by name: arms builds on this module's helpers
+
+    def flow(name):
+        maker = _one_step(name).steps[0].bot
+        return lambda: _arm(post, {"messages": [{"role": "user", "content": f"/{name} {case['brief']}"}],
+                                   "room_id": ROOM}, maker, True)
+
+    runs = {"single": lambda: _arm(post, {"messages": [{"role": "user", "content": alone(case, find)}],
+                                          "room_id": ROOM}, lead, False),
+            "plan": lambda: plan_arm(post, case, lead),
+            "auto": lambda: auto_arm(post, case, lead),
+            # The lookup arm: the lead asked plainly, free to send its own FIND lines.
+            "find": lambda: _arm(post, {"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}],
+                                        "room_id": ROOM}, lead, False),
+            # Built on the single arm's draft, which arm_order ran first (DEPENDENT).
+            "best2": lambda: best2_arm(post, case, lead, rows["single"], run=run, ask=alone(case, find)),
+            "xcheck": lambda: xcheck_arm(post, case, lead, rows["single"])}
+    if "workflow" in case:
+        runs["workflow"] = flow(case["workflow"])
+    if case.get("baseline"):
+        runs["baseline"] = flow(case["baseline"])
+    return runs
+
+
 def _child(args):
     import threading
     from http.server import ThreadingHTTPServer
     from core import paths
     import dashboard.server as server
-    from evals import arms  # imported here: arms builds on this module's helpers
     root = paths.DATA
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -724,39 +750,18 @@ def _child(args):
                 continue
             _fixture(root, case)
 
-            def flow(name, case=case):
-                maker = _one_step(name).steps[0].bot
-                return lambda: _arm(client.post, {"messages": [{"role": "user", "content": f"/{name} {case['brief']}"}],
-                                                  "room_id": ROOM}, maker, True)
             # the single bot: the workflow's maker with its skill, or the case's lead
             lead = _one_step(case["workflow"]).steps[0].bot if "workflow" in case else case["lead"]
             rows = {}  # each arm's row as it finishes: an arm built on the single arm's draft reads it here
-            runs = {"single": lambda lead=lead, case=case: _arm(
-                client.post, {"messages": [{"role": "user", "content": alone(case, args.find)}],
-                              "room_id": ROOM}, lead, False),
-                "plan": lambda case=case, lead=lead: plan_arm(client.post, case, lead),
-                "auto": lambda case=case, lead=lead: auto_arm(client.post, case, lead),
-                # The lookup arm: the lead asked plainly, free to send its own FIND lines.
-                "find": lambda lead=lead, case=case: _arm(
-                    client.post, {"messages": [{"role": "user", "content": f"@{lead} {case['brief']}"}],
-                                  "room_id": ROOM}, lead, False),
-                # Built on the single arm's draft, which arm_order ran first (DEPENDENT).
-                "best2": lambda case=case, lead=lead, rows=rows, run=run: arms.best2_arm(
-                    client.post, case, lead, rows["single"], run=run, ask=alone(case, args.find)),
-                "xcheck": lambda case=case, lead=lead, rows=rows: arms.xcheck_arm(
-                    client.post, case, lead, rows["single"])}
-            if "workflow" in case:
-                runs["workflow"] = flow(case["workflow"])
-            if case.get("baseline"):
-                runs["baseline"] = flow(case["baseline"])
+            runs = case_runs(client.post, case, lead, rows, args.find, run)
             if "lead" in case and not case.get("checker") and any(a in extra for a in DEPENDENT):
                 results.append(skipped(case, next(a for a in DEPENDENT if a in extra), run))
                 print(f"{'skipped':>8} {case['id']} run {run}", file=sys.stderr, flush=True)
                 continue
             try:
                 order = arm_order(case, extra, run)
-                arms = run_arms(order, {a: runs[a] for a in order}, rows)
-                result = judge_case(case, arms, _judge(root, lead), extra, run)
+                got = run_arms(order, {a: runs[a] for a in order}, rows)
+                result = judge_case(case, got, _judge(root, lead), extra, run)
             except Exception as e:  # noqa: BLE001 - one broken case must not lose the others
                 result = {"id": case["id"], "run": run, "workflow": case.get("workflow"), "better": "none",
                           "scores": {}, "why": f"crashed: {type(e).__name__}: {e}", "arms": {}, "judge_cost": 0.0}

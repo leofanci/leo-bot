@@ -855,6 +855,21 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual(ran, ["single", "single"])  # the dependent arm saw the finished row
         self.assertEqual(out, rows)
 
+    def test_every_case_in_a_run_reaches_the_dependent_arms(self):
+        # One runner set per case, and the next case's set must still reach the arm helpers: the
+        # runners live outside the case loop so no local of the loop can shadow them.
+        from evals import arms
+        seen = []
+        with mock.patch.object(arms, "best2_arm", side_effect=lambda *a, **k: seen.append(a[3])), \
+                mock.patch.object(arms, "xcheck_arm", side_effect=lambda *a, **k: seen.append(a[3])):
+            for case in [c for c in compare.load() if "checker" in c][:2]:
+                rows = {"single": {"plan": f"{case['id']} draft"}}
+                runs = compare.case_runs(lambda p: None, case, case["lead"], rows)
+                runs["best2"]()
+                runs["xcheck"]()
+        self.assertEqual(len(seen), 4)
+        self.assertEqual(len({r["plan"] for r in seen}), 2)  # each case's own draft, not the first's
+
     def test_repeat_bounds(self):
         for bad in ("0", "4"):
             with self.subTest(bad), mock.patch("builtins.input", side_effect=AssertionError("asked")), \
