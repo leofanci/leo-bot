@@ -2980,11 +2980,13 @@ def _jobs_view(ws):
 # restores what the card set while nothing changed since.
 
 NEW_BOT_RULE = ("Before a create, ask up to three short questions (purpose, who it reports to, "
-                "what it may touch) unless already answered.\n")
+                "what it may touch); when the request answers them, write the block instead.\n")
 TEAM_RULE = (
     "## Team changes\n"
     "Only when the owner asks to change the team, end your reply with one block; nothing changes until "
-    "the owner approves the card.\n" + NEW_BOT_RULE +
+    "the owner approves the card.\n"
+    "The block is the card: a reply that describes a change without ending in it changes nothing, "
+    "however it is worded.\n" + NEW_BOT_RULE +
     "TEAM: <short title>\n"
     "why: <one line>\n"
     "1. create: <new-id> | name: <Name> | reports_to: <bot> | skills: <a, b> | "

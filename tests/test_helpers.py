@@ -178,6 +178,13 @@ class Rail(unittest.TestCase):
         self.assertIn("FIND /<skill>:", ai_rules.TEAMMATE)
         self.assertIn("max 3", ai_rules.TEAMMATE)
 
+    def test_a_chat_answer_loads_the_skill_that_covers_it(self):
+        # A DM answered a positioning question well and never loaded the skill, which the old
+        # wording allowed: it asked for the skill only when drafting or saving (evals --live).
+        from dashboard import ai_rules
+        self.assertIn("Answering, drafting or saving work one covers", ai_rules.TEAM_TAGGING)
+        self.assertIn("A short answer in chat counts.", ai_rules.TEAM_TAGGING)
+
 
 class CompareArm(unittest.TestCase):
     def test_find_pairs_and_arm_order(self):

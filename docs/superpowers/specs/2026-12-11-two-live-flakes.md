@@ -42,3 +42,23 @@ Neither change touches an expectation, and no check is loosened.
 A case that still fails once in six is not fixed, and then what changes is the expectation, with the
 reason written here. A case that passes six times is reported as what it is: six samples, not a proof
 that a model never varies again.
+
+## Outcome: both clauses met, and the suite is clean
+
+| clause | required | measured | |
+|---|---|---|---|
+| 1 DM loads its skill | 6 passes of 6 | **6 of 6**, $0.0096 | pass |
+| 2 team change raises its card | 6 passes of 6 | **6 of 6**, $0.0865 | pass |
+| 3 full suite | no case regresses | **27 of 27**, $0.4908 | pass |
+
+Before the change each case failed 1 run in 3: the DM answered without loading its skill, and the team
+request answered with a promise and no block. After it, twelve samples in a row hold, and the whole
+suite passes for the first time in any run saved in `~/.leobot/evals/`.
+
+What this is and is not: twelve samples of two prompts on one engine. It says the instruction a model
+was given now matches what the check asks of it, in the cases where the old wording left the call to
+chance. It does not say a model never varies again, and the next suite is the place that would show it.
+
+Both fixes are wording, and both make the product clearer to the owner rather than only greener in the
+suite: a skill is loaded for the work it covers even when the answer is short, and a bot can no longer
+tell the owner a card is waiting when nothing was raised.
