@@ -153,3 +153,41 @@ pair measured.
 - The criteria list and the consistency line ship together, and no run separates them.
 - The section is measured on lead-style decision requests. It says `Asked for a decision, plan or
   recommendation`, so a short chat turn should ignore it, but no run measures what it does to one.
+
+## The follow-up: the closing line, and the short turn (gates before the runs)
+
+Both gaps above are measured here, each with its own rule fixed before its run. The section as shipped
+is not changed by this work unless a run says to change it.
+
+**What the harness gained.** `ai_rules.ANSWER` is now built from `ANSWER_CRITERIA` (the heading and
+four bullets) and `ANSWER_CONSISTENT` (the closing line), with the shipped text byte for byte what it
+was. `dashboard.server.answer_section` reads `LEOBOT_ANSWER_RAIL` and answers `full` (the product),
+`list` (the criteria without the closing line) or `off` (nothing), and `--rail-base off|list` pins what
+every arm but the rail arm carries. The saved run records which baseline it used.
+
+### Run A: what the closing line is worth
+
+`python -m evals --compare --rail --rail-base list --repeat 2 --cases-file evals/cases/rail.json
+--engine claude-code --yes`. Twelve pairs, each the whole section against its own criteria without the
+closing line, so the only difference between the arms is that one sentence.
+
+These are the six cases the first run read. That is allowed here because nothing in the section was
+written from their replies: both arms carry wording that predates them, and the comparison is between
+two variants of it, not between a prompt and the cases it was fitted to.
+
+- **Keep the line** if the full section wins at least 7 of 12, with at most 2 losses.
+- **Cut it** on anything else, including a draw: a sentence in every turn's prompt that cannot be
+  measured does not earn its place. Cutting it is this spec's own change, in the same PR.
+
+### Run B: what the section does to a short turn
+
+`python -m evals --live --engine claude-code --yes`, the 27-case live suite, which runs the product's
+own rail and so carries the section. `evals/cases/live.json` gains
+`one-line-question-stays-one-line`: a question whose honest answer is one sentence, capped at 300
+characters, next to the three 800-character cases that already ask for a tagline, a lookup and a
+subject line.
+
+- **Pass** if every case with a `max_chars` or `max_bullets` expectation passes, the new one included,
+  and the suite shows no failure the last saved live run did not already have.
+- **Fail** means the section grows answers that should stay short, and then it gains a clause saying
+  so, measured by the same suite in this PR.

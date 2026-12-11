@@ -266,28 +266,31 @@ def criteria_arm(post, case, lead, thread=None):
 
 
 @contextlib.contextmanager
-def answer_rail():
-    """The answer rail (`ai_rules.ANSWER`) on for the sessions opened inside this block, and pinned
-    off again whatever happens. The harness pins it off for the whole run, so every other arm answers
-    as the bot the earlier runs measured, and this is the only turn that carries the section."""
+def answer_rail(variant="full"):
+    """The answer section the sessions opened inside this block carry (`full`, `list` or `off`), and
+    the run's own variant again whatever happens. The run pins the baseline's variant for every other
+    arm, so this is the only turn whose section differs from it."""
     from dashboard import server
-    was = os.environ.get(server.NO_ANSWER_RAIL)
-    os.environ[server.NO_ANSWER_RAIL] = "0"
+    was = os.environ.get(server.ANSWER_RAIL)
+    os.environ[server.ANSWER_RAIL] = variant
     try:
         yield
     finally:
         if was is None:
-            os.environ.pop(server.NO_ANSWER_RAIL, None)
+            os.environ.pop(server.ANSWER_RAIL, None)
         else:
-            os.environ[server.NO_ANSWER_RAIL] = was
+            os.environ[server.ANSWER_RAIL] = was
 
 
-def rail_arm(post, case, lead, thread=None):
+def rail_arm(post, case, lead, thread=None, variant="full"):
     """The answer-rail arm: the single arm's own message, word for word, answered with the answer
     section in the system prompt. The lever is the rail, so the ask carries nothing extra and the arm
     adds no turn. The shipping half of what the criteria arm measured in the message instead.
 
+    Against a baseline pinned to `list` (`--rail-base list`) the pair prices the closing consistency
+    line alone, which the first run carried without separating it.
+
     Built on no draft, so it is not a DEPENDENT arm and its order rotates."""
-    with answer_rail():
+    with answer_rail(variant):
         return compare._arm(post, {"messages": [{"role": "user", "content": compare.alone(case)}],
                                    "room_id": compare.ROOM}, lead, False)
