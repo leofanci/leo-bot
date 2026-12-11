@@ -172,7 +172,7 @@ Canvases/lists: `get-canvas`/`get-list` first, then `add-block`/`update-block`/`
 Do not paste full memo/intake/roadmap text in chat; never echo artifact bodies."""
 
 TEAM_TAGGING = """## Skills and saves
-Your card lists your skills. Drafting or saving work one covers → `get-skill --name <name>` first; it stays active.
+Your card lists your skills. Answering, drafting or saving work one covers → `get-skill --name <name>` first; it stays active. A short answer in chat counts.
 Private turns may propose a save (Approval above). Posts: `content-brief`.
 A loaded or injected skill is your playbook; its tab/section steps are filing the commands do. Talk per How you work.
 Run skills yourself; never tell the user to run a skill."""

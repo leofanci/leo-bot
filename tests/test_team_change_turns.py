@@ -194,7 +194,11 @@ class TeamTurns(_TurnBase):
         self.ask("@gtm hello", ["hi"])
         self.assertIn(server.SELF_RULE.format(bot="gtm"), self.runs[-1]["text"])
         self.assertNotIn(server.TEAM_RULE, self.runs[-1]["text"])
-        self.assertLess(len(server.TEAM_RULE), 900)
+        self.assertLess(len(server.TEAM_RULE), 1050)
+        # A reply that describes a change without the block raised nothing, and the owner saw a
+        # promise with no button (evals --live, 2026-12-11): the rule now says the block is the card.
+        self.assertIn("The block is the card", server.TEAM_RULE)
+        self.assertIn("write the block instead", server.TEAM_RULE)
         self.assertLess(len(server.SELF_RULE), 400)
         with mock.patch.object(server, "_shared_room", return_value=True):
             self.ask("hello", ["hi"])
@@ -209,7 +213,11 @@ class TeamTurns(_TurnBase):
     def test_rule_lists_update_fields_and_stays_short(self):
         self.assertIn("reports_to, skills, default_skill, model, engine, instructions, instructions+",
                       server.TEAM_RULE)
-        self.assertLess(len(server.TEAM_RULE), 900)
+        self.assertLess(len(server.TEAM_RULE), 1050)
+        # A reply that describes a change without the block raised nothing, and the owner saw a
+        # promise with no button (evals --live, 2026-12-11): the rule now says the block is the card.
+        self.assertIn("The block is the card", server.TEAM_RULE)
+        self.assertIn("write the block instead", server.TEAM_RULE)
 
     def test_hop_prompt_has_no_team_rule_and_hop_never_cards(self):
         out, rec = self.ask("hello", ["HANDOFF @cmo: write the copy",
