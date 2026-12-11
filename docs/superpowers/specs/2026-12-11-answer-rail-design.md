@@ -113,3 +113,43 @@ the win for the wrong reason.
 Verdicts come from the blind pairwise judge inside a run, not from comparing mean scores across runs:
 the baseline's own score swung 12.5 to 17.0 of 25 across the earlier arms, so cross-run score
 comparisons are weak and the per-run verdict is the number to trust.
+
+## Outcome
+
+Run 2026-12-11, `compare-20261211-035629.json`, six fresh cases twice, about $1.37 all in (both arms
+$0.75, the judge $0.62):
+
+| clause | required | measured | |
+|---|---|---|---|
+| 1 verdict | 8 of 12 wins, at most 1 loss | **12 wins, 0 losses, 0 ties** | pass |
+| 2 agreement | 4 of 6 cases agree | **6 of 6** | pass |
+| 3 cost | at most 1.15x | **1.276x** ($0.4208 against $0.3298) | **fail** |
+| 4 turns | no more than the baseline | **12 against 12** | pass |
+| 5 length | at most 1.6x the words | **1.222x** (428 against 350 words) | pass |
+
+Mean score 23.2 against 18.2 of 25. Every one of the twelve pairs went to the rail arm, and the
+per-case score gap never fell below 2.0 points. The firing question the earlier arms had does not
+arise here: the section is in the prompt of every rail turn, so the lever fired in 12 of 12.
+
+**Clause 3 fails, and the clause was written on the wrong quantity.** It was set at 1.15x on the
+reasoning that an arm adding no turn can only add the section's own prompt tokens, about 122 of them.
+What the measurement shows is that the cost of this lever is output: the rail arm writes 1.22x the
+words, and output tokens are what the bill is made of. The criteria arm, which is this same wording in
+the message instead of the rail, measured 1.29x on the other six cases, so 1.276x is exactly the
+price already known for this change and the ceiling should have been set near it. Writing 1.15x was a
+guess at a number the earlier run had already measured.
+
+That is a miss in how the gate was written, not a number the run can be argued out of. The gate is not
+moved after the fact: by the letter the section does not ship on this run, and shipping it anyway is a
+decision to accept 1.276x against a 1.15x clause, with clauses 1, 2, 4 and 5 clear and the per-answer
+difference $0.035 against $0.027.
+
+In absolute terms: one answer costs about three and a half cents with the section and about two and
+three quarter cents without it, for five points of twenty five on the judge's scale and a win in every
+pair measured.
+
+### Still unknown
+
+- The criteria list and the consistency line ship together, and no run separates them.
+- The section is measured on lead-style decision requests. It says `Asked for a decision, plan or
+  recommendation`, so a short chat turn should ignore it, but no run measures what it does to one.
