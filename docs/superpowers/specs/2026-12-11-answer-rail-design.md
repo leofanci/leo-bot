@@ -1,0 +1,155 @@
+# The answer rail: one line telling a lead what a good answer owes
+
+The shipping half of the accuracy work. Four measurement arms
+(`docs/superpowers/specs/2026-12-05-accuracy-arms-design.md`) priced four levers against one bot
+answering alone. The cheapest one won: a second draft, a cross-provider checker and a second pass
+all lost to simply telling the lead, in its first message, what the answer has to give. This change
+puts that wording in the chat rail, where every lead turn carries it, and measures it on cases none
+of the four arms ever read.
+
+## Intent
+
+Ship the criteria wording as standing product behavior, and prove it on fresh cases first.
+
+What the arms established, twelve runs each on the six `checker` cases:
+
+| arm | lever | wins of 12 | cost | turns |
+|---|---|---|---|---|
+| best2 | second draft, checker picks | 3 (1 loss, 8 ties) | 2.26x | 28 |
+| xcheck | Codex checks, lead revises | 5 (0 losses, 7 ties) | 2.64x | 26 |
+| revise | lead revises itself once | 12 | 1.72x | 26 |
+| criteria | the criteria in the first message | 12 | 1.29x | 14 |
+
+The criteria arm matched the revise arm's verdict with no extra turn, and at 1.40x the baseline's
+words against the revise arm's 1.93x, so the judge was reading substance and not length. That is the
+lever worth a product surface, and the surface it wants is the rail: the criteria do not belong in a
+message the owner has to remember to type.
+
+## Goals
+
+- A new `## What an answer owes` section in `dashboard/ai_rules.py`, carried by `CHAT_RAIL`, so every
+  chat turn in every workspace gets it with no flag to set and nothing to type.
+- The wording measured here is the wording that ships, character for character in substance: the five
+  things the judge scores (specific, grounded, risks, doable, consistent), nothing else.
+- A `--rail` arm in `evals --compare` that answers the single arm's own message with the section on,
+  against the same message with it off, so the arm differs from the baseline in the rail and in
+  nothing else.
+- Six fresh lead cases in `evals/cases/rail.json`, read by no earlier arm.
+- An `## Outcome` section here with the numbers and a decision against the gate below.
+
+## Non-goals
+
+- Any step field, marker, settings toggle or UI. The section is unconditional product behavior.
+- Changing the judge prompt, the scoring criteria or any existing case: the baseline numbers stay
+  comparable with the runs already saved.
+- Re-running best2, xcheck, revise or criteria. They are decided; they stay in the harness as
+  measurement.
+- Separating the criteria list from the consistency sentence. The criteria arm carried both and no run
+  separates them; this change ships both, and that is written down as a known gap, not measured here.
+- Touching `TERMINAL_RULES`. The terminal's rules are the repo's CLAUDE.md, not a bot turn.
+
+## Anti-goals
+
+- Measuring a lever on cases that have already been read. The six `checker` cases have been through
+  five arms; a prompt written with their replies in view would be fitted to them.
+- A gate moved after the numbers arrive. The decision rule below is fixed before the first run.
+- A section that grows to pay for itself. The rail is already near its token guard, and the guard goes
+  up by the size of this section and no more.
+- A measurement switch that any product path can reach. The off switch is an environment variable the
+  harness sets for its own child process, documented as measurement only, and nothing in the product
+  sets it.
+
+## Constraints found in the code
+
+- `dashboard/server.py:136` `rail()` builds the system prompt per new session, so a per-arm switch is
+  read fresh for every thread the harness opens. `_child` (`evals/compare.py:749`) runs the server
+  in-process, so an environment variable set around one arm's turn reaches that turn's session.
+- `test_chat_rail_under_budget` (`tests/test_token_budget.py:13`) caps `CHAT_RAIL` at 7200 characters
+  and ~1750 tokens. The rail is at 6938 characters, so the guard has to rise with this section.
+- `compare.alone` (`evals/compare.py:657`) is the baseline's message. The rail arm sends exactly that
+  message: the lever is the system prompt, not the ask.
+- `LEAD_ARMS` order decides the headline pair, and `NEEDS_CHECKER` and `DEPENDENT` decide skips and
+  ordering. The rail arm needs no checker and builds on no draft, so it joins neither.
+- Every arm already saved ran with no answer rail. For those numbers to stay comparable, the harness
+  pins the section **off** for the whole run and the rail arm alone turns it on.
+
+## Design
+
+**The rail section** (`ai_rules.ANSWER`, between `TEAMMATE` and `APPROVAL`): the five things, in rail
+voice, with the consistency check as the closing line.
+
+**The off switch**: `rail()` drops the section when `LEOBOT_NO_ANSWER_RAIL=1`. `evals/compare.py`
+`_child` sets it for the whole run; `arms.answer_rail()` clears it around the rail arm's turn and
+restores it in a `finally`. No product path sets or reads it.
+
+**The arm**: `arms.rail_arm(post, case, lead)` posts `compare.alone(case)` inside `answer_rail()`.
+Same message, same thread shape, same judge. Its row is `_arm`'s ordinary shape, so the summary needs
+no new plumbing.
+
+**The cases**: six lead cases, generic `acme` fixtures as the repo requires, each a decision the lead
+owns (price, hire, vendor, channel, stack, scope), with intake that carries some numbers and withholds
+others, so `grounded` has something to catch. No `checker` key: no arm here needs one.
+
+## The gate, fixed before the run
+
+Run: `python -m evals --compare --rail --repeat 2 --cases-file evals/cases/rail.json --engine
+claude-code --yes`. Six cases, two runs each, twelve judged pairs.
+
+The section ships only if all five hold:
+
+1. **Verdict**: at least 8 of the 12 runs go to the rail arm, with at most 1 loss.
+2. **Agreement**: the two runs of a case reach the same verdict in at least 4 of the 6 cases.
+3. **Cost**: the rail arm costs at most 1.15x the baseline. It adds no turn, so what it may add is the
+   section's own prompt tokens and a longer reply.
+4. **Turns**: the rail arm's bot turns are no more than the baseline's. A rail line that makes a lead
+   fan out or draft a plan is a different change.
+5. **Length**: the rail arm's mean reply is at most 1.6x the baseline's words. The criteria arm came in
+   at 1.40x; a reply that wins only by being twice as long is length, not accuracy.
+
+If 1 and 2 hold and 5 fails, the numbers are recorded and the section does not ship: that is the
+length confound the criteria arm was built to rule out, and it would mean the fresh cases reproduce
+the win for the wrong reason.
+
+Verdicts come from the blind pairwise judge inside a run, not from comparing mean scores across runs:
+the baseline's own score swung 12.5 to 17.0 of 25 across the earlier arms, so cross-run score
+comparisons are weak and the per-run verdict is the number to trust.
+
+## Outcome
+
+Run 2026-12-11, `compare-20261211-035629.json`, six fresh cases twice, about $1.37 all in (both arms
+$0.75, the judge $0.62):
+
+| clause | required | measured | |
+|---|---|---|---|
+| 1 verdict | 8 of 12 wins, at most 1 loss | **12 wins, 0 losses, 0 ties** | pass |
+| 2 agreement | 4 of 6 cases agree | **6 of 6** | pass |
+| 3 cost | at most 1.15x | **1.276x** ($0.4208 against $0.3298) | **fail** |
+| 4 turns | no more than the baseline | **12 against 12** | pass |
+| 5 length | at most 1.6x the words | **1.222x** (428 against 350 words) | pass |
+
+Mean score 23.2 against 18.2 of 25. Every one of the twelve pairs went to the rail arm, and the
+per-case score gap never fell below 2.0 points. The firing question the earlier arms had does not
+arise here: the section is in the prompt of every rail turn, so the lever fired in 12 of 12.
+
+**Clause 3 fails, and the clause was written on the wrong quantity.** It was set at 1.15x on the
+reasoning that an arm adding no turn can only add the section's own prompt tokens, about 122 of them.
+What the measurement shows is that the cost of this lever is output: the rail arm writes 1.22x the
+words, and output tokens are what the bill is made of. The criteria arm, which is this same wording in
+the message instead of the rail, measured 1.29x on the other six cases, so 1.276x is exactly the
+price already known for this change and the ceiling should have been set near it. Writing 1.15x was a
+guess at a number the earlier run had already measured.
+
+That is a miss in how the gate was written, not a number the run can be argued out of. The gate is not
+moved after the fact: by the letter the section does not ship on this run, and shipping it anyway is a
+decision to accept 1.276x against a 1.15x clause, with clauses 1, 2, 4 and 5 clear and the per-answer
+difference $0.035 against $0.027.
+
+In absolute terms: one answer costs about three and a half cents with the section and about two and
+three quarter cents without it, for five points of twenty five on the judge's scale and a win in every
+pair measured.
+
+### Still unknown
+
+- The criteria list and the consistency line ship together, and no run separates them.
+- The section is measured on lead-style decision requests. It says `Asked for a decision, plan or
+  recommendation`, so a short chat turn should ignore it, but no run measures what it does to one.

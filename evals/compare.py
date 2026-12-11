@@ -26,13 +26,18 @@ best2 drafts a second answer and the checker bot picks one blind, xcheck has the
 another provider read the draft and the lead revise it once when the check comes back weak, and
 `--revise` has the lead revise its own draft once with nobody checking, which is `--xcheck` minus
 its check turn and prices what that check is worth on top of the revision, and `--criteria` asks the
-lead once with the judge's criteria in the message, which is `--revise` minus its second turn. An arm
+lead once with the judge's criteria in the message, which is `--revise` minus its second turn, and
+`--rail` asks the same message as the baseline with the shipped answer section in the system prompt,
+which is the criteria wording where it ships. An arm
 whose lever did not fire hands back the baseline's own text: that pair is a tie and spends no judge
 call. `--repeat N` runs every case N times (1 to 3), reseeding the arm order and the A/B order from
 the second run on, because one run of a case is noise.
 
-    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria] [--repeat N]
-                              [--case ID ...]
+A run pins the answer rail off (`dashboard.server.NO_ANSWER_RAIL`), so every arm's baseline is the bot
+the saved runs measured, and the rail arm alone turns it on for its own turns.
+
+    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria] [--rail]
+                              [--repeat N] [--case ID ...]
                               [--cases-file PATH] [--engine ID] [--yes]
 
 `--cases-file` reads the same JSON shape from any path, for real tasks kept out of tracked files.
@@ -58,7 +63,7 @@ ARMS = ("workflow", "single")
 RIVALS = ("single", "baseline")  # each judged against the workflow
 # A lead case's extra arms, highest precedence first: the first one a run asks for is its headline
 # pair. An arm built on the single arm's own draft (DEPENDENT) runs right after it.
-LEAD_ARMS = ("best2", "xcheck", "revise", "criteria", "find", "plan", "auto")
+LEAD_ARMS = ("rail", "best2", "xcheck", "revise", "criteria", "find", "plan", "auto")
 DEPENDENT = ("best2", "xcheck", "revise")  # built on the single arm's draft, so they run after it
 NEEDS_CHECKER = ("best2", "xcheck")  # the revise arm has nobody checking, so it needs no checker
 MAX_REPEAT = 3  # one run of a case is noise; more than three is spend with little to show
@@ -718,7 +723,7 @@ def skipped(case, arm, run=1):
 def case_runs(post, case, lead, rows, find=False, run=1):
     """Every arm's runner for one case, by name. A dependent arm reads the single arm's finished row
     out of `rows`, which `run_arms` fills as it goes, so `single` has to run before it."""
-    from evals.arms import best2_arm, criteria_arm, revise_arm, xcheck_arm  # by name: arms builds on this module's helpers
+    from evals.arms import best2_arm, criteria_arm, rail_arm, revise_arm, xcheck_arm  # by name: arms builds on this module's helpers
 
     def flow(name):
         maker = _one_step(name).steps[0].bot
@@ -738,7 +743,10 @@ def case_runs(post, case, lead, rows, find=False, run=1):
             # The same revise turn with nobody checking: what the check is worth on top of it.
             "revise": lambda: revise_arm(post, case, lead, rows["single"]),
             # One turn, the criteria in the first message: the revise arm without its second pass.
-            "criteria": lambda: criteria_arm(post, case, lead)}
+            "criteria": lambda: criteria_arm(post, case, lead),
+            # The same message again, answered with the shipped answer rail on: every other arm here
+            # runs with it off, so this arm's lever is that section and nothing else.
+            "rail": lambda: rail_arm(post, case, lead)}
     if "workflow" in case:
         runs["workflow"] = flow(case["workflow"])
     if case.get("baseline"):
@@ -752,6 +760,9 @@ def _child(args):
     from core import paths
     import dashboard.server as server
     root = paths.DATA
+    # Every arm saved so far ran before the answer rail existed. The run pins that section off so its
+    # baseline stays that bot, and `arms.rail_arm` turns it on for its own turns alone.
+    os.environ[server.NO_ANSWER_RAIL] = "1"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     results = []
@@ -808,6 +819,8 @@ def main(argv=None):
                     help="also have the lead revise its own draft once, with no checker, against the lead alone")
     ap.add_argument("--criteria", action="store_true",
                     help="also ask the lead once with the judge's criteria in the message, against the lead alone")
+    ap.add_argument("--rail", action="store_true",
+                    help="also ask the lead the same message with the shipped answer rail on, against the lead alone")
     ap.add_argument("--repeat", type=int, default=1,
                     help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
@@ -856,6 +869,8 @@ def main(argv=None):
             more += " plus one revise turn per lead case"
         if lead_cases and "criteria" in asked:
             more += " plus one more answer per lead case, asked with the criteria in the message"
+        if lead_cases and "rail" in asked:
+            more += " plus one more answer per lead case, asked with the answer rail on"
         if lead_cases and "xcheck" in asked:
             more += " plus a check turn on Codex (its cost is an upper-bound estimate) and, when it "\
                     "finds the draft weak, one revise turn per lead case"
@@ -876,20 +891,9 @@ def main(argv=None):
                "--cases-file", args.cases_file]
         for c in args.case or ():
             cmd += ["--case", c]
-        if args.plan:
-            cmd.append("--plan")
-        if args.find:
-            cmd.append("--find")
-        if args.auto:
-            cmd.append("--auto")
-        if args.best2:
-            cmd.append("--best2")
-        if args.xcheck:
-            cmd.append("--xcheck")
-        if args.revise:
-            cmd.append("--revise")
-        if args.criteria:
-            cmd.append("--criteria")
+        # Every arm the run asked for, from the one list the flags come from: a flag the child never
+        # hears leaves it running the default plan arm, spending on an arm nobody asked for.
+        cmd += [f"--{a}" for a in LEAD_ARMS if getattr(args, a, False)]
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})

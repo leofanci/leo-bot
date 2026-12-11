@@ -1,6 +1,6 @@
 """The measurement arms of `evals --compare`: accuracy levers, priced before any of them ships.
 
-Nothing here is product behavior. Each arm is built from messages the owner could type in the
+Every arm but the last is built from messages the owner could type in the
 fixture workspace, and each starts from the single arm's own draft, so an arm differs from the
 baseline in its lever and in nothing else:
 
@@ -16,8 +16,13 @@ baseline in its lever and in nothing else:
   wrote replies 1.93x as long as the draft, so its gain may be those lines rather than its second
   pass. This arm is the revise arm without the extra turn, which separates the two.
 
-The criteria arm is the one that does not start from the single arm's draft: it is a different first
-message, so it runs on its own.
+- rail: one turn, the single arm's own message, answered with the shipped answer section
+  (`ai_rules.ANSWER`) in the system prompt. This one does measure product behavior: it is the
+  criteria arm's wording where it ships, so the harness pins the section off for every other arm and
+  this arm alone turns it on. See docs/superpowers/specs/2026-12-11-answer-rail-design.md.
+
+The criteria and rail arms are the ones that do not start from the single arm's draft: each is a
+first message of its own, so each runs on its own.
 
 An arm whose lever did not fire (the picker took the first draft, the check passed, no revision came
 back) hands back the baseline's own text. `compare.judge_pair` records that as a tie and spends no
@@ -26,6 +31,7 @@ judge call.
 See docs/superpowers/specs/2026-12-05-accuracy-arms-design.md.
 """
 import contextlib
+import os
 import re
 import time
 
@@ -257,3 +263,31 @@ def criteria_arm(post, case, lead, thread=None):
     return compare._arm(post, {"messages": [{"role": "user",
                                              "content": f"{compare.alone(case)}\n\n{CRITERIA_RULE}"}],
                                "room_id": compare.ROOM}, lead, False)
+
+
+@contextlib.contextmanager
+def answer_rail():
+    """The answer rail (`ai_rules.ANSWER`) on for the sessions opened inside this block, and pinned
+    off again whatever happens. The harness pins it off for the whole run, so every other arm answers
+    as the bot the earlier runs measured, and this is the only turn that carries the section."""
+    from dashboard import server
+    was = os.environ.get(server.NO_ANSWER_RAIL)
+    os.environ[server.NO_ANSWER_RAIL] = "0"
+    try:
+        yield
+    finally:
+        if was is None:
+            os.environ.pop(server.NO_ANSWER_RAIL, None)
+        else:
+            os.environ[server.NO_ANSWER_RAIL] = was
+
+
+def rail_arm(post, case, lead, thread=None):
+    """The answer-rail arm: the single arm's own message, word for word, answered with the answer
+    section in the system prompt. The lever is the rail, so the ask carries nothing extra and the arm
+    adds no turn. The shipping half of what the criteria arm measured in the message instead.
+
+    Built on no draft, so it is not a DEPENDENT arm and its order rotates."""
+    with answer_rail():
+        return compare._arm(post, {"messages": [{"role": "user", "content": compare.alone(case)}],
+                                   "room_id": compare.ROOM}, lead, False)

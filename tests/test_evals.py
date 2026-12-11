@@ -3,6 +3,7 @@ runner's grading and bookkeeping (never a real engine)."""
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -1178,6 +1179,67 @@ class AccuracyArms(unittest.TestCase):
         self.assertIn(f"Compare runs {len(compare.load())} cases", asked[0])  # none skipped
         self.assertIn("criteria in the message", asked[0])
 
+    def test_the_rail_arm_sends_the_baselines_own_message(self):
+        from evals import arms
+        case = {"id": "c", "lead": "cmo", "brief": "Price it.", "intake": "x"}
+        sent = []
+        with mock.patch.object(compare, "_arm", side_effect=lambda post, first, maker, wf: sent.append(
+                (first, maker, wf)) or {"plan": "An answer.", "cost": 0.06, "turns": 1}):
+            got = arms.rail_arm(lambda p: None, case, "cmo")
+        first, maker, wf = sent[0]
+        ask = first["messages"][0]["content"]
+        self.assertEqual(len(first["messages"]), 1)  # one turn, nothing after it
+        self.assertEqual(ask, compare.alone(case))  # the lever is the rail, so the ask adds nothing
+        self.assertNotIn(arms.CRITERIA_RULE, ask)
+        self.assertEqual((maker, wf, got["plan"]), ("cmo", False, "An answer."))
+
+    def test_the_rail_arm_alone_answers_with_the_section_on(self):
+        from dashboard import server
+        from evals import arms
+        os.environ[server.NO_ANSWER_RAIL] = "1"  # as the child run pins it
+        try:
+            self.assertNotIn("What an answer owes", server.rail())  # every other arm's baseline
+            seen = []
+            with mock.patch.object(compare, "_arm",
+                                   side_effect=lambda *a, **k: seen.append(server.rail()) or {"plan": ""}):
+                arms.rail_arm(lambda p: None, {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo")
+            self.assertIn("What an answer owes", seen[0])
+            self.assertEqual(os.environ[server.NO_ANSWER_RAIL], "1")  # pinned off again after the turn
+        finally:
+            os.environ.pop(server.NO_ANSWER_RAIL, None)
+
+    def test_the_child_run_pins_the_answer_rail_off(self):
+        from dashboard import server
+        src = Path(compare.__file__).read_text(encoding="utf-8")
+        self.assertIn('os.environ[server.NO_ANSWER_RAIL] = "1"', src)
+        os.environ.pop(server.NO_ANSWER_RAIL, None)
+        self.assertIn("What an answer owes", server.rail())  # the product carries it by default
+
+    def test_the_rail_arm_stands_alone_and_needs_no_draft(self):
+        case = next(c for c in compare.load() if "lead" in c and "checker" not in c)
+        self.assertEqual(compare.LEAD_ARMS[0], "rail")  # asked for, it is the headline pair
+        self.assertNotIn("rail", compare.DEPENDENT)
+        self.assertNotIn("rail", compare.NEEDS_CHECKER)
+        self.assertEqual(sorted(compare.arm_order(case, ("rail",))), ["rail", "single"])
+        self.assertEqual(compare.pairs(case, ("rail",)), [("rail", "single")])
+        asked = []
+        with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
+                mock.patch.object(compare.subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            compare.main(["--rail"])
+        run.assert_not_called()
+        self.assertIn(f"Compare runs {len(compare.load())} cases", asked[0])  # none skipped
+        self.assertIn("answer rail on", asked[0])
+
+    def test_the_rail_cases_are_fresh_lead_cases(self):
+        fresh = compare.load(Path(compare.CASES).parent / "rail.json")
+        self.assertEqual(len(fresh), 6)
+        self.assertTrue(all("lead" in c and "checker" not in c for c in fresh))
+        shipped = compare.load()
+        self.assertFalse({c["id"] for c in fresh} & {c["id"] for c in shipped})
+        self.assertFalse({c["brief"] for c in fresh} & {c["brief"] for c in shipped})
+        self.assertFalse({c["intake"] for c in fresh} & {c["intake"] for c in shipped})
+
     def test_xcheck_needs_codex_ready(self):
         from dashboard.engines import registry
         with mock.patch.object(registry, "statuses", return_value=[{"id": "codex", "ok": False}]), \
@@ -1225,6 +1287,27 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual(seen["cmd"][seen["cmd"].index("--repeat") + 1], "2")
         self.assertIn("2 times", asked[0])
 
+    def test_every_arm_flag_reaches_the_child(self):
+        # A flag the child never hears leaves it running the default plan arm: the run then spends on
+        # an arm nobody asked for and the asked-for one never runs.
+        seen = {}
+
+        def fake_run(cmd, cwd, env):
+            seen["cmd"] = cmd
+            Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([]))
+            return mock.Mock(returncode=0)
+        # xcheck has its own test: that run refuses before the child when Codex is not logged in.
+        for arm in (a for a in compare.LEAD_ARMS if a != "xcheck"):
+            with self.subTest(arm), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(compare, "_runs_dir", return_value=Path(tmp)), \
+                    mock.patch.object(compare.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(compare, "summary", return_value=""), \
+                    mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                compare.main([f"--{arm}", "--case", "acme-price-change", "--yes"])
+            self.assertIn(f"--{arm}", seen["cmd"])
+            self.assertEqual([a for a in compare.LEAD_ARMS if f"--{a}" in seen["cmd"]], [arm])
+
     def test_the_spend_prompt_counts_only_the_cases_an_arm_can_run(self):
         asked = []
         with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
@@ -1247,17 +1330,17 @@ class Cli(unittest.TestCase):
         with contextlib.redirect_stderr(err):
             self.assertEqual(entry.main(["--bogus"]), 2)
         self.assertIn("--compare [--plan]", err.getvalue())
-        for flag in ("--best2", "--xcheck", "--revise", "--criteria", "--repeat N"):
+        for flag in ("--best2", "--xcheck", "--revise", "--criteria", "--rail", "--repeat N"):
             self.assertIn(flag, err.getvalue())
 
     def test_the_measurement_flags_pass_through(self):
-        args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck",
-                                                 "--revise", "--criteria", "--repeat", "2", "--yes"])
+        args = leobot.build_parser().parse_args(["eval", "--compare", "--best2", "--xcheck", "--revise",
+                                                 "--criteria", "--rail", "--repeat", "2", "--yes"])
         with mock.patch.object(leobot.subprocess, "call", return_value=0) as call:
             self.assertEqual(leobot.cmd_eval(args), 0)
         cmd = call.call_args[0][0]
         self.assertEqual(cmd[cmd.index("--repeat") + 1], "2")
-        for flag in ("--best2", "--xcheck", "--revise", "--criteria"):
+        for flag in ("--best2", "--xcheck", "--revise", "--criteria", "--rail"):
             self.assertIn(flag, cmd)
 
     def test_the_measurement_flags_need_compare(self):

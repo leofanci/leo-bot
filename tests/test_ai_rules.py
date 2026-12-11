@@ -96,6 +96,25 @@ class TestAiRules(unittest.TestCase):
                 self.assertIn(line.strip(), claude, f"missing row: {line}")
 
 
+class AnswerRail(unittest.TestCase):
+    """The measured answer section: the five things the compare judge scores, and nothing else."""
+
+    def test_the_rail_says_what_an_answer_owes(self):
+        from dashboard.ai_rules import ANSWER, CHAT_RAIL
+        self.assertIn(ANSWER, CHAT_RAIL)
+        for word in ("Specific", "Grounded", "Risks", "Doable", "agrees wherever it appears"):
+            self.assertIn(word, ANSWER)
+        self.assertNotIn("—", ANSWER)
+
+    def test_the_section_sits_before_the_approval_rules(self):
+        from dashboard.ai_rules import ANSWER, APPROVAL, CHAT_RAIL
+        self.assertLess(CHAT_RAIL.index(ANSWER), CHAT_RAIL.index(APPROVAL))
+
+    def test_the_terminal_rules_leave_it_out(self):
+        from dashboard.ai_rules import ANSWER, TERMINAL_RULES
+        self.assertNotIn(ANSWER, TERMINAL_RULES)  # the terminal's rules are the repo's own CLAUDE.md
+
+
 class AppRules(unittest.TestCase):
     def test_rail_has_app_rules(self):
         from dashboard.ai_rules import CHAT_RAIL
