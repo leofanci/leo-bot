@@ -50,6 +50,7 @@ The angle to use, the 3 rows to send first (strongest signal), and what result a
 - Every first line traces to the row's source; no made-up facts or names.
 - Every email has the opt-out line.
 - Nothing has been sent by this turn.
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Show the angle and three sample drafts in chat. Write each draft into its row's `Draft` cell (`get-list`, then `update-row` with the version you read) only after the user approves.

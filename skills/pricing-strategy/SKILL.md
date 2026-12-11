@@ -43,6 +43,7 @@ stronger evidence than a hundred free signups.
 - The recommended price is anchored to value, with competitors as a sanity check.
 - The plan says what happens to current customers when a price changes.
 - The test has a pass line set before it runs.
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Propose the memo in chat (target `sec04`, `create-memo --type pricing`). Commit only after the user approves.

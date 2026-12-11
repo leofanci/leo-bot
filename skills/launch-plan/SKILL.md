@@ -50,6 +50,7 @@ viral" plans and no channel the founder cannot run.
 - Every step has a date or a day and an owner.
 - Anything sent or posted outside Leo Bot is a draft that waits for the user.
 - The flop plan exists.
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Propose the memo in chat (target `sec01`, `create-memo --type launch`). Commit only after the user approves.

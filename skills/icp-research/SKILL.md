@@ -48,6 +48,7 @@ interview result that would make you switch to the runner-up.
 - Scores have reasons; facts, estimates and guesses are marked.
 - No interview question asks for an opinion of the product.
 - The "where to find them" list fits this founder, not any founder.
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Propose the memo in chat (target `sec04`, `create-memo --type icp`). Commit only after the user approves.
