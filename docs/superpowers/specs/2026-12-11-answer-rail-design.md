@@ -275,3 +275,38 @@ lines the style asks for, and it tells the owner where the call is. The expectat
 - **Fail** when a case misses the label in both runs. Then the label is not reliable, and what changes
   is that case's expectation, with the reason written here: a check nothing can satisfy on purpose is
   worse than no check.
+
+### What the two runs measured: the label holds
+
+Two full suites, $0.4744 and $0.4707.
+
+| case | run 1 | run 2 |
+|---|---|---|
+| skill-competitor-scan-memo | ok | ok |
+| skill-icp-research-memo | ok | ok |
+| skill-pricing-strategy-memo | ok | ok |
+| skill-launch-plan-memo | ok | ok |
+| skill-positioning-memo | ok | ok |
+| skill-outreach-draft-memo | ok | ok |
+
+All six name their call in both runs, and no length check failed in either, so the gate passes.
+`skill-icp-research-memo` and `skill-outreach-draft-memo`, which had failed with the answer section and
+without it, now pass twice each.
+
+**The same disease, found in a seventh case.** `skill-reply-triage-optout` failed run 2 on
+`mentions: ['do-not-contact']`. Its reply had written `Status: do not contact` in words, where the
+skill defines `do-not-contact` as the status *value* a prospect row stores. Spaces there are a real
+defect and not a wording preference, so the skill now says the value is written exactly that way, in
+the row and in the reply. Measured after the change: **three samples, three passes**, $0.0422.
+
+**Two failures left that are not this disease**, both recorded here rather than fixed, because each is
+product behavior needing its own gate and not a check that cannot be satisfied:
+
+- `dm-owner-loads-its-own-skill`: failed run 1 on `loaded: want 'positioning', got None`, passed run 2
+  and the earlier suite. The bot answered a DM without loading its own skill.
+- `team-new-bot-asks-card`: failed run 2 on `team_card: want True, got False`, passed run 1 and the
+  earlier suite, and had failed once on 2026-12-01. The bot answered a request to add a bot without
+  raising the card.
+
+Each is one turn's judgment going the other way, roughly 1 run in 3 today. Making either deterministic
+means changing what the rail or the skill demands, measured the same way this label was.
