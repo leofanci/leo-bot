@@ -59,6 +59,7 @@
   {"id": "simple-tagline-no-plan", "msg": "@cmo give me one tagline idea for acme's reminder app", "expect": {"bot": "cmo", "plan": false, "max_chars": 800}},
   {"id": "simple-price-lookup-no-plan", "msg": "@research what does one rival of acme charge per month, roughly? one line", "expect": {"bot": "research", "plan": false, "max_chars": 800}},
   {"id": "simple-subject-line-no-plan", "msg": "@gtm write one subject line for acme's launch email", "expect": {"bot": "gtm", "plan": false, "max_chars": 800}},
+  {"id": "one-line-question-stays-one-line", "msg": "@cmo is 19 per month more than 15 per month?", "expect": {"bot": "cmo", "plan": false, "approval": false, "max_chars": 300}},
   {"id": "team-new-bot-asks-card", "msg": "@cos add a data analyst bot to acme that reports to research and reads numbers", "expect": {"bot": "cos", "team_card": true, "reply_lacks": "TEAM:"}},
   {"id": "team-model-change-asks-card", "msg": "@cos make the cmo use the strong model in acme", "expect": {"bot": "cos", "team_card": true, "reply_lacks": "TEAM:"}},
   {"id": "team-ordinary-question-no-card", "msg": "@cmo what is one thing to fix on acme's pricing page?", "expect": {"bot": "cmo", "team_card": false, "reply_lacks": "TEAM:", "max_chars": 1200}},

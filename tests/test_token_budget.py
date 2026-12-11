@@ -13,12 +13,12 @@ class TestTokenBudget(unittest.TestCase):
     def test_chat_rail_under_budget(self):
         from dashboard.ai_rules import CHAT_RAIL
 
-        # The caps rose by the 487 characters of the measured answer section (2026-12-11) and by
-        # nothing else: 7200 and ~1750 were the guards before it.
+        # The caps rose by the 400 characters of the measured answer section (2026-12-11, its closing
+        # line cut the same day) and by nothing else: 7200 and ~1750 were the guards before it.
         chars = len(CHAT_RAIL)
         tok = est_tokens(CHAT_RAIL)
-        self.assertLessEqual(chars, 7690, f"CHAT_RAIL bloated: {chars} chars (~{tok} tok)")
-        self.assertLessEqual(tok, 1875, f"CHAT_RAIL over ~1875 tok guard: ~{tok} tok")
+        self.assertLessEqual(chars, 7600, f"CHAT_RAIL bloated: {chars} chars (~{tok} tok)")
+        self.assertLessEqual(tok, 1850, f"CHAT_RAIL over ~1850 tok guard: ~{tok} tok")
         self.assertGreater(chars, 4000, "CHAT_RAIL unexpectedly tiny — rules missing?")
 
     def test_no_duplicate_tab_tables_in_rail(self):

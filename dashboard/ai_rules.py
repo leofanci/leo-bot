@@ -136,13 +136,15 @@ The user is the CEO.
 # What a good answer owes, measured before it shipped: four arms priced a second draft, a
 # cross-provider checker and a second pass, and the criteria in the first message beat all three at
 # 1.29x the cost of a bot answering alone. See docs/superpowers/specs/2026-12-11-answer-rail-design.md.
+# The section carried a closing line asking the bot to check its dates and numbers agree. Measured
+# against the bullets alone it won 6 of 12 with 3 losses and no case agreeing with itself across runs,
+# so it was cut: the bullets are the whole gain. See the spec's Run A.
 ANSWER = """## What an answer owes
 Asked for a decision, plan or recommendation, give what the request asks for:
 - Specific: numbers, dates, an owner per piece of work.
 - Grounded: nothing presented as known that the request, files or apps do not carry; name what is missing.
 - Risks: what could go wrong, and what would show it early.
-- Doable: a first step the owner can take this week with the team they have.
-Before you send it, check every date, number and threshold agrees wherever it appears."""
+- Doable: a first step the owner can take this week with the team they have."""
 
 APPROVAL = """## Approval before every save
 1. Say what you'll make in 1-3 lines, end with one line `APPROVAL: <deliverable, project>`.

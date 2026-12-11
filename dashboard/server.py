@@ -133,21 +133,30 @@ UPLOAD_SUFFIX = {e: f".{e}" for e in UPLOAD_EXTENSIONS}  # a literal per ext, no
 VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
-NO_ANSWER_RAIL = "LEOBOT_NO_ANSWER_RAIL"  # measurement only: evals --compare pins the answer rail off
+ANSWER_RAIL = "LEOBOT_ANSWER_RAIL"  # measurement only: which answer section a turn carries
+ANSWER_VARIANTS = {"full": ANSWER, "off": ""}
+
+
+def answer_section(variant=None) -> str:
+    """The answer section a turn carries: `full` (the product, and anything unset or unknown), or
+    `off`, which `evals --compare` pins for the arms whose baseline predates the section."""
+    want = variant if variant is not None else os.environ.get(ANSWER_RAIL) or "full"
+    return ANSWER_VARIANTS.get(want, ANSWER)
 
 
 def rail() -> str:
     """The chat system rail, read per new session: Short replies adds the style, a reply
     language (Settings, General) adds one line.
 
-    `NO_ANSWER_RAIL=1` drops the answer section. Only `evals --compare` sets it, so its baseline arm
-    stays the bot the earlier arms measured; no product path reads it."""
+    `ANSWER_RAIL` picks the answer section (see `answer_section`). Only `evals --compare` sets it, so
+    an arm answers with the variant it measures and no product path reads it."""
     try:
         g = general.view()
     except Exception:  # noqa: BLE001 - a broken settings file keeps the defaults
         g = {"short_replies": True, "reply_language": ""}
     lang = g.get("reply_language") or ""
-    body = CHAT_RAIL.replace(f"{ANSWER}\n\n", "") if os.environ.get(NO_ANSWER_RAIL) == "1" else CHAT_RAIL
+    section = answer_section()
+    body = CHAT_RAIL.replace(ANSWER, section) if section else CHAT_RAIL.replace(f"{ANSWER}\n\n", "")
     return (body + ("\n\n## Reply style\n" + SHORT_REPLIES if g.get("short_replies", True) else "")
             + (f"\n\n## Reply language\nReply in {lang}, whatever language the message is in. "
                "Files you save follow the language their own content already uses." if lang else ""))

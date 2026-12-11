@@ -33,7 +33,7 @@ whose lever did not fire hands back the baseline's own text: that pair is a tie 
 call. `--repeat N` runs every case N times (1 to 3), reseeding the arm order and the A/B order from
 the second run on, because one run of a case is noise.
 
-A run pins the answer rail off (`dashboard.server.NO_ANSWER_RAIL`), so every arm's baseline is the bot
+A run pins the answer section off (`dashboard.server.ANSWER_RAIL`), so every arm's baseline is the bot
 the saved runs measured, and the rail arm alone turns it on for its own turns.
 
     python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria] [--rail]
@@ -760,9 +760,9 @@ def _child(args):
     from core import paths
     import dashboard.server as server
     root = paths.DATA
-    # Every arm saved so far ran before the answer rail existed. The run pins that section off so its
-    # baseline stays that bot, and `arms.rail_arm` turns it on for its own turns alone.
-    os.environ[server.NO_ANSWER_RAIL] = "1"
+    # Every arm saved so far ran before the answer rail existed, so the run pins that section off for
+    # every arm and `arms.rail_arm` turns it on for its own turns alone.
+    os.environ[server.ANSWER_RAIL] = "off"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     results = []

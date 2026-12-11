@@ -810,8 +810,9 @@ class ComparePlans(unittest.TestCase):
 
     def test_live_cases_expect_no_unprompted_plan(self):
         no_plan = [c for c in json.loads(live.CASES.read_text()) if (c.get("expect") or {}).get("plan") is False]
-        self.assertEqual(len(no_plan), 3)
-        self.assertEqual(sorted(c["msg"].split()[0] for c in no_plan), ["@cmo", "@gtm", "@research"])
+        self.assertEqual(len(no_plan), 4)  # the fourth is the one-line question the answer rail must not grow
+        self.assertEqual(sorted(c["msg"].split()[0] for c in no_plan), ["@cmo", "@cmo", "@gtm", "@research"])
+        self.assertEqual(min((c["expect"].get("max_chars") or 0) for c in no_plan), 300)
 
 
 class AccuracyArms(unittest.TestCase):
@@ -1194,26 +1195,35 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual((maker, wf, got["plan"]), ("cmo", False, "An answer."))
 
     def test_the_rail_arm_alone_answers_with_the_section_on(self):
-        from dashboard import server
+        from dashboard import ai_rules, server
         from evals import arms
-        os.environ[server.NO_ANSWER_RAIL] = "1"  # as the child run pins it
+        os.environ[server.ANSWER_RAIL] = "off"  # as the child run pins it
         try:
             self.assertNotIn("What an answer owes", server.rail())  # every other arm's baseline
             seen = []
-            with mock.patch.object(compare, "_arm",
-                                   side_effect=lambda *a, **k: seen.append(server.rail()) or {"plan": ""}):
-                arms.rail_arm(lambda p: None, {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo")
-            self.assertIn("What an answer owes", seen[0])
-            self.assertEqual(os.environ[server.NO_ANSWER_RAIL], "1")  # pinned off again after the turn
+            with mock.patch.object(compare, "_arm", side_effect=lambda *a, **k: seen.append(
+                    server.rail()) or {"plan": ""}):
+                arms.rail_arm(lambda p: None,
+                              {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo")
+            self.assertIn(ai_rules.ANSWER, seen[0])
+            self.assertEqual(os.environ[server.ANSWER_RAIL], "off")  # pinned off again after the turn
         finally:
-            os.environ.pop(server.NO_ANSWER_RAIL, None)
+            os.environ.pop(server.ANSWER_RAIL, None)
 
-    def test_the_child_run_pins_the_answer_rail_off(self):
+    def test_the_child_run_pins_the_answer_section_off(self):
         from dashboard import server
         src = Path(compare.__file__).read_text(encoding="utf-8")
-        self.assertIn('os.environ[server.NO_ANSWER_RAIL] = "1"', src)
-        os.environ.pop(server.NO_ANSWER_RAIL, None)
-        self.assertIn("What an answer owes", server.rail())  # the product carries it by default
+        self.assertIn('os.environ[server.ANSWER_RAIL] = "off"', src)
+        os.environ.pop(server.ANSWER_RAIL, None)
+        self.assertIn(server.ANSWER, server.rail())  # the product carries the whole section by default
+
+    def test_the_section_is_the_product_or_nothing(self):
+        from dashboard import ai_rules, server
+        self.assertEqual(server.answer_section("full"), ai_rules.ANSWER)
+        self.assertEqual(server.answer_section("off"), "")
+        self.assertEqual(server.answer_section("nonsense"), ai_rules.ANSWER)  # unknown reads as the product
+        # The closing consistency line was measured against the bullets alone and cut (the spec's Run A).
+        self.assertNotIn("agrees wherever it appears", ai_rules.ANSWER)
 
     def test_the_rail_arm_stands_alone_and_needs_no_draft(self):
         case = next(c for c in compare.load() if "lead" in c and "checker" not in c)

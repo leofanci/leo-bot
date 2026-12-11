@@ -102,8 +102,10 @@ class AnswerRail(unittest.TestCase):
     def test_the_rail_says_what_an_answer_owes(self):
         from dashboard.ai_rules import ANSWER, CHAT_RAIL
         self.assertIn(ANSWER, CHAT_RAIL)
-        for word in ("Specific", "Grounded", "Risks", "Doable", "agrees wherever it appears"):
+        for word in ("Specific", "Grounded", "Risks", "Doable"):
             self.assertIn(word, ANSWER)
+        # Its closing consistency line lost to the bullets alone, 6 of 12 with 3 losses, and was cut.
+        self.assertNotIn("agrees wherever it appears", ANSWER)
         self.assertNotIn("—", ANSWER)
 
     def test_the_section_sits_before_the_approval_rules(self):
