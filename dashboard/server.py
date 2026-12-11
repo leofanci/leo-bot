@@ -76,7 +76,7 @@ from dashboard.engines.base import EngineRefused  # noqa: E402
 from dashboard.engines.runner import RunnerEngine  # noqa: E402
 from dashboard import compaction, costs, job_cards, job_ledger, judge as judge_model, score_run, job_runner, memory_consolidate, spend  # noqa: E402
 from core import runners  # noqa: E402
-from ai_rules import CHAT_RAIL, SHORT_REPLIES  # noqa: E402
+from ai_rules import ANSWER, CHAT_RAIL, SHORT_REPLIES  # noqa: E402
 from core.project_schemas import schemas_for_api  # noqa: E402
 from core.ids import (  # noqa: E402
     PROJECT_SECTIONS,
@@ -133,15 +133,22 @@ UPLOAD_SUFFIX = {e: f".{e}" for e in UPLOAD_EXTENSIONS}  # a literal per ext, no
 VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
+NO_ANSWER_RAIL = "LEOBOT_NO_ANSWER_RAIL"  # measurement only: evals --compare pins the answer rail off
+
+
 def rail() -> str:
     """The chat system rail, read per new session: Short replies adds the style, a reply
-    language (Settings, General) adds one line."""
+    language (Settings, General) adds one line.
+
+    `NO_ANSWER_RAIL=1` drops the answer section. Only `evals --compare` sets it, so its baseline arm
+    stays the bot the earlier arms measured; no product path reads it."""
     try:
         g = general.view()
     except Exception:  # noqa: BLE001 - a broken settings file keeps the defaults
         g = {"short_replies": True, "reply_language": ""}
     lang = g.get("reply_language") or ""
-    return (CHAT_RAIL + ("\n\n## Reply style\n" + SHORT_REPLIES if g.get("short_replies", True) else "")
+    body = CHAT_RAIL.replace(f"{ANSWER}\n\n", "") if os.environ.get(NO_ANSWER_RAIL) == "1" else CHAT_RAIL
+    return (body + ("\n\n## Reply style\n" + SHORT_REPLIES if g.get("short_replies", True) else "")
             + (f"\n\n## Reply language\nReply in {lang}, whatever language the message is in. "
                "Files you save follow the language their own content already uses." if lang else ""))
 

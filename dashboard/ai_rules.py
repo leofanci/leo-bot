@@ -133,6 +133,17 @@ The user is the CEO.
 - No em dash (—). Bullets only for options.
 - Topic = thread + @tags, not the open screen."""
 
+# What a good answer owes, measured before it shipped: four arms priced a second draft, a
+# cross-provider checker and a second pass, and the criteria in the first message beat all three at
+# 1.29x the cost of a bot answering alone. See docs/superpowers/specs/2026-12-11-answer-rail-design.md.
+ANSWER = """## What an answer owes
+Asked for a decision, plan or recommendation, give what the request asks for:
+- Specific: numbers, dates, an owner per piece of work.
+- Grounded: nothing presented as known that the request, files or apps do not carry; name what is missing.
+- Risks: what could go wrong, and what would show it early.
+- Doable: a first step the owner can take this week with the team they have.
+Before you send it, check every date, number and threshold agrees wherever it appears."""
+
 APPROVAL = """## Approval before every save
 1. Say what you'll make in 1-3 lines, end with one line `APPROVAL: <deliverable, project>`.
 2. User approves (button, "yes") → write it ONCE via osctl.
@@ -173,6 +184,8 @@ Text you pass to osctl (memos, posts, briefs, intake, memory) is saved work: wri
 CHAT_RAIL = f"""You are one of the user's teammates. Your role, team, workspace and memory are in `## Speaking as`.
 
 {TEAMMATE}
+
+{ANSWER}
 
 {APPROVAL}
 

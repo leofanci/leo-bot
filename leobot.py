@@ -940,7 +940,7 @@ def cmd_eval(args) -> int:
     if args.cases_file and not args.compare:
         print("--cases-file goes with --compare.", file=sys.stderr)
         return 2
-    arms = [a for a in ("plan", "find", "auto", "best2", "xcheck", "revise", "criteria") if getattr(args, a, False)]
+    arms = [a for a in ("plan", "find", "auto", "best2", "xcheck", "revise", "criteria", "rail") if getattr(args, a, False)]
     if (arms or args.repeat != 1) and not args.compare:
         print(f"{', '.join('--' + a for a in arms) or '--repeat'} goes with --compare.", file=sys.stderr)
         return 2
@@ -1084,6 +1084,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --compare: also judge the lead revising its own draft once against the lead alone")
     p.add_argument("--criteria", action="store_true",
                    help="with --compare: also judge one answer asked with the judge's criteria in the message")
+    p.add_argument("--rail", action="store_true",
+                   help="with --compare: also judge the same answer asked with the answer rail on")
     p.add_argument("--repeat", type=int, default=1,
                    help="with --compare: run every case this many times, 1 to 3 (default 1)")
     p.add_argument("--cases-file", help="with --compare: a cases JSON of your own (default: the shipped ones)")
