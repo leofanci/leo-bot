@@ -34,12 +34,10 @@ call. `--repeat N` runs every case N times (1 to 3), reseeding the arm order and
 the second run on, because one run of a case is noise.
 
 A run pins the answer section off (`dashboard.server.ANSWER_RAIL`), so every arm's baseline is the bot
-the saved runs measured, and the rail arm alone turns it on for its own turns. `--rail-base list` pins
-the other arms to the section's criteria without its closing consistency line instead, so the pair
-prices that line by itself.
+the saved runs measured, and the rail arm alone turns it on for its own turns.
 
-    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria]
-                              [--rail [--rail-base off|list]] [--repeat N] [--case ID ...]
+    python -m evals --compare [--plan] [--auto] [--best2] [--xcheck] [--revise] [--criteria] [--rail]
+                              [--repeat N] [--case ID ...]
                               [--cases-file PATH] [--engine ID] [--yes]
 
 `--cases-file` reads the same JSON shape from any path, for real tasks kept out of tracked files.
@@ -763,9 +761,8 @@ def _child(args):
     import dashboard.server as server
     root = paths.DATA
     # Every arm saved so far ran before the answer rail existed, so the run pins that section off for
-    # every arm and `arms.rail_arm` turns it on for its own turns alone. `--rail-base list` pins the
-    # baseline to the criteria without the closing line instead, which prices that line by itself.
-    os.environ[server.ANSWER_RAIL] = args.rail_base or "off"
+    # every arm and `arms.rail_arm` turns it on for its own turns alone.
+    os.environ[server.ANSWER_RAIL] = "off"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     results = []
@@ -824,9 +821,6 @@ def main(argv=None):
                     help="also ask the lead once with the judge's criteria in the message, against the lead alone")
     ap.add_argument("--rail", action="store_true",
                     help="also ask the lead the same message with the shipped answer rail on, against the lead alone")
-    ap.add_argument("--rail-base", choices=("off", "list"), default="off",
-                    help="what the other arms answer with: no answer rail (default), or its criteria "
-                         "without the closing consistency line, which prices that line alone")
     ap.add_argument("--repeat", type=int, default=1,
                     help=f"run every case this many times, 1 to {MAX_REPEAT} (default 1): one run is noise")
     ap.add_argument("--cases-file", default=str(CASES), help="cases JSON (default: the shipped acme cases)")
@@ -876,9 +870,7 @@ def main(argv=None):
         if lead_cases and "criteria" in asked:
             more += " plus one more answer per lead case, asked with the criteria in the message"
         if lead_cases and "rail" in asked:
-            more += (" plus one more answer per lead case, asked with the answer rail on"
-                     + (", against a baseline carrying its criteria without the closing line"
-                        if args.rail_base == "list" else ""))
+            more += " plus one more answer per lead case, asked with the answer rail on"
         if lead_cases and "xcheck" in asked:
             more += " plus a check turn on Codex (its cost is an upper-bound estimate) and, when it "\
                     "finds the draft weak, one revise turn per lead case"
@@ -902,8 +894,6 @@ def main(argv=None):
         # Every arm the run asked for, from the one list the flags come from: a flag the child never
         # hears leaves it running the default plan arm, spending on an arm nobody asked for.
         cmd += [f"--{a}" for a in LEAD_ARMS if getattr(args, a, False)]
-        if args.rail_base != "off":
-            cmd += ["--rail-base", args.rail_base]
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})
@@ -912,8 +902,7 @@ def main(argv=None):
             return 1
         results = json.loads(out.read_text(encoding="utf-8"))
     path = save_run(_runs_dir(), {"when": time.strftime("%Y-%m-%d %H:%M"), "engine": engine,
-                                  "cases_file": args.cases_file, "rail_base": args.rail_base,
-                                  "results": results})
+                                  "cases_file": args.cases_file, "results": results})
     print(summary(results))
     print(f"Saved: {path}")
     return 0

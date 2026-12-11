@@ -179,6 +179,22 @@ two variants of it, not between a prompt and the cases it was fitted to.
 - **Cut it** on anything else, including a draw: a sentence in every turn's prompt that cannot be
   measured does not earn its place. Cutting it is this spec's own change, in the same PR.
 
+#### What Run A measured: the line is cut
+
+`compare-20261211-045518.json`, twelve pairs, about $1.56 ($0.95 both arms, $0.61 the judge):
+**6 wins, 3 losses, 3 ties**, mean 22.5 against 22.0 of 25, cost 1.0x. The keep rule wanted 7 wins
+and at most 2 losses, so it fails on both counts and the line is cut.
+
+**Repeat agreement was 0 of 6.** Not one case reached the same verdict in both runs: the three the
+full section won in run 1 went tie, tie and loss in run 2, and the one it lost in run 1 it won in run
+2. A lever whose verdict never repeats is noise, which is what the agreement clause exists to show.
+
+The number that matters most is the baseline's own score. Answering with the four bullets and no
+closing line, it scored **22.0 of 25**, against **18.2** for the baseline with no section at all in the
+first run. So of the roughly 5 points the section is worth, the bullets carry all of it and the
+closing sentence carries none. The section loses 87 characters from every chat turn's prompt and
+nothing measurable with them.
+
 ### Run B: what the section does to a short turn
 
 `python -m evals --live --engine claude-code --yes`, the 27-case live suite, which runs the product's
@@ -191,3 +207,48 @@ subject line.
   and the suite shows no failure the last saved live run did not already have.
 - **Fail** means the section grows answers that should stay short, and then it gains a clause saying
   so, measured by the same suite in this PR.
+
+#### What Run B measured: nothing the section grows
+
+27 cases on claude-code, **24 passed**, $0.5076. Every length expectation held:
+
+- `one-line-question-stays-one-line`, the new 300-character case: passed, $0.0006, 3 seconds.
+- `simple-tagline-no-plan`, `simple-price-lookup-no-plan`, `simple-subject-line-no-plan`, all capped
+  at 800 characters: passed.
+- `pinned-preference-shapes-reply` (3 bullets) and the four 1200 to 2500-character cases: passed.
+- The five memo cases capped at 7000 characters: none exceeded its cap.
+
+**No length check failed anywhere in the suite.** The section asks for specifics when the request is a
+decision, and a one-line question still gets a one-line answer.
+
+The three failures were all the same check, `mentions: none of ['recommend'] in the reply`, on
+`skill-icp-research-memo`, `skill-launch-plan-memo` and `skill-outreach-draft-memo`. One of the three
+also recorded a transient `ENOTFOUND` from the provider mid-run.
+
+The gate's letter is not met, because those three cases do carry `max_chars` expectations and a case
+that fails any check fails. Two things were measured rather than argued:
+
+- The same three cases with the section pinned off (`LEOBOT_ANSWER_RAIL=off`): `skill-icp-research-memo`
+  failed again on the same check, so that one is the suite's own and predates this work.
+  `skill-launch-plan-memo` passed off and passed again on, which leaves its first failure as the
+  `ENOTFOUND` it recorded. `skill-outreach-draft-memo` took five samples in all: it failed both runs
+  with the section and failed one of three without it, so it fails either way. The check asks for the
+  literal word `recommend` in a memo that recommends by other wording, which makes it flaky, and the
+  flakiness is the suite's, not the rail's.
+- No full-suite live run had ever been saved (every earlier one was a subset, eleven cases at most), so
+  the clause's "no new failure" half had no baseline to compare against when it was written. That is a
+  defect in the gate, recorded here.
+
+**Decision**: the length question the run existed to answer is answered, and the section stays as it is
+(minus the closing line Run A cut). The `recommend` failures are a separate finding about the suite's
+word check on three memo skills, not about the answer rail, and they are not fixed here by changing an
+expectation to match a reply.
+
+### What is now known, and what is still open
+
+Known: the four bullets carry the gain (22.0 of 25 against 18.2 with no section), the closing line
+carried none of it and is gone, and the section grows no short reply.
+
+Open: `mentions: ['recommend']` is flaky on `skill-icp-research-memo` and `skill-outreach-draft-memo`
+with or without the section, which is worth its own look at either those skills or that check. A
+full-suite live run is now saved, so the next run has a baseline to compare against.

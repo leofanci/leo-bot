@@ -1197,55 +1197,33 @@ class AccuracyArms(unittest.TestCase):
     def test_the_rail_arm_alone_answers_with_the_section_on(self):
         from dashboard import ai_rules, server
         from evals import arms
-        for base in ("off", "list"):
-            os.environ[server.ANSWER_RAIL] = base  # as the child run pins it
-            try:
-                with self.subTest(base):
-                    self.assertEqual("What an answer owes" in server.rail(), base == "list")
-                    self.assertNotIn(ai_rules.ANSWER_CONSISTENT, server.rail())  # never the whole section
-                    seen = []
-                    with mock.patch.object(compare, "_arm", side_effect=lambda *a, **k: seen.append(
-                            server.rail()) or {"plan": ""}):
-                        arms.rail_arm(lambda p: None,
-                                      {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo")
-                    self.assertIn(server.ANSWER, seen[0])  # the whole section, closing line and all
-                    self.assertEqual(os.environ[server.ANSWER_RAIL], base)  # the run's variant again
-            finally:
-                os.environ.pop(server.ANSWER_RAIL, None)
+        os.environ[server.ANSWER_RAIL] = "off"  # as the child run pins it
+        try:
+            self.assertNotIn("What an answer owes", server.rail())  # every other arm's baseline
+            seen = []
+            with mock.patch.object(compare, "_arm", side_effect=lambda *a, **k: seen.append(
+                    server.rail()) or {"plan": ""}):
+                arms.rail_arm(lambda p: None,
+                              {"id": "c", "lead": "cmo", "brief": "b", "intake": "x"}, "cmo")
+            self.assertIn(ai_rules.ANSWER, seen[0])
+            self.assertEqual(os.environ[server.ANSWER_RAIL], "off")  # pinned off again after the turn
+        finally:
+            os.environ.pop(server.ANSWER_RAIL, None)
 
-    def test_the_child_run_pins_the_baselines_variant(self):
+    def test_the_child_run_pins_the_answer_section_off(self):
         from dashboard import server
         src = Path(compare.__file__).read_text(encoding="utf-8")
-        self.assertIn('os.environ[server.ANSWER_RAIL] = args.rail_base or "off"', src)
+        self.assertIn('os.environ[server.ANSWER_RAIL] = "off"', src)
         os.environ.pop(server.ANSWER_RAIL, None)
         self.assertIn(server.ANSWER, server.rail())  # the product carries the whole section by default
 
-    def test_the_section_variants_are_the_product_the_criteria_and_nothing(self):
+    def test_the_section_is_the_product_or_nothing(self):
         from dashboard import ai_rules, server
-        self.assertEqual(server.answer_section("full"), server.ANSWER)
-        self.assertEqual(server.answer_section("list"), server.ANSWER_CRITERIA)
+        self.assertEqual(server.answer_section("full"), ai_rules.ANSWER)
         self.assertEqual(server.answer_section("off"), "")
-        self.assertEqual(server.answer_section("nonsense"), server.ANSWER)  # unknown reads as the product
-        self.assertNotIn(ai_rules.ANSWER_CONSISTENT, server.answer_section("list"))
-        self.assertTrue(server.ANSWER.endswith(ai_rules.ANSWER_CONSISTENT))
-
-    def test_the_rail_base_reaches_the_child_and_the_saved_run(self):
-        seen = {}
-
-        def fake_run(cmd, cwd, env):
-            seen["cmd"] = cmd
-            Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([]))
-            return mock.Mock(returncode=0)
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(compare, "_runs_dir", return_value=Path(tmp)), \
-                mock.patch.object(compare.subprocess, "run", side_effect=fake_run), \
-                mock.patch.object(compare, "summary", return_value=""), \
-                mock.patch("builtins.input", side_effect=AssertionError("asked")), \
-                contextlib.redirect_stdout(io.StringIO()):
-            compare.main(["--rail", "--rail-base", "list", "--case", "acme-price-change", "--yes"])
-            saved = json.loads(next(Path(tmp).glob("compare-*.json")).read_text())
-        self.assertEqual(seen["cmd"][seen["cmd"].index("--rail-base") + 1], "list")
-        self.assertEqual(saved["rail_base"], "list")  # the run says what its baseline carried
+        self.assertEqual(server.answer_section("nonsense"), ai_rules.ANSWER)  # unknown reads as the product
+        # The closing consistency line was measured against the bullets alone and cut (the spec's Run A).
+        self.assertNotIn("agrees wherever it appears", ai_rules.ANSWER)
 
     def test_the_rail_arm_stands_alone_and_needs_no_draft(self):
         case = next(c for c in compare.load() if "lead" in c and "checker" not in c)

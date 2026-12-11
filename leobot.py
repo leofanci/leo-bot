@@ -940,9 +940,6 @@ def cmd_eval(args) -> int:
     if args.cases_file and not args.compare:
         print("--cases-file goes with --compare.", file=sys.stderr)
         return 2
-    if getattr(args, "rail_base", "off") != "off" and not (args.compare and args.rail):
-        print("--rail-base goes with --compare --rail.", file=sys.stderr)
-        return 2
     arms = [a for a in ("plan", "find", "auto", "best2", "xcheck", "revise", "criteria", "rail") if getattr(args, a, False)]
     if (arms or args.repeat != 1) and not args.compare:
         print(f"{', '.join('--' + a for a in arms) or '--repeat'} goes with --compare.", file=sys.stderr)
@@ -953,8 +950,6 @@ def cmd_eval(args) -> int:
     if args.live or args.compare:
         cmd.append("--live" if args.live else "--compare")
         cmd += [f"--{a}" for a in arms]
-        if getattr(args, "rail_base", "off") != "off":
-            cmd += ["--rail-base", args.rail_base]
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         if args.cases_file:
@@ -1091,8 +1086,6 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --compare: also judge one answer asked with the judge's criteria in the message")
     p.add_argument("--rail", action="store_true",
                    help="with --compare: also judge the same answer asked with the answer rail on")
-    p.add_argument("--rail-base", choices=("off", "list"), default="off",
-                   help="with --compare --rail: what the other arms answer with (default: no answer rail)")
     p.add_argument("--repeat", type=int, default=1,
                    help="with --compare: run every case this many times, 1 to 3 (default 1)")
     p.add_argument("--cases-file", help="with --compare: a cases JSON of your own (default: the shipped ones)")

@@ -76,7 +76,7 @@ from dashboard.engines.base import EngineRefused  # noqa: E402
 from dashboard.engines.runner import RunnerEngine  # noqa: E402
 from dashboard import compaction, costs, job_cards, job_ledger, judge as judge_model, score_run, job_runner, memory_consolidate, spend  # noqa: E402
 from core import runners  # noqa: E402
-from ai_rules import ANSWER, ANSWER_CRITERIA, CHAT_RAIL, SHORT_REPLIES  # noqa: E402
+from ai_rules import ANSWER, CHAT_RAIL, SHORT_REPLIES  # noqa: E402
 from core.project_schemas import schemas_for_api  # noqa: E402
 from core.ids import (  # noqa: E402
     PROJECT_SECTIONS,
@@ -134,12 +134,12 @@ VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
 ANSWER_RAIL = "LEOBOT_ANSWER_RAIL"  # measurement only: which answer section a turn carries
-ANSWER_VARIANTS = {"full": ANSWER, "list": ANSWER_CRITERIA, "off": ""}  # "list" drops the closing line
+ANSWER_VARIANTS = {"full": ANSWER, "off": ""}
 
 
 def answer_section(variant=None) -> str:
-    """The answer section a turn carries. `full` (the product, and anything unset or unknown) is the
-    whole thing, `list` the criteria without the closing consistency line, `off` nothing at all."""
+    """The answer section a turn carries: `full` (the product, and anything unset or unknown), or
+    `off`, which `evals --compare` pins for the arms whose baseline predates the section."""
     want = variant if variant is not None else os.environ.get(ANSWER_RAIL) or "full"
     return ANSWER_VARIANTS.get(want, ANSWER)
 

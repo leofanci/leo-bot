@@ -267,9 +267,9 @@ def criteria_arm(post, case, lead, thread=None):
 
 @contextlib.contextmanager
 def answer_rail(variant="full"):
-    """The answer section the sessions opened inside this block carry (`full`, `list` or `off`), and
-    the run's own variant again whatever happens. The run pins the baseline's variant for every other
-    arm, so this is the only turn whose section differs from it."""
+    """The answer section the sessions opened inside this block carry (`full` or `off`), and the run's
+    own variant again whatever happens. The run pins it off for every other arm, so this is the only
+    turn that carries the section."""
     from dashboard import server
     was = os.environ.get(server.ANSWER_RAIL)
     os.environ[server.ANSWER_RAIL] = variant
@@ -286,9 +286,6 @@ def rail_arm(post, case, lead, thread=None, variant="full"):
     """The answer-rail arm: the single arm's own message, word for word, answered with the answer
     section in the system prompt. The lever is the rail, so the ask carries nothing extra and the arm
     adds no turn. The shipping half of what the criteria arm measured in the message instead.
-
-    Against a baseline pinned to `list` (`--rail-base list`) the pair prices the closing consistency
-    line alone, which the first run carried without separating it.
 
     Built on no draft, so it is not a DEPENDENT arm and its order rotates."""
     with answer_rail(variant):
