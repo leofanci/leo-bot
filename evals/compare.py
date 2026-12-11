@@ -891,20 +891,9 @@ def main(argv=None):
                "--cases-file", args.cases_file]
         for c in args.case or ():
             cmd += ["--case", c]
-        if args.plan:
-            cmd.append("--plan")
-        if args.find:
-            cmd.append("--find")
-        if args.auto:
-            cmd.append("--auto")
-        if args.best2:
-            cmd.append("--best2")
-        if args.xcheck:
-            cmd.append("--xcheck")
-        if args.revise:
-            cmd.append("--revise")
-        if args.criteria:
-            cmd.append("--criteria")
+        # Every arm the run asked for, from the one list the flags come from: a flag the child never
+        # hears leaves it running the default plan arm, spending on an arm nobody asked for.
+        cmd += [f"--{a}" for a in LEAD_ARMS if getattr(args, a, False)]
         if args.repeat != 1:
             cmd += ["--repeat", str(args.repeat)]
         proc = subprocess.run(cmd, cwd=str(paths.CODE), env={**os.environ, "LEOBOT_HOME": home})

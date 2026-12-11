@@ -1287,6 +1287,27 @@ class AccuracyArms(unittest.TestCase):
         self.assertEqual(seen["cmd"][seen["cmd"].index("--repeat") + 1], "2")
         self.assertIn("2 times", asked[0])
 
+    def test_every_arm_flag_reaches_the_child(self):
+        # A flag the child never hears leaves it running the default plan arm: the run then spends on
+        # an arm nobody asked for and the asked-for one never runs.
+        seen = {}
+
+        def fake_run(cmd, cwd, env):
+            seen["cmd"] = cmd
+            Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps([]))
+            return mock.Mock(returncode=0)
+        # xcheck has its own test: that run refuses before the child when Codex is not logged in.
+        for arm in (a for a in compare.LEAD_ARMS if a != "xcheck"):
+            with self.subTest(arm), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(compare, "_runs_dir", return_value=Path(tmp)), \
+                    mock.patch.object(compare.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(compare, "summary", return_value=""), \
+                    mock.patch("builtins.input", side_effect=AssertionError("asked")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                compare.main([f"--{arm}", "--case", "acme-price-change", "--yes"])
+            self.assertIn(f"--{arm}", seen["cmd"])
+            self.assertEqual([a for a in compare.LEAD_ARMS if f"--{a}" in seen["cmd"]], [arm])
+
     def test_the_spend_prompt_counts_only_the_cases_an_arm_can_run(self):
         asked = []
         with mock.patch("builtins.input", side_effect=lambda q: asked.append(q) or "n"), \
