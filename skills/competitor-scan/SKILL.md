@@ -58,6 +58,7 @@ Keep it scannable. No company history, no feature lists copied from websites.
 - The status quo is on the map.
 - A crowded market is weighed as proof of demand as well as a threat.
 - The recommendation follows from the gaps, not from taste.
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Propose the memo in chat (target `sec04`, `create-memo --type competitors`). Commit only after the user approves.

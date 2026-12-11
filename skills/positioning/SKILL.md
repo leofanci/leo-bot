@@ -50,6 +50,7 @@ next five calls, with what result picks the winner.
 - Every pillar has proof or is marked as unproven.
 - The one-liner reads like the customer talking, not a slogan.
 - No superlatives without proof ("best", "leading", "revolutionary").
+- The call is labelled in the reply, one line starting `Recommendation:`.
 
 ## Write gate
 Propose the memo in chat (target `sec04`, `create-memo --type positioning`). Commit only after the user approves.

@@ -25,7 +25,8 @@ description: Sort replies to outreach - interested, question, not now, no, opt-o
      to stop writing. When unsure between no and opt-out, it is opt-out.
    - out of office, or bounce (address does not exist).
 2. **Per class:**
-   - opt-out: status do-not-contact. No answer drafted, ever.
+   - opt-out: status `do-not-contact`, written exactly that way in the row and in
+     your reply, since it is the value the list stores. No answer drafted, ever.
    - no: status lost, the reason if given. No answer drafted.
    - interested and question: draft one short answer: thank, answer only what is
      known, one next step with a time. Each answer is its own held send.
@@ -48,7 +49,7 @@ interested, <opt-outs> opt-outs.` Offer it as an evidence entry (`add-evidence`)
 the owner to save: outreach results have no metric source, so the owner adds them.
 
 ## Before you reply
-- Every opt-out row is do-not-contact and has no draft.
+- Every opt-out row carries the status `do-not-contact`, spelled exactly, and has no draft.
 - Every draft answers only what the reply asked, and promises nothing undecided.
 - Nothing has been sent by this turn.
 

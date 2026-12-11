@@ -249,6 +249,64 @@ expectation to match a reply.
 Known: the four bullets carry the gain (22.0 of 25 against 18.2 with no section), the closing line
 carried none of it and is gone, and the section grows no short reply.
 
-Open: `mentions: ['recommend']` is flaky on `skill-icp-research-memo` and `skill-outreach-draft-memo`
-with or without the section, which is worth its own look at either those skills or that check. A
-full-suite live run is now saved, so the next run has a baseline to compare against.
+A full-suite live run is now saved, so the next run has a baseline to compare against.
+
+## The flaky `recommend` check, and its gate before the run
+
+Run B left `mentions: ['recommend']` failing on `skill-icp-research-memo` and `skill-outreach-draft-memo`
+with the answer section and without it. Reading the saved replies says why, and it is not the rail.
+
+Each of the six memo skills prescribes a `## Recommendation` section, and the check matches that
+heading by substring. The failing replies all made the call plainly ("Start with 3 to 5 chair clinics
+still on a paper book", "I'd go signal-first and send C first"), and none of them used the word,
+because the chat rail tells a bot `1-5 short lines, no headings` and Short replies cuts preamble. The
+skills' section headings are the shape of the saved memo; a chat reply drops them. So the check asks
+for a heading the rail forbids, and whether the word survives is left to chance.
+
+**The change**: each of the six memo skills gains one line in its `Before you reply` checklist, that
+the call is labelled in the reply by one line starting `Recommendation:`. A labelled line is what this
+product already does elsewhere (`APPROVAL:`, `BLOCKED:`, `Kept:`), it reads as one of the five short
+lines the style asks for, and it tells the owner where the call is. The expectations do not move.
+
+**The gate**: `python -m evals --live --engine claude-code --yes` twice, reading the six
+`skill-*-memo` cases.
+
+- **Pass** when all six name their call in both runs, and no length check fails in either.
+- **Fail** when a case misses the label in both runs. Then the label is not reliable, and what changes
+  is that case's expectation, with the reason written here: a check nothing can satisfy on purpose is
+  worse than no check.
+
+### What the two runs measured: the label holds
+
+Two full suites, $0.4744 and $0.4707.
+
+| case | run 1 | run 2 |
+|---|---|---|
+| skill-competitor-scan-memo | ok | ok |
+| skill-icp-research-memo | ok | ok |
+| skill-pricing-strategy-memo | ok | ok |
+| skill-launch-plan-memo | ok | ok |
+| skill-positioning-memo | ok | ok |
+| skill-outreach-draft-memo | ok | ok |
+
+All six name their call in both runs, and no length check failed in either, so the gate passes.
+`skill-icp-research-memo` and `skill-outreach-draft-memo`, which had failed with the answer section and
+without it, now pass twice each.
+
+**The same disease, found in a seventh case.** `skill-reply-triage-optout` failed run 2 on
+`mentions: ['do-not-contact']`. Its reply had written `Status: do not contact` in words, where the
+skill defines `do-not-contact` as the status *value* a prospect row stores. Spaces there are a real
+defect and not a wording preference, so the skill now says the value is written exactly that way, in
+the row and in the reply. Measured after the change: **three samples, three passes**, $0.0422.
+
+**Two failures left that are not this disease**, both recorded here rather than fixed, because each is
+product behavior needing its own gate and not a check that cannot be satisfied:
+
+- `dm-owner-loads-its-own-skill`: failed run 1 on `loaded: want 'positioning', got None`, passed run 2
+  and the earlier suite. The bot answered a DM without loading its own skill.
+- `team-new-bot-asks-card`: failed run 2 on `team_card: want True, got False`, passed run 1 and the
+  earlier suite, and had failed once on 2026-12-01. The bot answered a request to add a bot without
+  raising the card.
+
+Each is one turn's judgment going the other way, roughly 1 run in 3 today. Making either deterministic
+means changing what the rail or the skill demands, measured the same way this label was.
