@@ -182,9 +182,38 @@ class UiTokens(unittest.TestCase):
         assert ':root[data-theme="dark"]' in t
         assert t.replace(" ", "").count("--ui-color-accent:#8B8CF8") == 2
 
+    def test_harbor_is_the_default_palette(self):
+        t = _tokens().replace(" ", "")
+        root = t[t.index(":root{"):t.index("}", t.index(":root{"))]
+        for decl in ("--ui-color-canvas:#CFE7F5", "--ui-color-surface:#FBF6EC", "--ui-color-rail:#0A3F63",
+                     "--ui-color-accent:#0A3F63", '--ui-font-sans:"BricolageGrotesque"'):
+            assert decl in root, decl
+        assert ':root[data-palette="graphite"]{' in t
+        assert ':root[data-palette="graphite"][data-theme="dark"]{' in t
+
+    def test_harbor_text_meets_wcag_aa(self):
+        light = {"text": "#0A3F63", "text-secondary": "#2D5878", "text-muted": "#4A6377"}
+        for name, color in light.items():
+            assert f"--ui-color-{name}: {color};" in _tokens(), name
+            for ground in ("#FBF6EC", "#CFE7F5", "#F6EFE0"):  # surface, canvas, surface-subtle
+                assert _contrast_ratio(color, ground) >= 4.5, (name, ground)
+        for color in ("#F3EEE3", "#C9D6DF", "#93AABB"):  # dark text, secondary, muted
+            for ground in ("#062236", "#0A2D47", "#0D3452"):  # dark canvas, surface, surface-subtle
+                assert _contrast_ratio(color, ground) >= 4.5, (color, ground)
+
+    def test_palette_applies_before_first_paint(self):
+        html = (DASHBOARD / "app.html").read_text(encoding="utf-8")
+        server = (DASHBOARD / "server.py").read_text(encoding="utf-8")
+        js = (DASHBOARD / "app.js").read_text(encoding="utf-8")
+        palette = (DASHBOARD / "palette.js").read_text(encoding="utf-8")
+        assert html.index('src="/palette.js"') < html.index('/ui-tokens.css')
+        assert '"palette.js"' in server and '"/palette.js"' in server
+        assert '"leobot-palette"' in palette and '"leobot-palette"' in js
+        assert 'id="gen-palette"' in js
+
     def test_compact_type_and_radius_scale(self):
         t = _tokens().replace(" ", "")
-        for decl in ("--ui-type-body:14px", "--ui-radius-card:8px", "--ui-radius-control:6px",
+        for decl in ("--ui-type-body:14px", "--ui-radius-card:18px", "--ui-radius-control:999px",
                      "--ui-control-default:28px", "--ws-bar-w:56px", "--canvas-w:540px"):
             assert decl in t
 
@@ -199,7 +228,7 @@ class UiTokens(unittest.TestCase):
 
     def test_fonts_are_vendored(self):
         fonts = DASHBOARD / "vendor" / "fonts"
-        for name in ("instrument-sans-400.woff2", "instrument-sans-600.woff2",
+        for name in ("bricolage-grotesque.woff2", "instrument-sans-400.woff2", "instrument-sans-600.woff2",
                      "newsreader-600.woff2", "jetbrains-mono-500.woff2", "OFL.txt"):
             assert (fonts / name).is_file(), name
 

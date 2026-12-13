@@ -1,5 +1,6 @@
-Fonts in this folder: Instrument Sans, Newsreader, JetBrains Mono (latin subsets, woff2).
+Fonts in this folder: Bricolage Grotesque, Instrument Sans, Newsreader, JetBrains Mono (latin subsets, woff2).
 
+Copyright 2022 The Bricolage Grotesque Project Authors (https://github.com/ateliertriay/bricolage)
 Copyright 2022 The Instrument Sans Project Authors (https://github.com/Instrument/instrument-sans)
 Copyright 2020 The Newsreader Project Authors (http://github.com/productiontype/Newsreader)
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

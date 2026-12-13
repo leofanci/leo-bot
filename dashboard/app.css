@@ -75,6 +75,8 @@ span.mark{display:grid;place-items:center;font:var(--ui-weight-title) 8px/1 var(
 .nav a{display:flex;align-items:center;gap:var(--ui-space-2);height:var(--ui-rail-row);padding:0 var(--ui-space-2);border-radius:var(--ui-radius-control);
   color:var(--ui-color-rail-text);font:var(--ui-weight-medium) var(--ui-type-body)/1 var(--ui-font-sans);text-decoration:none;white-space:nowrap;cursor:pointer}
 .nav a svg.i{color:var(--ui-color-rail-muted)}
+/* A bot avatar keeps its own ink: the rail is dark in every palette. */
+.nav a .av svg.i{color:inherit}
 .nav a:hover{background:var(--ui-color-rail-hover)}
 .nav a.active{background:var(--ui-color-nav-active);color:var(--ui-color-rail-text-strong);font-weight:var(--ui-weight-semibold)}
 .nav a.active svg.i{color:var(--ui-color-rail-text-strong)}
@@ -671,7 +673,7 @@ summary.pf-head::-webkit-details-marker{display:none}
 .fpage input[type=text],.fpage input:not([type]),.fpage input[type=date],.fpage input[type=number],.fpage select,.fpage textarea,
 .modal input,.modal textarea,.setup-input,.setup-text,.setup-platform{width:100%;min-height:var(--ui-control-input);padding:var(--ui-space-1-5) var(--ui-space-2-5);
   border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-control);background:var(--ui-color-surface);color:var(--ui-color-text)}
-.fpage textarea,.modal textarea,.setup-text{resize:vertical;line-height:1.5}
+.fpage textarea,.modal textarea,.setup-text{resize:vertical;line-height:1.5;border-radius:var(--ui-radius-card)}
 .fpage input:focus,.fpage select:focus,.fpage textarea:focus,.modal input:focus,.modal textarea:focus,.setup-input:focus,.setup-text:focus{outline:none;border-color:var(--ui-color-accent);box-shadow:0 0 0 3px var(--ui-color-accent-soft)}
 .fpage .actions,.modal .actions{display:flex;gap:var(--ui-space-2);margin-top:var(--ui-space-5)}
 .modal .actions{justify-content:flex-end}
@@ -899,7 +901,7 @@ img.logo-preview[src="/logo.svg"]{border:0;background:transparent}
 .bot-instr{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ui-color-text-muted)}
 .bot-instr button{align-self:flex-start}
 .bot-instr-base{white-space:pre-wrap}
-.bot-instr textarea,.gen-about textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-control);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
+.bot-instr textarea,.gen-about textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-card);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
 .bot-instr textarea:focus,.gen-about textarea:focus,.eng-choice input:not([type=checkbox]):focus{outline:none;border-color:var(--ui-color-accent);box-shadow:0 0 0 3px var(--ui-color-accent-soft)}
 .gen-about{display:flex;flex-direction:column;gap:6px}
 .gen-about button{align-self:flex-start}
