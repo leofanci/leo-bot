@@ -22,6 +22,10 @@ def _tokens():
     return (DASHBOARD / "ui-tokens.css").read_text(encoding="utf-8")
 
 
+def _palettes():
+    return (DASHBOARD / "palettes.css").read_text(encoding="utf-8")
+
+
 class UiTokens(unittest.TestCase):
     """Design token and stylesheet checks."""
 
@@ -53,7 +57,7 @@ class UiTokens(unittest.TestCase):
     def test_all_css_custom_properties_resolve(self):
         styles = "\n".join(
             (DASHBOARD / name).read_text(encoding="utf-8")
-            for name in ("ui-tokens.css", "app.css")
+            for name in ("ui-tokens.css", "palettes.css", "app.css")
         )
         definitions = set(re.findall(r"(--[\w-]+)\s*:", styles))
         uses = set(re.findall(r"var\((--[\w-]+)", styles))
@@ -169,7 +173,7 @@ class UiTokens(unittest.TestCase):
         assert "kernel-bg" not in logo  # old kernel mark gone
 
     def test_graphite_palette_light(self):
-        t = _tokens()
+        t = _palettes()
         for decl in ("--ui-color-rail: #17181C", "--ui-color-rail-deep: #0F1013",
                      "--ui-color-accent: #4F46E5", "--ui-color-canvas: #F4F4F6",
                      "--ui-color-surface: #FFFFFF", "--ui-color-text: #1B1D22"):
@@ -180,7 +184,7 @@ class UiTokens(unittest.TestCase):
         assert '@media (prefers-color-scheme:dark)' in t.replace(": ", ":")
         assert ':root:not([data-theme="light"])' in t
         assert ':root[data-theme="dark"]' in t
-        assert t.replace(" ", "").count("--ui-color-accent:#8B8CF8") == 2
+        assert _palettes().replace(" ", "").count("--ui-color-accent:#8B8CF8") == 2  # Graphite dark, both blocks
 
     def test_harbor_is_the_default_palette(self):
         t = _tokens().replace(" ", "")
@@ -188,8 +192,6 @@ class UiTokens(unittest.TestCase):
         for decl in ("--ui-color-canvas:#CFE7F5", "--ui-color-surface:#FBF6EC", "--ui-color-rail:#0A3F63",
                      "--ui-color-accent:#0A3F63", '--ui-font-sans:"BricolageGrotesque"'):
             assert decl in root, decl
-        assert ':root[data-palette="graphite"]{' in t
-        assert ':root[data-palette="graphite"][data-theme="dark"]{' in t
 
     def test_harbor_text_meets_wcag_aa(self):
         light = {"text": "#0A3F63", "text-secondary": "#2D5878", "text-muted": "#4A6377"}
@@ -208,8 +210,34 @@ class UiTokens(unittest.TestCase):
         palette = (DASHBOARD / "palette.js").read_text(encoding="utf-8")
         assert html.index('src="/palette.js"') < html.index('/ui-tokens.css')
         assert '"palette.js"' in server and '"/palette.js"' in server
-        assert '"leobot-palette"' in palette and '"leobot-palette"' in js
-        assert 'id="gen-palette"' in js
+        assert '"leobot-palette"' in palette
+        assert 'id="gen-palette"' in js and "LEOBOT_PALETTES.map(" in js
+        assert html.index('/ui-tokens.css') < html.index('/palettes.css') < html.index('/app.css')
+        assert '"palettes.css"' in server and '"/palettes.css"' in server
+
+    def test_every_palette_is_listed_and_complete(self):
+        palette_js = (DASHBOARD / "palette.js").read_text(encoding="utf-8")
+        listed = re.findall(r'\["([a-z0-9-]+)", "[^"]+"\]', palette_js)
+        assert listed[0] == "harbor", listed  # the default, in ui-tokens.css
+        css = re.sub(r"/\*.*?\*/", "", (DASHBOARD / "palettes.css").read_text(encoding="utf-8"), flags=re.S)
+        tokens = re.sub(r"/\*.*?\*/", "", _tokens(), flags=re.S)
+
+        def body(text, selector):
+            start = text.index(selector + " {") + len(selector) + 2
+            return text[start:text.index("}", start)]
+
+        def colors(block):
+            return set(re.findall(r"(--ui-color-[\w-]+)\s*:", block))
+
+        light_needed = colors(body(tokens, ":root"))
+        dark_needed = colors(body(tokens, ':root[data-theme="dark"]'))
+        in_css = set(re.findall(r':root\[data-palette="([a-z0-9-]+)"\]', css))
+        assert in_css == set(listed[1:]), (in_css, listed)
+        for pid in listed[1:]:
+            sel = f':root[data-palette="{pid}"]'
+            assert not light_needed - colors(body(css, sel)), (pid, "light", sorted(light_needed - colors(body(css, sel))))
+            for dark in (f'{sel}:not([data-theme="light"])', f'{sel}[data-theme="dark"]'):
+                assert not dark_needed - colors(body(css, dark)), (pid, dark, sorted(dark_needed - colors(body(css, dark))))
 
     def test_compact_type_and_radius_scale(self):
         t = _tokens().replace(" ", "")

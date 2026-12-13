@@ -3241,14 +3241,6 @@ async function renderBrowserSettings(){
   draw();
 }
 
-// Color palettes (ui-tokens.css). palette.js applies the saved one before first paint.
-const PALETTES = [["harbor", "Harbor (navy and sand)"], ["graphite", "Graphite (graphite and indigo)"]];
-function setPalette(p){
-  const root = document.documentElement;
-  if (p === "graphite") root.dataset.palette = "graphite"; else delete root.dataset.palette;
-  try { if (p === "graphite") localStorage.setItem("leobot-palette", p); else localStorage.removeItem("leobot-palette"); } catch { /* storage blocked: applies for this visit only */ }
-}
-
 // Settings, General: who you are, how bots reply, your timezone, and daily spending caps.
 const REPLY_LANGUAGES = ["English", "Italiano", "Español", "Français", "Deutsch", "Português", "Nederlands", "日本語", "中文"];
 async function renderGeneral(){
@@ -3271,11 +3263,11 @@ async function renderGeneral(){
   };
   const zone = browserZone(), clock = g.timezone || g.machine_timezone || "";
   const zoneHint = zone && clock && !sameZone(zone, clock) && (g.timezones || []).includes(zone) ? zone : "";
-  const palette = (() => { try { return localStorage.getItem("leobot-palette") === "graphite" ? "graphite" : "harbor"; } catch { return "harbor"; } })();
+  const palette = leobotPalette();  // palette.js holds the list and applies the choice
   box.innerHTML = `
     <section class="integ-group"><h3>Appearance</h3>
       <div class="eng-choice"><label><span>Colors</span> <select id="gen-palette" aria-label="Color palette">
-          ${PALETTES.map(([p, label]) => `<option value="${p}"${p === palette ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+          ${LEOBOT_PALETTES.map(([p, label]) => `<option value="${p}"${p === palette ? " selected" : ""}>${label}</option>`).join("")}</select></label>
         <small>Light and dark follow your system. Saved in this browser only.</small></div>
     </section>
     <section class="integ-group"><h3>You</h3>
@@ -3324,7 +3316,7 @@ async function renderGeneral(){
       ${cap("workspace", "Each workspace", "Every turn in one workspace, yours and invited people's.")}
       ${cap("person", "Each invited person", "Empty keeps the $5 default. 0 turns it off.")}
     </section>`;
-  $("#gen-palette").onchange = e => { setPalette(e.target.value); toast("Colors saved ✓"); };
+  $("#gen-palette").onchange = e => { leobotApplyPalette(e.target.value, true); toast("Colors saved ✓"); };
   $("#gen-about-save").onclick = () => save({ about_me: $("#gen-about").value });
   $("#gen-lang").onchange = e => save({ reply_language: e.target.value });
   $("#gen-short").onchange = e => save({ short_replies: e.target.checked }, e.target.checked ? "Short replies on ✓" : "Short replies off ✓");
