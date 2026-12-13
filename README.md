@@ -52,7 +52,7 @@ A workspace can link folders on the machine running Leo Bot as **Read** or **Edi
 
 ## Where your data lives
 
-An installed copy keeps data under `~/.leobot/data/`; a source checkout uses that same home folder. Project files, chats, team settings and portfolio activity live there, outside the public repository. `leobot backup` creates a local snapshot, but you must keep your own off-machine backup. On a server, the hosting provider can read the host's disk. [Server and backup details](docs/server.md#backups)
+An installed copy keeps data under `~/.leobot/data/`; a source checkout uses that same home folder. Project files, chats, team settings and portfolio activity live there, outside the public repository. `leobot backup` creates a local snapshot, but you must keep your own off-machine backup. Updates never touch your data: `leobot update` changes only the code in `~/.leobot/app`, takes a snapshot of `~/.leobot/data` first, and refuses to run if the data folder is inside the app folder. If a new version fails to start, it goes back to the old code. Your data is put back from that snapshot only if the new version had already changed its format, and what you had at that moment is saved first. `leobot uninstall` keeps your data unless you add `--data`. On a server, the hosting provider can read the host's disk. [Server and backup details](docs/server.md#backups)
 
 ## Develop and contribute
 

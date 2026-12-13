@@ -278,6 +278,15 @@ class RefuseTests(UpdaterBase):
         self.assertIn("development checkout", out)
         self.assertEqual(self.pre_backups(), [])
 
+    def test_data_inside_app_folder_refused(self):
+        for name in ("DATA", "BACKUPS"):
+            with self.subTest(name), mock.patch.object(paths, name, self.app / "data"):
+                rc, out = self.call(updater.apply)
+                self.assertEqual(rc, 1)
+                self.assertIn("inside the app folder", out)
+                self.assertEqual(self.head(), self.sha("v0.1.0"))
+                self.assertEqual(self.server.stops, 0)
+
     def test_dirty_checkout_refused(self):
         (self.app / "README.md").write_text("local edit\n")
         rc, out = self.call(updater.apply)
@@ -310,7 +319,10 @@ class RefuseTests(UpdaterBase):
 class ApplyTests(UpdaterBase):
     def test_apply_moves_to_target_and_backs_up(self):
         old = self.head()
+        self.write_data("projects/demo/sub/b.json", '{"k": 1}')
+        before = data_tree(paths.DATA)
         rc, out = self.call(updater.apply)
+        self.assertEqual(data_tree(paths.DATA), before)  # an update never changes or deletes data
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.head(), self.sha("v0.2.0"))
         backups = self.pre_backups()
@@ -338,8 +350,10 @@ class ApplyTests(UpdaterBase):
         commit_version(self.work, "0.3.0", None)
         git(self.work, "push", "-q", self.origin.as_uri(), "main")
         updater.save_settings({"channel": "main", "latest": self.head()})  # a check from before
+        before = data_tree(paths.DATA)
         rc, out = self.call(updater.apply, channel="main")
         self.assertEqual(rc, 0, out)
+        self.assertEqual(data_tree(paths.DATA), before)
         self.assertEqual(self.head(), git(self.work, "rev-parse", "HEAD"))
         self.assertTrue(self.pre_backups()[0].startswith("pre-main-"))
         self.assertFalse(updater.cached_available(updater.settings(), "0.3.0", self.head))  # doctor: no stale offer
@@ -751,9 +765,12 @@ class ApplyTests(UpdaterBase):
 
 class RollbackTests(UpdaterBase):
     def test_rollback_to_previous_tag(self):
+        before = data_tree(paths.DATA)
         self.assertEqual(self.call(updater.apply)[0], 0)
+        self.write_data("projects/demo/made-after-update.md", "kept")  # work done on the new version
         rc, out = self.call(updater.rollback, True)
         self.assertEqual(rc, 0, out)
+        self.assertEqual(data_tree(paths.DATA), {**before, "projects/demo/made-after-update.md": b"kept"})
         self.assertEqual(self.head(), self.sha("v0.1.0"))
         self.assertEqual(self.server.launches[-1][1], "0.1.0")
 
@@ -1093,9 +1110,11 @@ class CliTests(UpdaterBase):
         rb.assert_called_once_with(False)
 
     def test_cli_update_end_to_end(self):
+        before = data_tree(paths.DATA)
         rc, out = self.run_cli("--yes")
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.head(), self.sha("v0.2.0"))
+        self.assertEqual(data_tree(paths.DATA), before)
 
 
 class GitIsolationTests(unittest.TestCase):
