@@ -343,9 +343,24 @@ def check(code: "Path | None" = None) -> dict:
     return res
 
 
+def _inside_code(code: Path) -> "str | None":
+    """Which of the person's folders, if any, sits in the app folder. An update checks out code there
+    (with --force on the way back), so data must never live inside it."""
+    app = code.resolve()
+    for label, p in (("data folder", paths.DATA), ("backups folder", paths.BACKUPS)):
+        q = p.resolve()
+        if q == app or app in q.parents:
+            return f"{label} {p}"
+    return None
+
+
 def refuse_reason(code: Path) -> "str | None":
     if not paths.is_installed():
         return "This is a development checkout. Update it with git."
+    inside = _inside_code(code)
+    if inside:
+        return (f"Your {inside} is inside the app folder {code}, and an update replaces that folder's code. "
+                f"Nothing was changed. Point LEOBOT_HOME at a folder outside {code}, then update again.")
     r = _git(code, "status", "--porcelain")
     if r.returncode != 0:
         return f"The app folder {code} is not a readable git checkout ({_why(r)})."
