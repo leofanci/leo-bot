@@ -5,55 +5,57 @@
 @font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 700; font-display: swap; src: url("/vendor/fonts/instrument-sans-700.woff2") format("woff2"); }
 @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 500; font-display: swap; src: url("/vendor/fonts/newsreader-500.woff2") format("woff2"); }
 @font-face { font-family: "Newsreader"; font-style: normal; font-weight: 600; font-display: swap; src: url("/vendor/fonts/newsreader-600.woff2") format("woff2"); }
+@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 200 800; font-display: swap; src: url("/vendor/fonts/bricolage-grotesque.woff2") format("woff2"); }
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: swap; src: url("/vendor/fonts/jetbrains-mono-500.woff2") format("woff2"); }
 
 :root {
   color-scheme: light;
 
-  /* Graphite + indigo. Text values meet WCAG AA on primary surfaces. */
-  --ui-color-canvas: #F4F4F6;
-  --ui-color-surface: #FFFFFF;
-  --ui-color-surface-subtle: #F8F8FA;
-  --ui-color-surface-muted: #EDEDF0;
-  --ui-color-rail: #17181C;
-  --ui-color-rail-deep: #0F1013;
-  --ui-color-rail-text: #B5B9C2;
-  --ui-color-rail-text-strong: #FFFFFF;
-  --ui-color-rail-muted: #7D828C;
-  --ui-color-rail-hover: rgba(255, 255, 255, .06);
-  --ui-color-nav-active: #2C2F38;
-  --ui-color-signal: #A5B4FC;
-  --ui-color-signal-ink: #17181C;
-  --ui-color-text: #1B1D22;
-  --ui-color-text-secondary: #4A4E57;
-  --ui-color-text-muted: #666B75;
-  --ui-color-accent: #4F46E5;
-  --ui-color-accent-hover: #4338CA;
-  --ui-color-accent-soft: rgba(79, 70, 229, .08);
-  --ui-color-accent-line: rgba(79, 70, 229, .35);
-  --ui-color-on-accent: #FFFFFF;
+  /* Harbor (default palette): navy, sand and sky. Text values meet WCAG AA on primary surfaces. */
+  --ui-color-canvas: #CFE7F5;
+  --ui-color-surface: #FBF6EC;
+  --ui-color-surface-subtle: #F6EFE0;
+  --ui-color-surface-muted: #EEE5D2;
+  --ui-color-rail: #0A3F63;
+  --ui-color-rail-deep: #083453;
+  --ui-color-rail-text: rgba(251, 246, 236, .76);
+  --ui-color-rail-text-strong: #FBF6EC;
+  --ui-color-rail-muted: rgba(251, 246, 236, .62);
+  --ui-color-rail-hover: rgba(251, 246, 236, .08);
+  --ui-color-nav-active: rgba(251, 246, 236, .16);
+  --ui-color-signal: #CFE7F5;
+  --ui-color-signal-ink: #0A3F63;
+  --ui-color-text: #0A3F63;
+  --ui-color-text-secondary: #2D5878;
+  --ui-color-text-muted: #4A6377;
+  --ui-color-accent: #0A3F63;
+  --ui-color-accent-hover: #0F5584;
+  --ui-color-accent-soft: rgba(15, 107, 168, .10);
+  --ui-color-accent-line: rgba(15, 107, 168, .38);
+  --ui-color-on-accent: #FBF6EC;
   --ui-color-success: #2B7549;
   --ui-color-success-soft: rgba(43, 117, 73, .10);
   --ui-color-warning: #8A5A00;
   --ui-color-warning-soft: rgba(148, 98, 0, .10);
-  --ui-color-danger: #B3372D;
-  --ui-color-danger-soft: rgba(179, 55, 45, .09);
-  --ui-color-danger-border: rgba(179, 55, 45, .30);
-  --ui-color-border-subtle: rgba(20, 22, 28, .07);
-  --ui-color-border: rgba(20, 22, 28, .12);
-  --ui-color-border-strong: rgba(20, 22, 28, .22);
-  --ui-color-neutral-soft: rgba(20, 22, 28, .06);
-  --ui-color-hover: rgba(20, 22, 28, .04);
-  --ui-color-scrim: rgba(8, 9, 12, .45);
-  --ui-color-terminal: #141518;
-  --ui-color-terminal-text: #CFD2D8;
-  --ui-color-terminal-muted: #8A8E98;
+  --ui-color-danger: #B42E1B;
+  --ui-color-danger-soft: rgba(214, 58, 36, .10);
+  --ui-color-danger-border: rgba(214, 58, 36, .32);
+  --ui-color-border-subtle: rgba(10, 63, 99, .08);
+  --ui-color-border: rgba(10, 63, 99, .16);
+  --ui-color-border-strong: rgba(10, 63, 99, .28);
+  --ui-color-neutral-soft: rgba(10, 63, 99, .06);
+  --ui-color-hover: rgba(10, 63, 99, .05);
+  --ui-color-scrim: rgba(4, 25, 40, .40);
+  --ui-color-terminal: #072B44;
+  --ui-color-terminal-text: #D9E4EC;
+  --ui-color-terminal-muted: #93AABB;
   --ui-color-terminal-surface: rgba(255, 255, 255, .06);
   --ui-color-terminal-hover: rgba(255, 255, 255, .11);
   --ui-color-terminal-control: rgba(255, 255, 255, .08);
-  --ui-color-toast: rgba(23, 24, 28, .94);
+  --ui-color-toast: rgba(10, 63, 99, .94);
   /* Behind logos in both themes: most marks are dark ink on transparent. */
   --ui-color-logo-bg: #FFFFFF;
+  --ui-color-focus: #0F6BA8;
 
   /* Post status: always dot + label, never color alone. */
   --ui-status-idea: #8A5A00;
@@ -93,7 +95,7 @@
   --ui-id-rose-fg: #8E2A4B;
 
   /* Typography (compact). Newsreader is for canvas document titles only. */
-  --ui-font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ui-font-sans: "Bricolage Grotesque", "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --ui-font-display: "Newsreader", Georgia, "Times New Roman", serif;
   --ui-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --ui-type-micro: 10.5px;
@@ -132,21 +134,21 @@
   --ui-space-6-5: 26px;
   --ui-space-8: 32px;
 
-  /* Shape and elevation. Pills only for counters, status and filter chips. */
-  --ui-radius-inline: 4px;
-  --ui-radius-small: 5px;
-  --ui-radius-control: 6px;
-  --ui-radius-card: 8px;
-  --ui-radius-calendar: 8px;
-  --ui-radius-menu: 8px;
-  --ui-radius-panel: 10px;
+  /* Shape and elevation. Controls are pills; multi-line fields take the card radius. */
+  --ui-radius-inline: 6px;
+  --ui-radius-small: 10px;
+  --ui-radius-control: 999px;
+  --ui-radius-card: 18px;
+  --ui-radius-calendar: 16px;
+  --ui-radius-menu: 16px;
+  --ui-radius-panel: 22px;
   --ui-radius-pill: 999px;
-  --ui-radius-avatar-bot: 7px;
-  --ui-shadow-raise: 0 1px 2px rgba(20, 22, 28, .05);
-  --ui-shadow-sticky: 0 1px 2px rgba(20, 22, 28, .08);
-  --ui-shadow-menu: 0 10px 28px -6px rgba(20, 22, 28, .22), 0 0 0 1px rgba(20, 22, 28, .06);
-  --ui-shadow-modal: 0 16px 48px rgba(20, 22, 28, .18);
-  --ui-focus: 0 0 0 2px var(--ui-color-surface), 0 0 0 4px var(--ui-color-accent);
+  --ui-radius-avatar-bot: 999px;
+  --ui-shadow-raise: 0 4px 14px rgba(10, 63, 99, .10);
+  --ui-shadow-sticky: 0 2px 8px rgba(10, 63, 99, .10);
+  --ui-shadow-menu: 0 10px 30px rgba(10, 63, 99, .18);
+  --ui-shadow-modal: 0 16px 48px rgba(10, 63, 99, .22);
+  --ui-focus: 0 0 0 2px var(--ui-color-surface), 0 0 0 4px var(--ui-color-focus);
 
   /* Control and hit-target dimensions. */
   --ui-control-dense: 24px;
@@ -199,37 +201,38 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --ui-color-canvas: #111214;
-    --ui-color-surface: #18191C;
-    --ui-color-surface-subtle: #1D1F22;
-    --ui-color-surface-muted: #26282C;
-    --ui-color-rail: #0E0F11;
-    --ui-color-rail-deep: #08090A;
-    --ui-color-rail-text: #B0B3BA;
-    --ui-color-rail-text-strong: #F2F3F5;
-    --ui-color-rail-muted: #7A7E86;
-    --ui-color-nav-active: #26282E;
-    --ui-color-text: #E6E7EA;
-    --ui-color-text-secondary: #B4B7BE;
-    --ui-color-text-muted: #8D919A;
-    --ui-color-accent: #8B8CF8;
-    --ui-color-accent-hover: #A5A6FA;
-    --ui-color-accent-soft: rgba(139, 140, 248, .14);
-    --ui-color-accent-line: rgba(139, 140, 248, .40);
-    --ui-color-on-accent: #11122A;
+    --ui-color-canvas: #062236;
+    --ui-color-surface: #0A2D47;
+    --ui-color-surface-subtle: #0D3452;
+    --ui-color-surface-muted: #123E5F;
+    --ui-color-rail: #041A2A;
+    --ui-color-rail-deep: #02121E;
+    --ui-color-rail-text: rgba(251, 246, 236, .74);
+    --ui-color-rail-text-strong: #FBF6EC;
+    --ui-color-rail-muted: rgba(251, 246, 236, .58);
+    --ui-color-nav-active: rgba(251, 246, 236, .12);
+    --ui-color-text: #F3EEE3;
+    --ui-color-text-secondary: #C9D6DF;
+    --ui-color-text-muted: #93AABB;
+    --ui-color-accent: #CFE7F5;
+    --ui-color-accent-hover: #E4F2FA;
+    --ui-color-accent-soft: rgba(207, 231, 245, .12);
+    --ui-color-accent-line: rgba(207, 231, 245, .38);
+    --ui-color-on-accent: #0A3F63;
+    --ui-color-focus: #7CC0EA;
     --ui-color-success: #5CC28A;
     --ui-color-success-soft: rgba(92, 194, 138, .13);
     --ui-color-warning: #E0B04A;
     --ui-color-warning-soft: rgba(224, 176, 74, .13);
-    --ui-color-danger: #F07A6E;
-    --ui-color-danger-soft: rgba(240, 122, 110, .12);
-    --ui-color-danger-border: rgba(240, 122, 110, .35);
-    --ui-color-border-subtle: rgba(255, 255, 255, .06);
-    --ui-color-border: rgba(255, 255, 255, .10);
-    --ui-color-border-strong: rgba(255, 255, 255, .20);
-    --ui-color-neutral-soft: rgba(255, 255, 255, .07);
-    --ui-color-hover: rgba(255, 255, 255, .04);
-    --ui-color-scrim: rgba(0, 0, 0, .55);
+    --ui-color-danger: #F38A79;
+    --ui-color-danger-soft: rgba(243, 138, 121, .12);
+    --ui-color-danger-border: rgba(243, 138, 121, .35);
+    --ui-color-border-subtle: rgba(251, 246, 236, .06);
+    --ui-color-border: rgba(251, 246, 236, .12);
+    --ui-color-border-strong: rgba(251, 246, 236, .22);
+    --ui-color-neutral-soft: rgba(251, 246, 236, .07);
+    --ui-color-hover: rgba(251, 246, 236, .05);
+    --ui-color-scrim: rgba(2, 12, 20, .6);
     --ui-status-idea: #E0B04A;
     --ui-status-idea-soft: rgba(224, 176, 74, .13);
     --ui-status-draft: #86A6F0;
@@ -269,37 +272,38 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ui-color-canvas: #111214;
-  --ui-color-surface: #18191C;
-  --ui-color-surface-subtle: #1D1F22;
-  --ui-color-surface-muted: #26282C;
-  --ui-color-rail: #0E0F11;
-  --ui-color-rail-deep: #08090A;
-  --ui-color-rail-text: #B0B3BA;
-  --ui-color-rail-text-strong: #F2F3F5;
-  --ui-color-rail-muted: #7A7E86;
-  --ui-color-nav-active: #26282E;
-  --ui-color-text: #E6E7EA;
-  --ui-color-text-secondary: #B4B7BE;
-  --ui-color-text-muted: #8D919A;
-  --ui-color-accent: #8B8CF8;
-  --ui-color-accent-hover: #A5A6FA;
-  --ui-color-accent-soft: rgba(139, 140, 248, .14);
-  --ui-color-accent-line: rgba(139, 140, 248, .40);
-  --ui-color-on-accent: #11122A;
+  --ui-color-canvas: #062236;
+  --ui-color-surface: #0A2D47;
+  --ui-color-surface-subtle: #0D3452;
+  --ui-color-surface-muted: #123E5F;
+  --ui-color-rail: #041A2A;
+  --ui-color-rail-deep: #02121E;
+  --ui-color-rail-text: rgba(251, 246, 236, .74);
+  --ui-color-rail-text-strong: #FBF6EC;
+  --ui-color-rail-muted: rgba(251, 246, 236, .58);
+  --ui-color-nav-active: rgba(251, 246, 236, .12);
+  --ui-color-text: #F3EEE3;
+  --ui-color-text-secondary: #C9D6DF;
+  --ui-color-text-muted: #93AABB;
+  --ui-color-accent: #CFE7F5;
+  --ui-color-accent-hover: #E4F2FA;
+  --ui-color-accent-soft: rgba(207, 231, 245, .12);
+  --ui-color-accent-line: rgba(207, 231, 245, .38);
+  --ui-color-on-accent: #0A3F63;
+  --ui-color-focus: #7CC0EA;
   --ui-color-success: #5CC28A;
   --ui-color-success-soft: rgba(92, 194, 138, .13);
   --ui-color-warning: #E0B04A;
   --ui-color-warning-soft: rgba(224, 176, 74, .13);
-  --ui-color-danger: #F07A6E;
-  --ui-color-danger-soft: rgba(240, 122, 110, .12);
-  --ui-color-danger-border: rgba(240, 122, 110, .35);
-  --ui-color-border-subtle: rgba(255, 255, 255, .06);
-  --ui-color-border: rgba(255, 255, 255, .10);
-  --ui-color-border-strong: rgba(255, 255, 255, .20);
-  --ui-color-neutral-soft: rgba(255, 255, 255, .07);
-  --ui-color-hover: rgba(255, 255, 255, .04);
-  --ui-color-scrim: rgba(0, 0, 0, .55);
+  --ui-color-danger: #F38A79;
+  --ui-color-danger-soft: rgba(243, 138, 121, .12);
+  --ui-color-danger-border: rgba(243, 138, 121, .35);
+  --ui-color-border-subtle: rgba(251, 246, 236, .06);
+  --ui-color-border: rgba(251, 246, 236, .12);
+  --ui-color-border-strong: rgba(251, 246, 236, .22);
+  --ui-color-neutral-soft: rgba(251, 246, 236, .07);
+  --ui-color-hover: rgba(251, 246, 236, .05);
+  --ui-color-scrim: rgba(2, 12, 20, .6);
   --ui-status-idea: #E0B04A;
   --ui-status-idea-soft: rgba(224, 176, 74, .13);
   --ui-status-draft: #86A6F0;
@@ -334,6 +338,140 @@
   --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
   --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
   --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+}
+
+/* Graphite palette (Settings, General): graphite + indigo, same shapes and type.
+   It comes after the Harbor dark blocks so it wins over them at equal specificity. */
+:root[data-palette="graphite"] {
+  --ui-color-canvas: #F4F4F6;
+  --ui-color-surface: #FFFFFF;
+  --ui-color-surface-subtle: #F8F8FA;
+  --ui-color-surface-muted: #EDEDF0;
+  --ui-color-rail: #17181C;
+  --ui-color-rail-deep: #0F1013;
+  --ui-color-rail-text: #B5B9C2;
+  --ui-color-rail-text-strong: #FFFFFF;
+  --ui-color-rail-muted: #7D828C;
+  --ui-color-rail-hover: rgba(255, 255, 255, .06);
+  --ui-color-nav-active: #2C2F38;
+  --ui-color-signal: #A5B4FC;
+  --ui-color-signal-ink: #17181C;
+  --ui-color-text: #1B1D22;
+  --ui-color-text-secondary: #4A4E57;
+  --ui-color-text-muted: #666B75;
+  --ui-color-accent: #4F46E5;
+  --ui-color-accent-hover: #4338CA;
+  --ui-color-accent-soft: rgba(79, 70, 229, .08);
+  --ui-color-accent-line: rgba(79, 70, 229, .35);
+  --ui-color-on-accent: #FFFFFF;
+  --ui-color-success: #2B7549;
+  --ui-color-success-soft: rgba(43, 117, 73, .10);
+  --ui-color-warning: #8A5A00;
+  --ui-color-warning-soft: rgba(148, 98, 0, .10);
+  --ui-color-danger: #B3372D;
+  --ui-color-danger-soft: rgba(179, 55, 45, .09);
+  --ui-color-danger-border: rgba(179, 55, 45, .30);
+  --ui-color-border-subtle: rgba(20, 22, 28, .07);
+  --ui-color-border: rgba(20, 22, 28, .12);
+  --ui-color-border-strong: rgba(20, 22, 28, .22);
+  --ui-color-neutral-soft: rgba(20, 22, 28, .06);
+  --ui-color-hover: rgba(20, 22, 28, .04);
+  --ui-color-scrim: rgba(8, 9, 12, .45);
+  --ui-color-terminal: #141518;
+  --ui-color-terminal-text: #CFD2D8;
+  --ui-color-terminal-muted: #8A8E98;
+  --ui-color-terminal-surface: rgba(255, 255, 255, .06);
+  --ui-color-terminal-hover: rgba(255, 255, 255, .11);
+  --ui-color-terminal-control: rgba(255, 255, 255, .08);
+  --ui-color-toast: rgba(23, 24, 28, .94);
+  --ui-color-logo-bg: #FFFFFF;
+  --ui-color-focus: var(--ui-color-accent);
+  --ui-shadow-raise: 0 4px 14px rgba(20, 22, 28, .07);
+  --ui-shadow-sticky: 0 2px 8px rgba(20, 22, 28, .08);
+  --ui-shadow-menu: 0 10px 30px rgba(20, 22, 28, .16);
+  --ui-shadow-modal: 0 16px 48px rgba(20, 22, 28, .18);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="graphite"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-color-canvas: #111214;
+    --ui-color-surface: #18191C;
+    --ui-color-surface-subtle: #1D1F22;
+    --ui-color-surface-muted: #26282C;
+    --ui-color-rail: #0E0F11;
+    --ui-color-rail-deep: #08090A;
+    --ui-color-rail-text: #B0B3BA;
+    --ui-color-rail-text-strong: #F2F3F5;
+    --ui-color-rail-muted: #7A7E86;
+    --ui-color-nav-active: #26282E;
+    --ui-color-text: #E6E7EA;
+    --ui-color-text-secondary: #B4B7BE;
+    --ui-color-text-muted: #8D919A;
+    --ui-color-accent: #8B8CF8;
+    --ui-color-accent-hover: #A5A6FA;
+    --ui-color-accent-soft: rgba(139, 140, 248, .14);
+    --ui-color-accent-line: rgba(139, 140, 248, .40);
+    --ui-color-on-accent: #11122A;
+    --ui-color-success: #5CC28A;
+    --ui-color-success-soft: rgba(92, 194, 138, .13);
+    --ui-color-warning: #E0B04A;
+    --ui-color-warning-soft: rgba(224, 176, 74, .13);
+    --ui-color-danger: #F07A6E;
+    --ui-color-danger-soft: rgba(240, 122, 110, .12);
+    --ui-color-danger-border: rgba(240, 122, 110, .35);
+    --ui-color-border-subtle: rgba(255, 255, 255, .06);
+    --ui-color-border: rgba(255, 255, 255, .10);
+    --ui-color-border-strong: rgba(255, 255, 255, .20);
+    --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+    --ui-color-hover: rgba(255, 255, 255, .04);
+    --ui-color-scrim: rgba(0, 0, 0, .55);
+    --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+    --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+    --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+    --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+    --ui-color-focus: #8B8CF8;
+  }
+}
+
+:root[data-palette="graphite"][data-theme="dark"] {
+  color-scheme: dark;
+  --ui-color-canvas: #111214;
+  --ui-color-surface: #18191C;
+  --ui-color-surface-subtle: #1D1F22;
+  --ui-color-surface-muted: #26282C;
+  --ui-color-rail: #0E0F11;
+  --ui-color-rail-deep: #08090A;
+  --ui-color-rail-text: #B0B3BA;
+  --ui-color-rail-text-strong: #F2F3F5;
+  --ui-color-rail-muted: #7A7E86;
+  --ui-color-nav-active: #26282E;
+  --ui-color-text: #E6E7EA;
+  --ui-color-text-secondary: #B4B7BE;
+  --ui-color-text-muted: #8D919A;
+  --ui-color-accent: #8B8CF8;
+  --ui-color-accent-hover: #A5A6FA;
+  --ui-color-accent-soft: rgba(139, 140, 248, .14);
+  --ui-color-accent-line: rgba(139, 140, 248, .40);
+  --ui-color-on-accent: #11122A;
+  --ui-color-success: #5CC28A;
+  --ui-color-success-soft: rgba(92, 194, 138, .13);
+  --ui-color-warning: #E0B04A;
+  --ui-color-warning-soft: rgba(224, 176, 74, .13);
+  --ui-color-danger: #F07A6E;
+  --ui-color-danger-soft: rgba(240, 122, 110, .12);
+  --ui-color-danger-border: rgba(240, 122, 110, .35);
+  --ui-color-border-subtle: rgba(255, 255, 255, .06);
+  --ui-color-border: rgba(255, 255, 255, .10);
+  --ui-color-border-strong: rgba(255, 255, 255, .20);
+  --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+  --ui-color-hover: rgba(255, 255, 255, .04);
+  --ui-color-scrim: rgba(0, 0, 0, .55);
+  --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+  --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+  --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+  --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+  --ui-color-focus: #8B8CF8;
 }
 
 @media (pointer: coarse) {
