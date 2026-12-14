@@ -2311,8 +2311,8 @@ async function renderTeam(){
       <div class="eng-choice"><label><span>Name</span> <input data-f="name" maxlength="60" value="${esc(b.name)}"></label></div>
       <div class="eng-choice"><label><span>Icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label></div>
       ${_BOT_PICS.length ? `<div class="eng-choice"><span>Picture</span><input type="hidden" data-f="avatar" value="${esc(b.avatar || "")}">
-        <div class="av-grid bot-pics"><button type="button" class="av-pick${b.avatar ? "" : " on"}" data-pic="" aria-label="No picture">${botAvatar({ id: b.id, name: b.name })}</button>${_BOT_PICS.map(n =>
-          `<button type="button" class="av-pick${b.avatar === n ? " on" : ""}" data-pic="${esc(n)}" title="${esc(n)}" aria-label="${esc(n)}"><span class="av has-img"><img src="${botPicUrl(n)}" alt="" loading="lazy"></span></button>`).join("")}</div></div>` : ""}
+        <div class="av-grid bot-pics"><button type="button" class="av-pick${b.avatar ? "" : " on"}" data-pic="" aria-label="No picture">${botAvatar({ id: b.id, name: b.name })}</button>${_BOT_PICS.map((n, i) =>
+          `<button type="button" class="av-pick${b.avatar === n ? " on" : ""}" data-pic="${esc(n)}" aria-label="Picture ${i + 1}"><span class="av has-img"><img src="${botPicUrl(n)}" alt="" loading="lazy"></span></button>`).join("")}</div></div>` : ""}
       <div class="eng-choice"><label><span>Title</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
       <div class="eng-choice"><label><span>Role</span> <textarea data-f="body" rows="5" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
       ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
