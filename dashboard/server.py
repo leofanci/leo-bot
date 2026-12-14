@@ -130,7 +130,7 @@ MAX_UPLOAD_TOTAL_BYTES = 256 * 1024 * 1024  # all pasted images of one server ru
 MAX_WS_PAYLOAD = 1024 * 1024
 UPLOAD_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "gif", "webp"})
 UPLOAD_SUFFIX = {e: f".{e}" for e in UPLOAD_EXTENSIONS}  # a literal per ext, not the checked string itself
-VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript",
+VENDOR_TYPES = {".css": "text/css", ".js": "application/javascript", ".webp": "image/webp",
                 ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"}
 
 ANSWER_RAIL = "LEOBOT_ANSWER_RAIL"  # measurement only: which answer section a turn carries
@@ -6193,7 +6193,8 @@ class Handler(BaseHTTPRequestHandler):
                 team = bots.team(ROOT, ws, record)
                 if path == "/api/bots":
                     return self._send(200, {"ws": ws, "bots": _owner_rows(team),
-                                            "warnings": bots.skill_clashes(bots.load_defs(data=ROOT))})
+                                            "warnings": bots.skill_clashes(bots.load_defs(data=ROOT)),
+                                            "pictures": sorted(bots.avatar_names())})
                 return self._send(200, {"ws": ws, "rooms": rooms.list_rooms(team, ws, ROOT)})
             if path == "/api/schemas":
                 return self._send(200, schemas_for_api())

@@ -55,6 +55,25 @@ class Store(unittest.TestCase):
                        {"skills": {"a": 1}}, {"default_skill": 3}, {"name": 4}, {"body": 4}):
             self.assertTrue(bot_store.field_problems("cmo", fields, d), fields)
 
+    def test_avatar_is_one_of_the_shipped_pictures(self):
+        pics = sorted(bots.avatar_names())
+        self.assertTrue(pics)
+        for name in pics:  # every picture is a small file the dashboard serves
+            self.assertLess((bots.AVATAR_DIR / f"{name}.webp").stat().st_size, 40_000, name)
+        d = self.defs()
+        for bad in ("nope", "../app", 5, ["x"]):
+            self.assertTrue(bot_store.field_problems("cmo", {"avatar": bad}, d), bad)
+        self.make(avatar=pics[0])
+        self.assertEqual(self.defs()["data-analyst"].avatar, pics[0])
+        bot_store.update("cmo", {"avatar": pics[1]}, self.root)  # a shipped bot's overlay
+        self.assertEqual(self.defs()["cmo"].avatar, pics[1])
+        rows = {r["id"]: r for r in bots.team(self.root).to_api()}
+        self.assertEqual((rows["data-analyst"]["avatar"], rows["cmo"]["avatar"]), (pics[0], pics[1]))
+        bot_store.update("data-analyst", {"avatar": ""}, self.root)
+        self.assertEqual(self.defs()["data-analyst"].avatar, "")
+        with self.assertRaises(ValueError):
+            bot_store.update("data-analyst", {"avatar": "nope"}, self.root)
+
     def test_default_skill_checked_against_effective_skills(self):
         self.make(skills=["market-sizing", "icp-research"], default_skill="market-sizing")
         with self.assertRaises(ValueError):  # narrowed, stored default stays

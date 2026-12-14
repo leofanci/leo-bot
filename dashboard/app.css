@@ -1043,3 +1043,5 @@ img.logo-preview[src="/logo.svg"]{border:0;background:transparent}
   .cv-layout{flex-direction:column}
   .cv-history{width:auto;max-height:50%;border-left:0;border-top:1px solid var(--ui-color-border)}
 }
+.bot-pics{margin-top:var(--ui-space-1);width:0;min-width:100%;max-width:none}
+.bot-pics .av{width:36px;height:36px}
