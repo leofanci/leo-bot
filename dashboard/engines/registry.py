@@ -12,8 +12,8 @@ from dashboard.engines.claude_code import ENGINE_ENV, ENGINE_ID, ClaudeCodeEngin
 from dashboard.engines.codex import ENGINE_ID as CODEX_ID, CodexEngine
 
 NO_PEOPLE_ENGINE = ("This workspace has no API key for invited people yet, so bots can't answer here. "
-                    "The owner can pick one in Settings, Bots.")
-NO_SHARED_ENGINE = "{label} can't run in a thread invited people can see. Pick an engine for invited people in Settings, Bots."
+                    "The owner can pick one in Settings, General, Defaults.")
+NO_SHARED_ENGINE = "{label} can't run in a thread invited people can see. Pick an engine for invited people in Settings, General, Defaults."
 
 
 def on_server():

@@ -81,7 +81,7 @@ reach the server until an address is set again.
 
 ## 3. Invite
 
-Open a project workspace, Team, People: pick a role and how long the link
+Owners open Settings > Projects > People. Invited admins open Team. Pick a role and how long the link
 lives (1, 7 or 30 days), **Create invite link**, Copy, and send it to one
 person. A link works once. Pending invites can be revoked.
 
@@ -105,7 +105,7 @@ that cookie at once.
   bots on your own turns later, like any document a teammate edits. Check it
   before acting on it.
 - Your own messages run on this machine's Claude Code login or an API key. Invited
-  people's messages only ever run on an API key you pick in Settings, Bots, billed to
+  people's messages only ever run on an API key you pick in Settings > General > Defaults, billed to
   that key. Until you pick one, bots tell them so and nothing is spent. Each reply
   shows what it ran on.
 - On your Mac, owner login works over the sharing address too, but the address travels

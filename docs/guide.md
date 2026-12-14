@@ -84,10 +84,17 @@ Five domain bots ship switched off in every workspace. Switch one on in the work
 
 You can change your team yourself, or ask @cos to propose the change in chat. Nothing changes until you approve.
 
-### On the Team screen
+### Settings
+
+- **General** contains preferences, engines, message and terminal defaults, app connections, browser setup, automation, spending caps and access. Search for a setting by name.
+- **Projects** opens the current workspace. Selecting another project here does not switch your chat. Use Overview for project details, People for invitations, Folders for linked folders and Integrations to choose connected accounts. HQ has no invited people, and its usage covers every project.
+- **Projects > Team** switches bots on and off. Select an active bot for its engine, model, permissions, additional instructions, apps, browser and memory here. Choose the first engine, model or access option to inherit again. Project instructions are added after shared instructions.
+- **Bots** lists every bot, including those switched off in the current project. Open a bot to edit its shared profile and defaults or follow a link to an assigned project.
+
+### In Settings > Bots
 
 - **New bot**: a name and role text are enough. The rest has defaults, and the new bot starts at the Ask access level.
-- Open a bot's Details to edit its identity (name, icon, title line), its role text, who it reports to and its skills. A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
+- Select a bot to edit its identity (name, icon, title line), its role text, who it reports to and its skills. A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
 - A shipped bot you edited shows "Edited". **Reset to shipped** brings back the original.
 - **Duplicate** and **Delete** are on bots you made yourself.
 - **History** lists the applied changes per bot. Changes you asked a bot for, in chat, can be undone from here.
@@ -100,7 +107,7 @@ Ask @cos in your own private thread, for example "add a data analyst bot that re
 - Each change shows a before and after line. A new bot shows its full role text. Access raises and skill moves are marked.
 - **Approve** applies every change together. If a bot was deleted since the draft, or a check now fails (access above the proposer's level, an engine or skill no longer valid), nothing is applied and the card says so. A plain field someone else changed in between is not checked for and gets overwritten. The card works once, then shows "Applied" with **Undo**.
 - **Reject** takes an optional note. It goes to the bot as your next message.
-- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete on the Team screen. A new channel with messages stays, and the rest is undone.
+- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete in Settings > Bots. A new channel with messages stays, and the rest is undone.
 - A block that fails its checks shows "The team change did not hold up" with the reason, and no card.
 - Models are the tiers Auto, Fast and Strong. A card never names a raw model id.
 
@@ -128,8 +135,8 @@ In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` l
 - A bot can pass work only to an active bot in the same room.
 - When two bots keep handing the work back and forth (four turns in a row), the chain pauses and asks you what to do next.
 - A bot that asks for your approval ends the chain there: approve or reject, and the thread continues with that bot.
-- Settings, General, *Bots passing work on*: hops per message and a cost cap per message. Both default to 0, which means no limit. Daily spending caps and Stop still apply.
-- A workspace can set its own limits in Team, *Bot chains here*. An empty field uses the Settings value.
+- Settings > General > Automation, *Bots passing work on*: hops per message and a cost cap per message. Both default to 0, which means no limit. Daily spending caps and Stop still apply.
+- A workspace can set its own limits in Settings > Projects > Defaults, *Bot chains here*. An empty field uses the Settings value.
 - A scheduled job may pass work along a chain too. Every hop runs in the job's mode, and its spend counts against the job's cap.
 
 ## Workflows

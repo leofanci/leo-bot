@@ -692,8 +692,9 @@ class Screens(unittest.TestCase):
         self.assertNotIn("\u2014", text)
 
     def test_settings_has_a_browser_tab_and_route(self):
-        self.assertIn('["browser", "Browser"]', APP_JS)
-        self.assertIn("integrations|browser|access", APP_JS)
+        tabs = APP_JS.split("const GENERAL_TABS =", 1)[1].split("const PROJECT_TABS", 1)[0]
+        self.assertIn('["browser", "Browser",', tabs)
+        self.assertIn('tab === "browser" ? renderBrowserSettings()', APP_JS)
 
     def test_no_em_dash_in_browser_copy(self):
         for name in ("browserSiteRowHtml", "chromeCheckHtml", "renderBrowserSettings"):
