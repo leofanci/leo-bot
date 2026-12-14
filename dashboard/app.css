@@ -863,6 +863,8 @@ img.logo-preview[src="/logo.svg"]{border:0;background:transparent}
 .eng-choice{margin:10px 0}
 .eng-choice label{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .eng-choice select{max-width:100%}
+/* A list box shows several rows: it takes the card radius, like a multi-line field. */
+select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-space-1)}
 .eng-choice small{display:block;color:var(--ui-color-text-muted);margin-top:4px}
 /* Engines: warm, roomy cards. Warmth is mixed into the theme tokens, so dark mode follows. */
 .eng-page{--eng-warm:color-mix(in srgb,var(--ui-color-surface) 90%,#E9A86B);--eng-warm-line:color-mix(in srgb,var(--ui-color-border) 70%,#D9A066)}
