@@ -1,4 +1,6 @@
-"""Settings is machine-wide; what belongs to one project stays in that project."""
+"""Settings separates machine, project and bot controls without changing the chat."""
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,9 +40,40 @@ class SettingsScreen(unittest.TestCase):
         self.assertNotIn('data-view="settings"', APP_JS)
         self.assertIn(".ws-settings{margin-top:auto", APP_CSS)
 
-    def test_tabs_hold_only_machine_wide_things(self):
-        self.assertIn("/^\\/settings(?:\\/(general|engines|bots|integrations|browser|access))?$/", APP_JS)
-        self.assertIn('["general", "General"], ["engines", "Engines"], ["bots", "Bots"], ["integrations", "Integrations"], ["browser", "Browser"], ["access", "Access"]', APP_JS)
+    def test_settings_routes_separate_chat_and_project(self):
+        self.assertIn('function settingsPage(', APP_JS)
+        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
+        script = '''const _WS = 'hq', wsById = id => ['hq','demo'].includes(id);
+        ''' + helpers + '''
+        console.log(JSON.stringify(['general','engines','bots','bots/cmo','projects',
+          'projects/demo/team/cmo','projects/demo/folders','automation','spending','projects/acme/team',
+          'projects/hq/people','projects/demo/usage/cmo','projects/%xx/team'].map(t=>settingsPage(t))));'''
+        pages = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        self.assertEqual([p['group'] for p in pages[:5]], ['general','general','bots','bots','projects'])
+        self.assertEqual(pages[3]['bot'], 'cmo')
+        self.assertEqual(pages[4]['ws'], 'hq')
+        self.assertEqual((pages[5]['ws'], pages[5]['bot']), ('demo','cmo'))
+        self.assertEqual(pages[6]['section'], 'folders')
+        self.assertEqual([p['group'] for p in pages[7:9]], ['general', 'general'])
+        self.assertEqual(pages[9:], [None] * 4)
+
+    def test_choices_inherit_by_scope_and_do_not_share_text(self):
+        setup = APP_JS[APP_JS.index('const ACCESS_LEVELS ='):APP_JS.index('function wireBotSetup(')]
+        script = 'const esc = String;\n' + setup + '''
+        const d = {workspaces:{demo:'project'}, bots:{'*/cmo':'shared'},
+          models:{'*/cmo':'fast','demo/cmo':'strong'},
+          instructions:{'*/cmo':'shared text','demo/cmo':'private text'}};
+        console.log(JSON.stringify(['*','demo','acme'].map(ws=>botSetupHtml(d,ws,'cmo'))));'''
+        shared, project, other = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        self.assertIn('data-instr="*/cmo"', shared)
+        self.assertNotIn('private text', shared)
+        self.assertIn('data-scope="demo/cmo"', project)
+        self.assertIn('shared text', project)
+        self.assertIn('private text', project)
+        self.assertIn('value="strong" selected', project)
+        self.assertIn('Every workspace: Always fast', project)
+        self.assertIn('Every workspace: shared', other)
+        self.assertNotIn('private text', other)
 
     def test_old_links_still_land(self):
         self.assertIn("/^\\/(engines|integrations)$/", APP_JS)
@@ -55,7 +88,7 @@ class SettingsScreen(unittest.TestCase):
     def test_linked_folders_are_per_project(self):
         self.assertIn('data-view="folders"', APP_JS)
         self.assertIn("/^\\/folders$/", APP_JS)
-        self.assertNotIn('["folders", "Folders"]', APP_JS)
+        self.assertIn('renderFolders(page.ws)', APP_JS)
 
     def test_sharing_address_moved_out_of_team(self):
         team = APP_JS.split("async function renderTeam(){", 1)[1].split("\n}\n", 1)[0]
@@ -80,17 +113,72 @@ class SettingsScreen(unittest.TestCase):
 
     def test_hq_total_says_it_covers_every_workspace(self):
         # HQ's spend adds up all workspaces, so it can exceed what HQ's own bots show.
-        self.assertIn('_WS === "hq" ? "All workspaces, last" : "Last"', APP_JS)
+        self.assertIn('ws === "hq" ? "All workspaces, last" : "Last"', APP_JS)
 
     def test_hq_bots_do_not_promise_a_workspace_engine(self):
         # HQ has no workspace-level pick: its bots fall back to their every-workspace pick, then
         # your messages. "Same as its workspace" shows only when the workspace has its own pick.
         setup = APP_JS.split("function botSetupHtml(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn('d.workspaces?.[ws] ? `This workspace\'s:', setup)
-        self.assertIn('g.ws === "hq" ? "" : `<div class="eng-choice eng-ws-all">', APP_JS)
+        self.assertIn('if (ws === "hq") return "";', APP_JS.split('function workspaceEngine(', 1)[1].split("\n}", 1)[0])
+
+    def test_global_and_local_settings_have_distinct_targets(self):
+        team = APP_JS.split('async function renderTeam(){', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('botSetupHtml(eng, "*", b.id)', team)
+        self.assertIn('botSetupHtml(eng, ws, b.id)', team)
+        self.assertNotIn('ws: _WS', team)
+        self.assertNotIn('_BOTS =', team)
+        self.assertIn('toggleMemory(row, row.dataset.bot, ws)', team)
+        self.assertIn('projectSettings(g.ws, "team", b.id)', team)
+        self.assertNotIn('botSetupHtml(', APP_JS.split('async function renderEngines(', 1)[1].split('\n}\n', 1)[0])
+
+    def test_chain_save_keeps_the_engine_select_mounted(self):
+        chain = APP_JS.split('const wireChain =', 1)[1].split('const wirePeople =', 1)[0]
+        script = '''
+        const hops = {value:'3'}, cost = {value:''}, ws = 'demo', toast = () => {};
+        const $ = id => id.endsWith('hops') ? hops : cost;
+        let chainLim = {}, engine = 'old', finish;
+        const draw = () => { engine = 'old'; };
+        const jpost = () => new Promise(resolve => { finish = resolve; });
+        const wireChain = ''' + chain + '''
+        wireChain(); const saved = hops.onchange(); engine = 'new';
+        finish({hops:3}); saved.then(() => console.log(engine));'''
+        self.assertEqual(subprocess.check_output(['node', '-e', script], text=True).strip(), 'new')
+
+    def test_profile_refresh_keeps_only_unsaved_fields(self):
+        team = APP_JS.split('async function renderTeam(){', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('reloadProfile(true)', team)
+        helpers = team[team.index('const profileChanges ='):team.index('const wireBotEdit =')]
+        script = '''
+        const ws = 'demo', stillOn = () => true, toast = message => { throw Error(message); };
+        let eng, roster, warnings;
+        const api = async url => url === '/api/engines' ? {fresh:true} : {bots:[]};
+        const field = (f,value) => ({dataset:{f,init:JSON.stringify(value)},value});
+        let fields = [field('title','old'),field('body','unchanged')];
+        fields[0].value = 'draft';
+        const list = {isConnected:true,querySelectorAll:()=>fields};
+        const draw = () => { fields = [field('title','new'),field('body','updated')]; };
+        ''' + helpers + '''
+        reloadProfile(true).then(()=>console.log(JSON.stringify([eng.fresh,...fields.map(f=>f.value)])));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         [True, 'draft', 'updated'])
+
+    def test_account_assignment_has_one_editor(self):
+        screen = APP_JS.split('async function renderIntegrations(', 1)[1].split('\n}\n', 1)[0]
+        self.assertEqual(screen.count('data-pick="'), 1)
+        self.assertIn('projectSettings(w.id, "integrations")', screen)
 
 
 class UpdateCard(unittest.TestCase):
+    def test_legacy_tabs_still_mount_the_notice(self):
+        render = APP_JS.split('function renderSettings(tab){', 1)[1].split('\n}\n', 1)[0]
+        script = '''let count = 0;
+        const settingsPage = tab => ({section:tab, group:tab==='bots'?'bots':'general'});
+        const renderTeam = () => {}, renderIntegrations = () => {}, mountUpdateCard = () => count++;
+        function renderSettings(tab){''' + render + '''}
+        renderSettings('integrations'); renderSettings('bots'); console.log(count);'''
+        self.assertEqual(subprocess.check_output(['node', '-e', script], text=True).strip(), '2')
+
     def test_settings_has_the_update_card_hook(self):
         self.assertIn("/api/update", APP_JS)
         for text in ("is available (you have", "What's new", "Updating. Leo Bot restarts in a moment.", "Data folder: "):

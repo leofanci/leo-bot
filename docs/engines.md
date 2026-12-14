@@ -1,6 +1,6 @@
 # Engines: what runs your bots
 
-Connect them in Settings, Engines, and pick who uses them in Settings, Bots. Each reply says what it ran on.
+Connect providers in Settings > General > Engines. Choose message and terminal defaults in General > Defaults. Each reply says what it ran on.
 
 | Engine | Login | Where it can run | Who it can answer |
 |---|---|---|---|
@@ -13,8 +13,8 @@ Connect them in Settings, Engines, and pick who uses them in Settings, Bots. Eac
 ## Who runs on what
 
 - Your messages: your default engine. A workspace can have its own.
-- A bot: its pick in the workspace (Team, Details), then the workspace's, then its pick for
-  every workspace (Settings, Bots), then your default. Its model follows the same order:
+- A bot: its engine in Projects > Team, then the engine in Projects > Defaults, then its pick for
+  every workspace (Settings > Bots), then your default. A project model overrides the bot’s default:
   Auto (the fast model for quick turns, the strong one for real work), Always fast or Always
   strong. On an API key, fast and strong are the two models you named for it. On Codex, name
   them under Settings, Engines, Models; one you leave empty uses your login's default.

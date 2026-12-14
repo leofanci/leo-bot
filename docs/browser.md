@@ -240,7 +240,7 @@ Probed in a scratch namespace on a 127.0.0.1 page, every process cleaned up afte
 
 Nothing to set up by hand. Turning a bot's browser on in Team (any level but Off) downloads the engine when it is missing: about 16 MB for this computer's binary, checked against its pinned hash, then Chrome for Testing into `~/.agent-browser/browsers` (about 190 MB). The bot's Browser section and Settings, Browser show the progress; Settings, Browser, "Install" starts the same download by hand. No Node or npm is needed. On a server, My Chrome uses the owner's runner, so the server downloads nothing for it, and `python3 -m dashboard.runner --lend-chrome on` downloads the engine on that computer instead. `LEOBOT_AGENT_BROWSER` can point at a binary instead.
 
-### Levels (Team, a bot's Details, Browser)
+### Levels (Settings > Projects > Team, select a bot, then Browser)
 
 - **Off** (the default): no browser tools.
 - **Reads only**: open, read, snapshot, screenshot, scroll, wait, history, tabs (bot browser only), and a click on a link. A click passes only with an `@ref` selector that the last snapshot's `data.refs` gives the role `link`; no snapshot yet, an unknown ref, another role or a CSS selector is refused. Every navigation or click makes the refs stale, so the bot takes a new snapshot first. Typing, `press`, `select`, `check` and `uncheck` are refused and left out of `tools/list`. On a listed site the field read still runs, and a link click on a page with a filled field is refused.

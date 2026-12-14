@@ -20,7 +20,7 @@ In this fictional workspace, the Fieldnotes team plans a beta for Trail Journal.
 
 ![The Fieldnotes launch channel with a beta plan from the Head of Product](docs/screenshots/project-channel.webp)
 
-**AI teammates.** Open a teammate’s settings beside the conversation to set its engine, access, and workspace instructions, and see its skills.
+**AI teammates.** Select a teammate in **Settings > Projects > Team** for project access, engine and instructions. Use **Settings > Bots** for its shared profile and skills.
 
 ![The launch conversation beside the Head of Product’s settings and skills](docs/screenshots/ai-team.webp)
 
