@@ -359,7 +359,11 @@ const BOT_LOOK = {
   cmo: ["chart", "clay"], cos: ["compass", "slate"], cto: ["terminal", "plum"], gtm: ["route", "ocean"],
   product: ["layers", "ochre"], research: ["search", "rose"], social: ["compose", "ocean"],
 };
+// Pictures a bot can wear (dashboard/vendor/avatars/<name>.webp); filled from /api/bots.
+let _BOT_PICS = [];
+const botPicUrl = name => `/vendor/avatars/${encodeURIComponent(name)}.webp`;
 function botAvatar(b, cls = ""){
+  if (b?.avatar) return `<span class="av bot has-img${cls ? " " + cls : ""}" aria-hidden="true"><img src="${botPicUrl(b.avatar)}" alt=""></span>`;
   const [ic, hue] = BOT_LOOK[b?.id] || [null, hueFor(b?.id || "")];
   return `<span class="av bot t-${hue}${cls ? " " + cls : ""}" aria-hidden="true">${ic ? icon(ic) : esc((b?.name || "?")[0].toUpperCase())}</span>`;
 }
@@ -2306,6 +2310,9 @@ async function renderTeam(){
     return `<div class="td-sec bot-edit" data-edit="${esc(b.id)}"><h4>Identity and role</h4>
       <div class="eng-choice"><label><span>Name</span> <input data-f="name" maxlength="60" value="${esc(b.name)}"></label></div>
       <div class="eng-choice"><label><span>Icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label></div>
+      ${_BOT_PICS.length ? `<div class="eng-choice"><span>Picture</span><input type="hidden" data-f="avatar" value="${esc(b.avatar || "")}">
+        <div class="av-grid bot-pics"><button type="button" class="av-pick${b.avatar ? "" : " on"}" data-pic="" aria-label="No picture">${botAvatar({ id: b.id, name: b.name })}</button>${_BOT_PICS.map(n =>
+          `<button type="button" class="av-pick${b.avatar === n ? " on" : ""}" data-pic="${esc(n)}" aria-label="Picture ${esc(n)}"><span class="av has-img"><img src="${botPicUrl(n)}" alt="" loading="lazy"></span></button>`).join("")}</div></div>` : ""}
       <div class="eng-choice"><label><span>Title</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
       <div class="eng-choice"><label><span>Role</span> <textarea data-f="body" rows="5" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
       ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
@@ -2356,6 +2363,10 @@ async function renderTeam(){
         try { const d = await jpost(`/api/bots/${id}/${verb}`, { ws: _WS, ...body }); done?.(d); after(d); }
         catch (e) { note.textContent = "✗ " + e.message; }
       };
+      sec.querySelectorAll("[data-pic]").forEach(btn => btn.onclick = () => {
+        sec.querySelector('[data-f="avatar"]').value = btn.dataset.pic;
+        sec.querySelectorAll("[data-pic]").forEach(x => x.classList.toggle("on", x === btn));
+      });
       sec.querySelector("[data-edit-save]").onclick = () => {
         const fields = {};
         sec.querySelectorAll("[data-f]").forEach(el => {
@@ -2566,6 +2577,7 @@ async function renderTeam(){
     const r = await api(`/api/bots?ws=${encodeURIComponent(_WS)}`).catch(() => ({}));
     if (r.bots) _BOTS = r.bots;
     _BOT_WARN = r.warnings || [];
+    _BOT_PICS = r.pictures || _BOT_PICS;
   }
   pv = _WS === "hq" ? null : await api(`/api/people?ws=${encodeURIComponent(_WS)}`).catch(() => null);
   if (!person) {

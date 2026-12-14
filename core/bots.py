@@ -37,6 +37,12 @@ HQ = "hq"    # the holding's own workspace (CEO office); every other workspace i
 SHARED_SKILLS = frozenset({"loop-design"})
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+AVATAR_DIR = Path(paths.CODE) / "dashboard" / "vendor" / "avatars"
+
+
+def avatar_names():
+    """The pictures a bot can wear: file stems under dashboard/vendor/avatars."""
+    return frozenset(p.stem for p in AVATAR_DIR.glob("*.webp"))
 _MENTION_RE = re.compile(r"(?<![\w@/])@([a-z][a-z0-9-]*)\b")
 
 
@@ -54,6 +60,7 @@ class Bot:
     covering: list = field(default_factory=list)
     addon: bool = False
     title: str = ""
+    avatar: str = ""  # a picture from dashboard/vendor/avatars (its file stem); "" shows the icon
     custom: bool = False  # a full record in the data folder (team/bots/<id>.md with `custom: yes`)
     edited: bool = False  # a shipped bot with an overlay in the data folder
     data_skills: bool = False  # its skills come from the data folder, so they beat a shipped card's
@@ -91,6 +98,7 @@ def _shipped(f):
         body=body,
         addon=fm.get("addon", "").lower() in ("yes", "true"),
         title=fm.get("title", ""),
+        avatar=fm.get("avatar", ""),
     )
 
 
@@ -138,7 +146,7 @@ def load_defs(root=paths.CODE, data=None):
             b.edited = True
             if "name" in fm:
                 b.name = fm["name"] or b.name
-            for key in ("icon", "reports_to", "title"):
+            for key in ("icon", "reports_to", "title", "avatar"):
                 if fm.get(key):
                     setattr(b, key, fm[key])
             if "addon" in fm:
@@ -171,7 +179,7 @@ def load_defs(root=paths.CODE, data=None):
             default_skill=fm.get("default_skill") if fm.get("default_skill") in skills
             else (skills[0] if skills else ""),
             body=body, addon=fm.get("addon", "").lower() in ("yes", "true"),
-            title=fm.get("title", ""), custom=True, data_skills=bool(skills),
+            title=fm.get("title", ""), avatar=fm.get("avatar", ""), custom=True, data_skills=bool(skills),
         )
     return out
 
@@ -348,6 +356,7 @@ class Team:
         return f"@{b.handle} {b.name}: {', '.join(self.skills_of(bot_id))}"
 
     def to_api(self):
+        pics = avatar_names()
         return [{
             "id": b.id, "name": b.name, "handle": b.handle, "icon": b.icon,
             "reports_to": b.reports_to, "manager": self.manager(b.id),
@@ -355,7 +364,7 @@ class Team:
             "skills": list(b.skills), "effective_skills": self.skills_of(b.id),
             "covering": b.covering, "default_skill": b.default_skill,
             "about": b.title or b.body.split("\n", 1)[0],
-            "title": b.title, "custom": b.custom, "edited": b.edited,
+            "title": b.title, "avatar": b.avatar if b.avatar in pics else "", "custom": b.custom, "edited": b.edited,
             "recommended": b.id in getattr(self, "recommended", ()),
         } for b in self.ordered()]
 

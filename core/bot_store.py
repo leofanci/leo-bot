@@ -21,7 +21,7 @@ from dashboard.engines import config
 BODY_MAX = 8000
 HISTORY_MAX = 500
 RESERVED_IDS = bots.RESERVED_IDS
-FIELDS = ("name", "icon", "title", "body", "reports_to", "skills", "default_skill")
+FIELDS = ("name", "icon", "title", "avatar", "body", "reports_to", "skills", "default_skill")
 _LINE_MAX = {"name": 60, "icon": 8, "title": 160}
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _LOCK = bots.TEAM_LOCK
@@ -115,6 +115,9 @@ def field_problems(bot_id, fields, defs, stored_default=None):
                 out += _skills_problems(bot_id, _skill_list(value), defs)
             else:
                 out.append("skills: a list of skill names")
+        elif key == "avatar":
+            if not isinstance(value, str) or (value and value not in bots.avatar_names()):
+                out.append("avatar: not one of the pictures")
         elif key == "default_skill" and not isinstance(value, str):
             out.append("default skill: a skill name")
     out += _default_problems(bot_id, fields, defs, stored_default)
@@ -203,7 +206,7 @@ def create(bot_id, fields, root):
         if problems:
             raise ValueError(problems[0])
         fm = {"name": fields.get("name") or bot_id, "custom": "yes"}
-        for key in ("icon", "title", "reports_to", "default_skill"):
+        for key in ("icon", "title", "avatar", "reports_to", "default_skill"):
             if fields.get(key):
                 fm[key] = fields[key]
         skills = _skill_list(fields.get("skills"))
@@ -318,7 +321,7 @@ def duplicate(src, new_id, root):
     if src not in defs:
         raise ValueError(f"unknown bot: @{src}")
     b = defs[src]
-    fields = {"name": b.name, "icon": b.icon, "title": b.title, "reports_to": b.reports_to,
+    fields = {"name": b.name, "icon": b.icon, "title": b.title, "avatar": b.avatar, "reports_to": b.reports_to,
               "body": b.body, "skills": []}
     if src == bots.ROOT_BOT:
         fields["reports_to"] = bots.ROOT_BOT
