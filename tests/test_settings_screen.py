@@ -57,6 +57,26 @@ class SettingsScreen(unittest.TestCase):
         self.assertEqual([p['group'] for p in pages[7:9]], ['general', 'general'])
         self.assertEqual(pages[9:], [None] * 4)
 
+    def test_shared_profile_keeps_the_selected_project_separate_from_chat(self):
+        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
+        script = '''const _WS = 'hq', wsById = id => ['hq', 'demo'].includes(id);
+        ''' + helpers + '''
+        rememberSettingsProject(settingsPage('projects/demo/team/cos'));
+        rememberSettingsProject(settingsPage('bots/cos'));
+        console.log(JSON.stringify([settingsWorkspace(), settingsPage('projects').ws, _WS]));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         ['demo', 'demo', 'hq'])
+
+    def test_project_switch_keeps_bot_but_does_not_activate_it(self):
+        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
+        script = '''const _WS = 'hq', wsById = id => ['hq','demo','acme'].includes(id);
+        ''' + helpers + '''
+        console.log(JSON.stringify(['projects/demo/team/cos','bots/cos','projects/demo/people',
+          'projects/demo/folders'].map(t => settingsProjectLink(settingsPage(t), t.endsWith('people') ? 'hq' : 'acme'))));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)), [
+            '#/settings/projects/acme/team/cos', '#/settings/projects/acme/team/cos',
+            '#/settings/projects/hq/overview', '#/settings/projects/acme/folders'])
+
     def test_choices_inherit_by_scope_and_do_not_share_text(self):
         setup = APP_JS[APP_JS.index('const ACCESS_LEVELS ='):APP_JS.index('function wireBotSetup(')]
         script = 'const esc = String;\n' + setup + '''
@@ -66,13 +86,19 @@ class SettingsScreen(unittest.TestCase):
         console.log(JSON.stringify(['*','demo','acme'].map(ws=>botSetupHtml(d,ws,'cmo'))));'''
         shared, project, other = json.loads(subprocess.check_output(['node', '-e', script], text=True))
         self.assertIn('data-instr="*/cmo"', shared)
+        self.assertIn('Shared instructions', shared)
+        self.assertLess(project.index('data-instr="demo/cmo"'), project.index('data-choice="models"'))
+        self.assertIn('Save assignment', project)
+        self.assertNotIn('Save assignment', shared)
         self.assertNotIn('private text', shared)
         self.assertIn('data-scope="demo/cmo"', project)
         self.assertIn('shared text', project)
         self.assertIn('private text', project)
         self.assertIn('value="strong" selected', project)
-        self.assertIn('Every workspace: Always fast', project)
-        self.assertIn('Every workspace: shared', other)
+        self.assertIn('Bot default: Always fast', project)
+        self.assertIn('Bot default: shared', other)
+        self.assertIn('Project default: project', project)
+        self.assertNotIn('Project default:', other)
         self.assertNotIn('private text', other)
 
     def test_old_links_still_land(self):
@@ -119,7 +145,7 @@ class SettingsScreen(unittest.TestCase):
         # HQ has no workspace-level pick: its bots fall back to their every-workspace pick, then
         # your messages. "Same as its workspace" shows only when the workspace has its own pick.
         setup = APP_JS.split("function botSetupHtml(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('d.workspaces?.[ws] ? `This workspace\'s:', setup)
+        self.assertIn('d.workspaces?.[ws] ? `Project default:', setup)
         self.assertIn('if (ws === "hq") return "";', APP_JS.split('function workspaceEngine(', 1)[1].split("\n}", 1)[0])
 
     def test_global_and_local_settings_have_distinct_targets(self):
@@ -131,6 +157,19 @@ class SettingsScreen(unittest.TestCase):
         self.assertIn('toggleMemory(row, row.dataset.bot, ws)', team)
         self.assertIn('projectSettings(g.ws, "team", b.id)', team)
         self.assertNotIn('botSetupHtml(', APP_JS.split('async function renderEngines(', 1)[1].split('\n}\n', 1)[0])
+
+    def test_picture_picker_saves_only_the_picture_and_marks_the_selection(self):
+        self.assertIn('function botPicturePicker(', APP_JS)
+        picker = APP_JS.split('function botPicturePicker(', 1)[1].split('\n}\n', 1)[0]
+        script = '''const esc=String, botAvatar=()=>"", botPicUrl=String;
+        function botPicturePicker(''' + picker + '''}
+        console.log(JSON.stringify(['','amber'].map(avatar=>botPicturePicker({avatar},['amber','jade']))));'''
+        original, selected = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        for html, value in ((original, ''), (selected, 'amber')):
+            self.assertEqual(html.count('aria-pressed="true"'), 1)
+            self.assertIn(f'data-pic="{value}" aria-pressed="true"', html)
+            self.assertNotIn('data-f="avatar"', html)
+        self.assertIn('fields: { avatar: btn.dataset.pic }', APP_JS)
 
     def test_chain_save_keeps_the_engine_select_mounted(self):
         chain = APP_JS.split('const wireChain =', 1)[1].split('const wirePeople =', 1)[0]
@@ -162,6 +201,41 @@ class SettingsScreen(unittest.TestCase):
         reloadProfile(true).then(()=>console.log(JSON.stringify([eng.fresh,...fields.map(f=>f.value)])));'''
         self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
                          [True, 'draft', 'updated'])
+
+    def test_profile_refresh_preserves_instructions_saved_while_loading(self):
+        team = APP_JS.split('async function renderTeam(){', 1)[1].split('\n}\n', 1)[0]
+        helpers = team[team.index('const profileChanges ='):team.index('const wireBotEdit =')]
+        script = '''
+        async function refresh(keepDrafts) {
+          const ws = 'demo', stillOn = () => true, toast = message => { throw Error(message); };
+          const list = {isConnected:true, querySelectorAll:()=>[]};
+          const setup = text => ({instructions:{'demo/cmo':text}});
+          let eng = setup('old'), roster, warnings, finish, shown;
+          const api = url => url === '/api/engines' ? setup('stale') : new Promise(resolve => { finish = resolve; });
+          const draw = () => { shown = eng.instructions['demo/cmo']; };
+          ''' + helpers + '''
+          const pending = reloadProfile(keepDrafts);
+          eng = setup('saved');
+          finish({bots:[]});
+          await pending;
+          return shown;
+        }
+        Promise.all([refresh(true), refresh(false)]).then(values => console.log(JSON.stringify(values)));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         ['saved', 'saved'])
+
+    def test_leaving_settings_keeps_unsaved_text(self):
+        route = APP_JS.split('function parseRoute(', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('selectedSettingsProject = null', route)
+        self.assertNotIn('Drafts.clear()', route)
+
+    def test_switched_off_bots_open_their_page(self):
+        row = APP_JS.split('const offRow = b =>', 1)[1].split('</div>`;', 1)[0]
+        self.assertIn('projectSettings(ws, "team", b.id)', row)
+
+    def test_memory_inputs_have_names(self):
+        form = APP_JS.split('<form class="mem-add">', 1)[1].split('</form>', 1)[0]
+        self.assertIn('<input name="text" aria-label=', form)
 
     def test_account_assignment_has_one_editor(self):
         screen = APP_JS.split('async function renderIntegrations(', 1)[1].split('\n}\n', 1)[0]

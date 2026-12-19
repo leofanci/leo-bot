@@ -245,6 +245,13 @@ class UiTokens(unittest.TestCase):
                      "--ui-control-default:28px", "--ws-bar-w:56px", "--canvas-w:540px"):
             assert decl in t
 
+    def test_multiline_settings_use_bounded_corners(self):
+        css = (DASHBOARD / "app.css").read_text(encoding="utf-8")
+        for selector, radius in ((".mem-box", "card"), (".eng-chip", "small")):
+            rule = re.search(rf"^{re.escape(selector)}\s*\{{([^}}]+)\}}", css, re.M)
+            assert rule is not None, selector
+            self.assertIn(f"border-radius:var(--ui-radius-{radius})", rule[1].replace(" ", ""))
+
     def test_no_green_or_rust_left(self):
         t = _tokens().upper()
         for banned in ("#10302A", "#1F6F5C", "#B54A2B", "#F3F2EF"):

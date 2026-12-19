@@ -104,7 +104,7 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("journalctl -u leobot", text)
 
     def test_server_still_listens_on_loopback_only(self):
-        self.assertIn('ThreadingHTTPServer(("127.0.0.1", args.port)', (ROOT / "dashboard" / "server.py").read_text())
+        self.assertIn('DashboardServer(("127.0.0.1", args.port)', (ROOT / "dashboard" / "server.py").read_text())
 
 
 

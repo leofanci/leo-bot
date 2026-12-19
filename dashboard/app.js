@@ -262,6 +262,7 @@ function parseRoute(hash){
   stopCanvasBrowserWatch();
   let path = (hash||"#/calendar").replace(/^#/,"").replace(/\?.*$/,"");
   if (isPerson() && !PERSON_ROUTE.test(path)) path = "/team";
+  if (!/^\/settings\b/.test(path)) selectedSettingsProject = null;
   ROUTE_SEQ += 1;
   $("#main")?.classList.toggle("form-view", /\/(?:new|edit|setup|add|log|generate|revise)$/.test(path));
   $("#app")?.classList.toggle("settings-open", /^\/settings\b/.test(path));
@@ -2258,6 +2259,20 @@ function sharingSection(url){
       <button class="btn" type="submit">Save</button></form></section>`;
 }
 
+function botPicturePicker(bot, pictures){
+  if (!pictures.length) return "";
+  const label = name => name ? name[0].toUpperCase() + name.slice(1) : "Default icon";
+  return `<details class="bot-picture">
+    <summary>Change picture · ${esc(label(bot.avatar))}</summary>
+    <p>Choose a picture to save it immediately in HQ and every project.</p>
+    <div class="av-grid bot-pics">${["", ...pictures].map(name => {
+      const title = esc(label(name));
+      return `<button type="button" class="av-pick" data-pic="${esc(name)}" aria-pressed="${(bot.avatar || "") === name}" aria-label="${title}" title="${title}">${botAvatar({ ...bot, avatar: name })}</button>`;
+    }).join("")}</div>
+    <small role="status"></small>
+  </details>`;
+}
+
 function workspaceEngine(d, ws){
   if (ws === "hq") return "";
   if (!d) return `<p class="help">Engine settings unavailable.</p>`;
@@ -2272,7 +2287,7 @@ async function renderTeam(){
   const stillOn = routeGuard();
   const person = isPerson();
   const page = person ? { section: "team" } : settingsPage(STATE.tab);
-  const globalBots = page.group === "bots", ws = page.ws || _WS;
+  const globalBots = page.group === "bots", ws = person ? _WS : page.ws || settingsWorkspace();
   const projectName = wsById(ws)?.name || ws;
   const teamUrl = projectSettings(ws, "team");
   let roster = [], warnings = [], pictures = [];  // skill clashes between custom bots (owner only)
@@ -2319,30 +2334,47 @@ async function renderTeam(){
       ${lines}</details>`;
   };
   // Owner edits of a bot: identity, role, reports-to, skills, reset / duplicate / delete, history.
+  const botHeader = b => {
+    const current = ' class="on" aria-current="page"';
+    return `${botAvatar(b)}<div class="t"><h2>${esc(b.name)} <span class="bot-handle">@${esc(b.handle)}</span></h2>
+      <small>${b.locked ? "The same bot works in HQ and every project." : "One shared profile. Each project can give this bot a different job."}</small></div>
+      <label class="bot-project">${globalBots ? "Open assignment" : "Project"}
+        <select id="settings-project">${globalBots ? '<option value="" selected disabled>Choose project</option>' : ""}${workspaceOptions(globalBots ? null : ws)}</select>
+      </label>
+      <nav class="bot-scopes" aria-label="Bot settings">
+        <a href="${esc(botSettings(b.id))}"${globalBots ? current : ""}>Shared profile</a>
+        <a href="${esc(projectSettings(ws, "team", b.id))}"${globalBots ? "" : current}>Assignment in ${esc(projectName)}</a>
+      </nav>`;
+  };
   const botEditHtml = b => {
     const mine = new Set(b.skills);
     const skills = _SKILLS.filter(x => x.kind !== "workflow" || mine.has(x.name));
-    return `<div class="td-sec bot-edit" data-edit="${esc(b.id)}"><h4>Identity and role</h4>
+    return `<div class="td-sec bot-edit" data-edit="${esc(b.id)}">
+      <p class="bot-scope-note">Changes to this profile apply in HQ and every project that uses this bot.</p>
+      ${botPicturePicker(b, pictures)}
+      <div class="bot-identity">
       <div class="eng-choice"><label><span>Name</span> <input data-f="name" maxlength="60" value="${esc(b.name)}"></label></div>
-      <div class="eng-choice"><label><span>Icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label></div>
-      ${pictures.length ? `<div class="eng-choice"><span>Picture</span><input type="hidden" data-f="avatar" value="${esc(b.avatar || "")}">
-        <div class="av-grid bot-pics"><button type="button" class="av-pick${b.avatar ? "" : " on"}" data-pic="" aria-label="No picture">${botAvatar({ id: b.id, name: b.name })}</button>${pictures.map(n => { const label = esc(n[0].toUpperCase() + n.slice(1)); return `<button type="button" class="av-pick${b.avatar === n ? " on" : ""}" data-pic="${esc(n)}" title="${label}" aria-label="${label}"><span class="av has-img"><img src="${botPicUrl(n)}" alt="" loading="lazy"></span></button>`; }).join("")}</div></div>` : ""}
-      <div class="eng-choice"><label><span>Title</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
-      <div class="eng-choice"><label><span>Role</span> <textarea data-f="body" rows="5" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
+      <div class="eng-choice"><label><span>Job title (optional)</span> <input data-f="title" maxlength="120" value="${esc(b.title || "")}"></label></div>
+      </div>
+      <div class="eng-choice"><label><span>Role in every project</span> <textarea data-f="body" rows="4" maxlength="8000">${esc(b.body || "")}</textarea></label></div>
       ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
         <option value="ceo"${b.reports_to === "ceo" ? " selected" : ""}>You (CEO)</option>
         ${roster.filter(x => x.id !== b.id && x.id !== "cos").map(x => `<option value="${esc(x.id)}"${b.reports_to === x.id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>`}
+      <details class="bot-extra"><summary>Skills (${b.skills.length})</summary>
       <div class="eng-choice"><label><span>Skills</span> <select data-f="skills" multiple size="6">
         ${skills.map(x => `<option value="${esc(x.name)}"${mine.has(x.name) ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-        <small>A skill has one owner: ticking one another bot holds moves it here.</small></div>
-      <div class="rowc"><button class="go" data-edit-save>Save</button>
-        ${b.edited ? `<button class="more" data-edit-reset>Reset to shipped</button>` : ""}
-        ${b.custom ? `<button class="more" data-edit-del>Delete</button>` : ""}</div>
-      <div class="eng-choice"><label>Switch copy on in <select data-copy-ws>${workspaceOptions(ws)}</select></label>
-        <button class="more" data-edit-dup>Duplicate</button></div>
-      <small class="edit-note" aria-live="polite">${b.edited ? "Edited from the shipped bot." : ""}</small>
-      <h4>History</h4><div class="hist-box"></div></div>`;
+        <small>Each skill has one owner. Selecting another bot’s skill moves it here when you save.</small></div></details>
+      <details class="bot-extra"><summary>Text icon</summary>
+      <div class="eng-choice"><label>Text icon <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label><small>This symbol does not change the profile picture.</small></div></details>
+      <div class="bot-save"><button class="btn primary" data-edit-save>Save shared profile</button>
+        <span class="edit-note" aria-live="polite"></span></div></div>`;
   };
+  const botActions = b => `<details class="bot-extra"><summary>History and bot management</summary>
+      <div class="hist-box"></div>
+      <div class="eng-choice"><label>Switch copy on in <select data-copy-ws>${workspaceOptions(ws)}</select></label></div>
+      <div class="rowc"><button class="more" data-edit-dup>Duplicate</button>
+        ${b.custom ? "" : `<button class="more" data-edit-reset${b.edited ? "" : " hidden"}>Reset to shipped</button>`}
+        ${b.custom ? `<button class="more" data-edit-del>Delete bot everywhere</button>` : ""}</div></details>`;
   const botHistory = async (row, id) => {
     const box = row.querySelector(".hist-box");
     if (!box) return;
@@ -2373,25 +2405,28 @@ async function renderTeam(){
     });
     return fields;
   };
+  const restoreProfile = (root, edits) => {
+    root.querySelectorAll("[data-f]").forEach(el => {
+      const value = edits[el.dataset.f];
+      if (value === undefined) return;
+      if (el.multiple) [...el.options].forEach(o => { o.selected = value.includes(o.value); });
+      else el.value = value;
+    });
+  };
   const reloadProfile = async (keepDrafts = false) => {
     try {
+      const engAtStart = eng;
       const [r, setup] = await Promise.all([
         api(`/api/bots?ws=${encodeURIComponent(ws)}`),
-        keepDrafts ? api("/api/engines") : eng
+        keepDrafts ? api("/api/engines") : null
       ]);
       if (!stillOn() || !list.isConnected) return;
       const edits = keepDrafts ? profileChanges(list) : {};
       roster = r.bots;
       warnings = r.warnings || [];
-      eng = setup;
+      if (keepDrafts && eng === engAtStart) eng = setup;
       draw();
-      list.querySelectorAll("[data-f]").forEach(el => {
-        const value = edits[el.dataset.f];
-        if (value === undefined) return;
-        if (el.multiple) [...el.options].forEach(o => { o.selected = value.includes(o.value); });
-        else el.value = value;
-      });
-      if (edits.avatar !== undefined) list.querySelectorAll("[data-pic]").forEach(btn => btn.classList.toggle("on", btn.dataset.pic === edits.avatar));
+      if (keepDrafts) restoreProfile(list, edits);
     } catch (e) { toast(e.message); }
   };
   const wireBotEdit = () => {
@@ -2400,18 +2435,65 @@ async function renderTeam(){
       renderRail().catch(() => {});
       if (stillOn()) reloadProfile(keepDrafts);
     };
-    box.querySelectorAll(".bot-edit").forEach(sec => {
+    box.querySelectorAll(".bot-page[data-edit]").forEach(sec => {
       const id = sec.dataset.edit, note = sec.querySelector(".edit-note");
       sec.querySelectorAll("[data-f]").forEach(el => {
         el.dataset.init = JSON.stringify(el.multiple ? [...el.selectedOptions].map(o => o.value).sort() : el.value);
       });
+      if (profileDrafts.has(id)) restoreProfile(sec, profileDrafts.get(id));
+      const rememberEdits = () => {
+        const edits = profileChanges(sec);
+        if (Object.keys(edits).length) profileDrafts.set(id, edits);
+        else profileDrafts.delete(id);
+        note.textContent = profileDrafts.has(id) ? "Unsaved profile changes" : "";
+      };
+      rememberEdits();
+      sec.querySelector(".bot-edit").oninput = rememberEdits;
       const act = async (verb, body, done) => {
-        try { const d = await jpost(`/api/bots/${id}/${verb}`, { ws, ...body }); done?.(d); after(verb === "duplicate"); }
+        try {
+          const d = await jpost(`/api/bots/${id}/${verb}`, { ws, ...body });
+          if (verb === "reset" || verb === "delete") profileDrafts.delete(id);
+          if (verb === "edit") {
+            const pending = profileDrafts.get(id) || {};
+            for (const [key, value] of Object.entries(body.fields)) {
+              if (JSON.stringify(pending[key]) === JSON.stringify(value)) delete pending[key];
+            }
+            if (!Object.keys(pending).length) profileDrafts.delete(id);
+          }
+          if (verb === "delete") for (const key of instructionDrafts.keys()) {
+            if (key.endsWith(`/${id}`)) instructionDrafts.delete(key);
+          }
+          done?.(d); after(verb === "duplicate");
+        }
         catch (e) { note.textContent = "✗ " + e.message; }
       };
-      sec.querySelectorAll("[data-pic]").forEach(btn => btn.onclick = () => {
-        sec.querySelector('[data-f="avatar"]').value = btn.dataset.pic;
-        sec.querySelectorAll("[data-pic]").forEach(x => x.classList.toggle("on", x === btn));
+      const picker = sec.querySelector(".bot-picture");
+      picker?.querySelectorAll("[data-pic]").forEach(btn => btn.onclick = async () => {
+        if (btn.getAttribute("aria-pressed") === "true") { picker.open = false; return; }
+        const status = picker.querySelector('[role="status"]');
+        const buttons = sec.querySelectorAll("[data-pic], [data-edit-save], [data-edit-reset], [data-edit-dup], [data-edit-del]");
+        buttons.forEach(button => button.disabled = true);
+        status.textContent = "Saving picture…";
+        try {
+          const d = await jpost(`/api/bots/${id}/edit`, { ws, fields: { avatar: btn.dataset.pic } });
+          renderRail().catch(() => {});
+          if (!stillOn() || !picker.isConnected) return;
+          const updated = d.bots.find(b => b.id === id);
+          if (updated?.avatar !== btn.dataset.pic) throw new Error("Picture not saved. Try again.");
+          roster = d.bots;
+          const summary = picker.querySelector("summary");
+          summary.textContent = `Change picture · ${btn.title}`;
+          picker.querySelectorAll("[data-pic]").forEach(x => x.setAttribute("aria-pressed", String(x === btn)));
+          const row = sec.closest(".team-row");
+          row.querySelector(":scope > .av").outerHTML = botAvatar(updated);
+          if (reset) reset.hidden = !updated.edited;
+          picker.open = false;
+          summary.focus();
+          status.textContent = "";
+          toast("Picture saved for all projects");
+          botHistory(list, id);
+        } catch (e) { status.textContent = e.message; }
+        finally { buttons.forEach(button => button.disabled = false); }
       });
       sec.querySelector("[data-edit-save]").onclick = () => {
         const fields = profileChanges(sec);
@@ -2430,7 +2512,7 @@ async function renderTeam(){
       };
       const del = sec.querySelector("[data-edit-del]");
       if (del) del.onclick = () => {
-        const disarm = () => { del.classList.remove("armed"); del.textContent = "Delete"; };
+        const disarm = () => { del.classList.remove("armed"); del.textContent = "Delete bot everywhere"; };
         if (!del.classList.contains("armed")) {
           del.classList.add("armed"); del.textContent = "Click again to delete";
           del.addEventListener("blur", disarm, { once: true });
@@ -2452,7 +2534,7 @@ async function renderTeam(){
       <div class="eng-choice"><label><span>Name</span> <input id="bot-new-name" maxlength="60" placeholder="Data Analyst"></label></div>
       <div class="eng-choice"><label><span>Role</span> <textarea id="bot-new-role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
       <div class="eng-choice"><label>Switch on in <select id="bot-new-ws">${workspaceOptions(ws)}</select></label></div>
-      <button class="go" id="bot-new-go">Create</button> <small>Starts at the Ask access level, reporting to you.</small></details>`;
+      <button class="btn primary" id="bot-new-go">Create</button> <small>Starts at the Ask access level, reporting to you.</small></details>`;
   const globalPage = () => {
     const notes = warnings.map(w => `<div class="help">${esc(w)}</div>`).join("");
     if (!page.bot) return `<p class="help">Profiles, skills and defaults apply across projects. Choose a bot to see its assignments.</p>
@@ -2462,24 +2544,22 @@ async function renderTeam(){
     const b = findBot(page.bot);
     const back = `<a href="#/settings/bots">All bots</a>`;
     if (!b) return `${back}<p class="empty">Bot not found.</p>`;
-    const assigned = eng?.bot_list.filter(g => g.bots.some(x => x.id === b.id)) || [];
+    const assigned = eng?.bot_list.filter(g => g.ws !== ws && g.bots.some(x => x.id === b.id)) || [];
     const usage = costs.bots[b.id];
-    return `${back}${notes}<div class="post team-row" data-bot="${esc(b.id)}">${botAvatar(b)}
-      <div class="t"><b>${esc(b.name)}</b><small>Every project · @${esc(b.handle)}</small></div>
+    return `${back}${notes}<div class="post team-row bot-page" data-bot="${esc(b.id)}" data-edit="${esc(b.id)}">${botHeader(b)}
       <div class="team-detail">${botEditHtml(b)}
-        <div class="td-sec"><h4>Default setup</h4>${eng ? botSetupHtml(eng, "*", b.id) : "Defaults unavailable."}</div>
-        <div class="td-sec"><h4>Assigned projects</h4>${eng ? assigned.map(g => `<a class="post" href="${esc(projectSettings(g.ws, "team", b.id))}">${esc(g.ws_name)}</a>`).join("") || "Not assigned yet." : "Assignments unavailable."}</div>
+        <div class="td-sec"><h4>Bot defaults</h4>${eng ? botSetupHtml(eng, "*", b.id) : "Defaults unavailable."}</div>
+        <div class="td-sec"><h4>${b.active ? "Other assignments" : "Assignments"}</h4>${eng ? assigned.map(g => `<a class="post" href="${esc(projectSettings(g.ws, "team", b.id))}">${esc(g.ws_name)}</a>`).join("") || (b.active ? "No other assignments." : "Not assigned yet.") : "Assignments unavailable."}</div>
         <div class="td-sec"><h4>Usage across projects</h4>Last ${costs.days} days: ${usage ? tsLine(usage) : "No replies"}</div>
+        ${botActions(b)}
       </div></div>`;
   };
   const draw = () => {
     if (!stillOn() || !list.isConnected) return;
     if (globalBots) {
-      const draft = list.querySelector("[data-instr]")?.value;
       list.innerHTML = globalPage();
       wireBotEdit();
       wireBotSetup(list, view => { eng = view; });
-      if (draft != null && list.querySelector("[data-instr]")) list.querySelector("[data-instr]").value = draft;
       if (page.bot && findBot(page.bot)) botHistory(list, page.bot);
       return;
     }
@@ -2501,19 +2581,19 @@ async function renderTeam(){
       const open = person ? opened.has(b.id) : page.bot === b.id;
       if (!person && !open) return `<div class="post team-row" data-bot="${esc(b.id)}">${botAvatar(b)}
         <div class="t"><a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b> @${esc(b.handle)}</a>
-        <small class="team-about">${esc(b.about)}</small><small class="team-meta">${meta}</small></div>
+        <small class="team-about">${eng?.instructions?.[`${ws}/${b.id}`] ? `Assignment: ${esc(eng.instructions[`${ws}/${b.id}`])}` : `Shared role: ${esc(b.about)}`}</small><small class="team-meta">${meta}</small></div>
         ${b.locked ? `<span class="team-fixed">Always on</span>` : `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off</button>`}</div>`;
-      return `<div class="post team-row" data-bot="${esc(b.id)}">
-        ${botAvatar(b)}
-        <div class="t"><b>${esc(b.name)}</b> <span class="bot-handle">@${esc(b.handle)}</span>
+      return `<div class="post team-row${person ? "" : " bot-page"}" data-bot="${esc(b.id)}">
+        ${person ? `${botAvatar(b)}<div class="t"><b>${esc(b.name)}</b> <span class="bot-handle">@${esc(b.handle)}</span>
           <small class="team-about">${esc(b.about)}</small><small class="team-meta">${meta}</small></div>
-        ${person ? `<button class="more team-more" data-bot-more="${esc(b.id)}" aria-expanded="${open}">Details</button>`
-          : `<a href="${esc(botSettings(b.id))}">Edit shared profile</a>`}
+          <button class="more team-more" data-bot-more="${esc(b.id)}" aria-expanded="${open}">Details</button>` : botHeader(b)}
         <div class="team-detail"${open ? "" : " hidden"}>
-          ${!person && eng ? `<div class="td-sec"><h4>Setup for ${esc(projectName)}</h4>${botSetupHtml(eng, ws, b.id)}<small>Choose the first option to restore the inherited value. Instructions add to the shared instructions.</small></div>` : ""}
+          ${!person && eng ? `<div class="td-sec"><p class="bot-scope-note">${ws === "hq" ? "HQ can work across projects. These instructions and memories belong to HQ only." : `Changes here apply only to ${esc(projectName)}. The bot keeps its shared role and skills.`}</p>${botSetupHtml(eng, ws, b.id)}</div>` : ""}
           <div class="td-sec"><h4>Skills</h4><div class="team-skills">${b.skills.map(s => `<span class="tag">${esc(s)}</span>`).join("")}${covered.map(s => `<span class="tag covered">${esc(s)}</span>`).join("")}</div>
             ${b.covering.length ? `<small>Outlined ones it covers for ${b.covering.map(x => esc(findBot(x)?.name || x)).join(", ")}, switched off.</small>` : ""}</div>
-          ${!person && integ.configured && wsApps.length ? `<div class="td-sec"><h4>Apps</h4><div class="app-grants">${wsApps.map(slug => {
+          ${!person ? `<div class="td-sec"><h4>Apps and folders</h4>
+            <div class="bot-resources"><a href="${esc(projectSettings(ws, "integrations"))}">Choose project accounts</a><a href="${esc(projectSettings(ws, "folders"))}">Manage folder access</a></div></div>` : ""}
+          ${!person && integ.configured && wsApps.length ? `<div class="td-sec"><h4>App permissions</h4><div class="app-grants">${wsApps.map(slug => {
             const scope = grantsOf(b)[slug];
             return `<label>${appLogoHtml(slug, integ.apps_meta?.[slug])}${esc(appName(slug))} <select data-grant-bot="${esc(b.id)}" data-grant-app="${esc(slug)}">
               ${["", "read", "write", "act"].map(s => `<option value="${s}"${(scope || "") === s ? " selected" : ""}>${grantLabel(s || undefined)}</option>`).join("")}</select></label>`;
@@ -2522,14 +2602,14 @@ async function renderTeam(){
             <label>Level <select data-brw-bot="${esc(b.id)}" data-brw-k="level">${browserOptionsHtml(brw.levels || ["off", "read", "write", "act"], browserLevelLabel, web.level)}</select></label>
             <label>Opens in <select data-brw-bot="${esc(b.id)}" data-brw-k="mode">${browserOptionsHtml(brw.modes || ["bot", "my_chrome"], browserModeLabel, web.mode)}</select></label></div>
             <small>${browserLevelHelp()}</small>${browserEngineNote(brw.engine, web)}</div>` : ""}
-          ${person ? "" : `<div class="td-sec"><h4>Usage</h4>${ws === "hq" ? "All projects, " : ""}last ${costs.days} days: ${c ? tsLine(c) : "No replies"}</div>`}
-          ${person ? "" : `<div class="td-sec"><h4>Memory</h4><div class="mem-box" hidden></div></div>`}
+          ${person ? "" : `<div class="td-sec"><h4>Memory in ${esc(projectName)}</h4><div class="mem-box" hidden></div></div>
+          <div class="td-sec"><h4>Usage</h4>${ws === "hq" ? "All projects, last" : "Last"} ${costs.days} days: ${c ? tsLine(c) : "No replies"}</div>`}
         </div>
       </div>`;
     };
     const offRow = b => `<div class="post team-row off">
         ${botAvatar(b)}
-        <div class="t"><b>${esc(b.name)}</b> <small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} handles its skills${b.recommended ? " · recommended here" : ""}</small></div>
+        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b> @${esc(b.handle)}</a>`} <small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} handles its skills${b.recommended ? " · recommended here" : ""}</small></div>
         ${person ? "" : `<button class="go" data-bot-toggle="${esc(b.id)}" data-on="0">Switch on</button>`}
       </div>`;
     const on = roster.filter(b => b.active), off = roster.filter(b => !b.active);
@@ -2544,14 +2624,13 @@ async function renderTeam(){
       <p class="help"><a href="#/settings/spending">Daily spending caps</a> apply across workspaces.</p>`;
     else if (page.bot) {
       const b = findBot(page.bot);
-      const draft = list.querySelector("[data-instr]")?.value;
       const memory = list.querySelector(".mem-box");
-      list.innerHTML = `<a href="${esc(teamUrl)}">Back to team</a>
-        ${!b ? "Bot not found." : !b.active ? offRow(b) : onRow(b)}
-        <p class="help"><a href="${esc(projectSettings(ws, "integrations"))}">Choose project accounts</a> to make apps available here.</p>`;
-      if (draft != null && list.querySelector("[data-instr]")) list.querySelector("[data-instr]").value = draft;
+      list.innerHTML = `<a href="${esc(teamUrl)}">${esc(projectName)} team</a>
+        ${!b ? "Bot not found." : b.active ? onRow(b) : `<div class="post team-row bot-page" data-bot="${esc(b.id)}">${botHeader(b)}
+          <p class="bot-scope-note">This bot is off in ${esc(projectName)}. Switching it on uses the existing shared profile.</p>
+          <button class="go" data-bot-toggle="${esc(b.id)}" data-on="0">Switch on in ${esc(projectName)}</button></div>`}`;
       if (memory) list.querySelector(".mem-box")?.replaceWith(memory);
-    } else list.innerHTML = `<p class="help">Select a bot to manage its work in ${esc(projectName)}. A switched-off bot's skills go to its manager. <a href="#/settings/bots">Manage shared profiles</a></p>${assignments()}${jobsSection()}`;
+    } else list.innerHTML = `<p class="help">Choose a bot to give it a job in ${esc(projectName)}. Use the same bot in other projects with different instructions. <a href="#/settings/bots">Manage shared profiles</a></p>${assignments()}${jobsSection()}`;
     wirePeople();
     wireChain();
     $("#team-list").querySelectorAll("[data-bot-more]").forEach(btn => btn.onclick = () => {
@@ -2670,7 +2749,7 @@ async function renderTeam(){
     globalBots || team || page.section === "usage" ? load("/api/costs" + (globalBots ? "?ws=hq" : query), "usage") : null,
     team ? load("/api/integrations", "apps") : null,
     team ? load("/api/browser/settings" + query, "browser") : null,
-    defaults || (globalBots || team) && page.bot ? load("/api/engines", "engines") : null,
+    defaults || team || (globalBots && page.bot) ? load("/api/engines", "engines") : null,
     team && !page.bot ? load("/api/jobs" + query, "loops") : null,
     defaults ? load("/api/chain" + query, "chain limits") : null
   ]);
@@ -2874,27 +2953,30 @@ function botSetupHtml(d, ws, bot, { instructions = true } = {}){
   const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(label)}</option>`;
   const engName = id => (d.engines || []).find(e => e.id === id)?.label || id;
   const yours = `Your default: ${d.default ? engName(d.default) : "Automatic"}`;
-  const engInherit = every ? yours : d.workspaces?.[ws] ? `This workspace's: ${engName(d.workspaces[ws])}`
-    : d.bots?.[base] ? `Every workspace: ${engName(d.bots[base])}` : yours;
+  const engInherit = every ? yours : d.workspaces?.[ws] ? `Project default: ${engName(d.workspaces[ws])}`
+    : d.bots?.[base] ? `Bot default: ${engName(d.bots[base])}` : yours;
   const curEng = d.bots?.[scope] || "";
   const engines = [opt("", engInherit, curEng), ...(d.engines || []).filter(e => e.ok || e.id === curEng).map(e => opt(e.id, e.label, curEng))];
   const name = (list, v) => (list.find(([k]) => k === v) || list[0])[1];
   const curModel = d.models?.[scope] || "", curAcc = d.access?.[scope] || "";
   const models = every ? BOT_MODELS.map(([v, t]) => opt(v === "auto" ? "" : v, t, curModel))
-    : [opt("", `Every workspace: ${name(BOT_MODELS, d.models?.[base] || "auto")}`, curModel), ...BOT_MODELS.map(([v, t]) => opt(v, t, curModel))];
+    : [opt("", `Bot default: ${name(BOT_MODELS, d.models?.[base] || "auto")}`, curModel), ...BOT_MODELS.map(([v, t]) => opt(v, t, curModel))];
   const access = every ? ACCESS_LEVELS.map(([v, t]) => opt(v === "ask" ? "" : v, t, curAcc))
-    : [opt("", `Every workspace: ${name(ACCESS_LEVELS, d.access?.[base] || "ask")}`, curAcc), ...ACCESS_LEVELS.map(([v, t]) => opt(v, t, curAcc))];
+    : [opt("", `Bot default: ${name(ACCESS_LEVELS, d.access?.[base] || "ask")}`, curAcc), ...ACCESS_LEVELS.map(([v, t]) => opt(v, t, curAcc))];
   const inherited = every ? "" : d.instructions?.[base] || "";
   return `<div class="bot-setup">
+    ${instructions ? `<div class="bot-instr">
+      <label for="bot-instructions">${every ? "Shared instructions" : "What should this bot do here?"}</label>
+      ${inherited ? `<details class="bot-extra"><summary>View shared instructions</summary><div class="bot-instr-base">${esc(inherited)}</div></details>` : ""}
+      <textarea id="bot-instructions" data-instr="${esc(scope)}" rows="3" maxlength="${d.instructions_max || 2000}" placeholder="${every
+        ? "How this bot should work in every project"
+        : "Describe its responsibilities here. This adds to its shared instructions."}">${esc(d.instructions?.[scope] || "")}</textarea>
+      <button class="btn primary" type="button" data-instr-save="${esc(scope)}">${every ? "Save shared instructions" : "Save assignment"}</button>
+      <small data-instr-note role="status"></small></div>` : ""}
+    <div class="bot-choice-help">${every ? "Projects can override these defaults." : "Choose the first option to restore the default."} Engine, model and access save automatically.</div>
     <label><span>Engine</span><select data-choice="bots" data-scope="${esc(scope)}">${engines.join("")}</select></label>
     <label><span>Model</span><select data-choice="models" data-scope="${esc(scope)}" title="Auto: quick turns on the engine's fast model, real work on its strong one">${models.join("")}</select></label>
     <label><span>Access</span><select data-choice="access" data-scope="${esc(scope)}" title="What this bot may do on its own in your private threads">${access.join("")}</select></label>
-    ${instructions ? `<div class="bot-instr"><span>Instructions</span>
-      ${inherited ? `<small class="bot-instr-base">Every workspace: ${esc(inherited)}</small>` : ""}
-      <textarea data-instr="${esc(scope)}" rows="3" maxlength="${d.instructions_max || 2000}" aria-label="Instructions" placeholder="${every
-        ? "How this bot works everywhere: tone, what to check first, what to avoid"
-        : "Extra for this workspace, added after the every-workspace ones"}">${esc(d.instructions?.[scope] || "")}</textarea>
-      <button class="btn sm" type="button" data-instr-save="${esc(scope)}">Save instructions</button></div>` : ""}
   </div>`;
 }
 // Wire the picks and instruction boxes inside `box`. `saved(view)` gets the new /api/engines view.
@@ -2911,12 +2993,33 @@ function wireBotSetup(box, saved = () => {}){
       finally { sel.disabled = false; }
     };
   });
-  box.querySelectorAll("[data-instr-save]").forEach(btn => btn.onclick = async () => {
+  box.querySelectorAll("[data-instr-save]").forEach(btn => {
     const area = btn.parentElement.querySelector("[data-instr]");
-    btn.disabled = true;
-    try { saved(await jpost("/api/engines/instructions", { scope: btn.dataset.instrSave, text: area.value })); toast("Instructions saved ✓"); }
-    catch (err) { toast("✗ " + err.message); }
-    btn.disabled = false;
+    const scope = btn.dataset.instrSave;
+    const note = btn.parentElement.querySelector("[data-instr-note]");
+    if (instructionDrafts.has(scope)) area.value = instructionDrafts.get(scope);
+    area.oninput = () => {
+      if (area.value === area.defaultValue) instructionDrafts.delete(scope);
+      else instructionDrafts.set(scope, area.value);
+      note.textContent = instructionDrafts.has(scope) ? "Unsaved changes" : "";
+    };
+    area.oninput();
+    btn.onclick = async () => {
+      const text = area.value;
+      btn.disabled = true;
+      try {
+        const view = await jpost("/api/engines/instructions", { scope, text });
+        saved(view);
+        if (instructionDrafts.get(scope) === text) instructionDrafts.delete(scope);
+        if (area.isConnected) {
+          area.defaultValue = view.instructions?.[scope] || "";
+          if (area.value === text) area.value = area.defaultValue;
+          area.oninput();
+        }
+        if (area.isConnected && !instructionDrafts.has(scope)) note.textContent = "Saved";
+      } catch (err) { toast("✗ " + err.message); }
+      finally { btn.disabled = false; }
+    };
   });
 }
 function isHeld(a){
@@ -3170,7 +3273,7 @@ async function loadUpdate(){
   document.getElementById("ws-settings")?.classList.toggle("has-update", !!(_UPDATE && _UPDATE.available));
 }
 function updateCardHtml(d){
-  const folder = d.data_dir ? `<div class="upd-folder">Data folder: <code>${esc(d.data_dir)}</code>${_ME.deployment === "server" ? "" : ` <button class="btn sm ghost" data-upd-open>Open</button>`}</div>` : "";
+  const folder = d.data_dir && STATE.tab === "general" ? `<div class="upd-folder">Data folder: <code>${esc(d.data_dir)}</code>${_ME.deployment === "server" ? "" : ` <button class="btn sm ghost" data-upd-open>Open</button>`}</div>` : "";
   if (d.updating) return `<div class="card upd-card" data-upd-card><div class="upd-text"><b>Updating. Leo Bot restarts in a moment.</b><small data-upd-note></small></div></div>${folder}`;
   if (!d.available) return folder;
   const notes = d.notes_url ? `<a href="${esc(d.notes_url)}" target="_blank" rel="noopener noreferrer">What's new</a>` : "";
@@ -3232,34 +3335,45 @@ const PROJECT_TABS = [
 const workspaceOptions = ws => _WORKSPACES.map(w => `<option value="${esc(w.id)}"${w.id === ws ? " selected" : ""}>${esc(w.name)}</option>`).join("");
 const projectSettings = (ws, section = "overview", bot = "") => `#/settings/projects/${encodeURIComponent(ws)}/${section}${bot ? "/" + encodeURIComponent(bot) : ""}`;
 const botSettings = id => `#/settings/bots/${encodeURIComponent(id)}`;
+let selectedSettingsProject = null;
+const instructionDrafts = new Map();
+const profileDrafts = new Map();
+const settingsWorkspace = () => selectedSettingsProject && wsById(selectedSettingsProject) ? selectedSettingsProject : _WS;
+function rememberSettingsProject(page){
+  if (page.ws) selectedSettingsProject = page.ws;
+}
 function settingsPage(tab){
   let parts;
   try { parts = tab.split("/").map(decodeURIComponent); } catch { return null; }
   const [group, id, section = "overview", bot] = parts;
   if (GENERAL_TABS.some(([k]) => k === tab)) return { group: "general", section: tab };
   if (group === "bots" && parts.length <= 2) return { group, bot: id };
-  const ws = id ?? _WS;
+  const ws = id ?? settingsWorkspace();
   if (group !== "projects" || !wsById(ws) || parts.length > 4 || (bot && section !== "team")) return null;
   if (section === "logo") return { group, ws, section: "overview", logo: true };
   if (!PROJECT_TABS.some(([k]) => k === section) || (ws === "hq" && section === "people")) return null;
   return { group, ws, section, bot };
 }
+function settingsProjectLink(page, ws){
+  if (page.bot) return projectSettings(ws, "team", page.bot);
+  return projectSettings(ws, ws === "hq" && page.section === "people" ? "overview" : page.section);
+}
 function settingsTop(){
   const page = settingsPage(STATE.tab) || {};
-  const ws = page.ws || _WS;
+  const ws = page.ws || settingsWorkspace();
   const groups = [["general", "General"], ["projects", "Projects"], ["bots", "Bots"]];
   const projectTabs = PROJECT_TABS.filter(([key]) => ws !== "hq" || key !== "people");
   const general = key => `#/settings/${key}`;
   const project = key => projectSettings(ws, key);
   const tabs = (label, rows, current, href) => `<nav class="doc-tabs" aria-label="${label}">${rows.map(([key, text]) =>
     `<a href="${esc(href(key))}"${key === current ? ' class="on" aria-current="page"' : ""}>${text}</a>`).join("")}</nav>`;
-  const sub = page.ws ? projectTabs : page.group === "general" ? GENERAL_TABS : [];
+  const sub = page.bot ? [] : page.ws ? projectTabs : page.group === "general" ? GENERAL_TABS : [];
   return `<div class="topbar settings-top"><div>
     <div class="settings-heading"><h1 class="title">Settings</h1>
       <label>Find <input type="search" id="settings-find" placeholder="Search settings" autocomplete="off"></label>
       <div id="settings-results" hidden></div></div>
     ${tabs("Settings", groups, page.group, k => k === "projects" ? projectSettings(ws) : general(k))}
-    ${page.ws ? `<label class="settings-project">Project <select id="settings-project">${workspaceOptions(ws)}</select></label>` : ""}
+    ${page.ws && !page.bot ? `<label class="settings-project">Project <select id="settings-project">${workspaceOptions(ws)}</select></label>` : ""}
     ${sub.length ? `<label class="settings-sections">Section <select id="settings-section">${sub.map(([key, text]) => `<option value="${esc((page.ws ? project : general)(key))}"${key === page.section ? " selected" : ""}>${text}</option>`).join("")}</select></label>` : ""}
     ${sub.length ? tabs("Sections", sub, page.section, page.ws ? project : general) : ""}
   </div></div>`;
@@ -3267,23 +3381,23 @@ function settingsTop(){
 document.addEventListener("change", e => {
   if (e.target.id === "settings-section") return navigate(e.target.value);
   if (e.target.id !== "settings-project") return;
-  const ws = e.target.value, { section } = settingsPage(STATE.tab);
-  navigate(projectSettings(ws, ws === "hq" && section === "people" ? "overview" : section));
+  navigate(settingsProjectLink(settingsPage(STATE.tab), e.target.value));
 });
 document.addEventListener("input", e => {
   if (e.target.id !== "settings-find") return;
   const query = e.target.value.trim().toLowerCase(), results = $("#settings-results");
   results.hidden = !query;
   if (!query) return;
-  const ws = settingsPage(STATE.tab)?.ws || _WS;
+  const ws = settingsWorkspace();
   const entries = [
     ...GENERAL_TABS.map(([key, label, tags]) => [`General / ${label}`, tags, `#/settings/${key}`]),
     ...PROJECT_TABS.filter(([k]) => ws !== "hq" || k !== "people").map(([key, label, tags]) => [`${wsById(ws)?.name || ws} / ${label}`, tags, projectSettings(ws, key)]),
     ..._WORKSPACES.map(w => [`Projects / ${w.name}`, "", projectSettings(w.id)]),
-    ["Bots", "profile skills role history new bot", "#/settings/bots"],
-    ..._BOTS.map(b => [`Bots / ${b.name}`, b.handle, botSettings(b.id)])
+    ["Bots", "profile picture avatar skills role history new bot", "#/settings/bots"],
+    ..._BOTS.map(b => [`Bots / ${b.name}`, `@${b.handle} profile picture avatar role skills model instructions`, botSettings(b.id)])
   ];
-  results.innerHTML = entries.filter(([title, tags]) => `${title} ${tags}`.toLowerCase().includes(query))
+  const words = query.split(/\s+/);
+  results.innerHTML = entries.filter(([title, tags]) => words.every(word => `${title} ${tags}`.toLowerCase().includes(word)))
     .map(([title, , href]) => `<a href="${esc(href)}">${esc(title)}</a>`).join("") || "No matching settings";
 });
 document.addEventListener("keydown", e => {
@@ -3299,6 +3413,7 @@ function renderSettings(tab){
     $("#main").innerHTML = `${settingsTop()}<div class="scroll"><p class="empty">Settings page not found.</p></div>`;
     return;
   }
+  if (page.ws) rememberSettingsProject(page);
   if (page.logo) return renderWsLogo(page.ws);
   if (page.section === "overview") return renderEditProject(page.ws);
   if (page.section === "folders") return renderFolders(page.ws);
@@ -3340,8 +3455,8 @@ function browserEngineNote(e, web){
 // Levels and modes are set per bot in each workspace's Team screen.
 async function renderBrowserSettings(){
   const stillOn = routeGuard();
-  $("#main").innerHTML = `${settingsTop()}<div class="scroll eng-page"><div class="help">Bots open and use web pages in a browser. Choose a bot in <a href="${esc(projectSettings(_WS, "team"))}">Projects, Team</a> to set its browser and permissions.</div><div id="brw"></div></div>`;
-  let loginWs = _WS || "hq", timer = null;
+  $("#main").innerHTML = `${settingsTop()}<div class="scroll eng-page"><div class="help">Bots open and use web pages in a browser. Choose a bot in <a href="${esc(projectSettings(settingsWorkspace(), "team"))}">Projects, Team</a> to set its browser and permissions.</div><div id="brw"></div></div>`;
+  let loginWs = settingsWorkspace(), timer = null;
   const draw = async () => {
     clearTimeout(timer);
     const [d, wsList] = await Promise.all([api(`/api/browser/settings?ws=${encodeURIComponent(loginWs)}`).catch(e => ({ error: e.message })),
@@ -3635,7 +3750,7 @@ async function renderEngines(tab = "engines"){
         <div class="eng-choice"><label><span>Invited people</span> <select data-choice="people">${opts(d.people, apiOnly, apiOnly.length ? "Off: bots don't answer them" : "Add an API key first")}</select></label>
           <small>Billed to that key. Also used in shared threads when your own engine can't run there.</small></div>
         <div class="eng-choice"><label><span>Terminal</span> <select data-choice="terminal">${["shell", "claude", "codex"].map(t => `<option value="${t}"${(d.terminal || "shell") === t ? " selected" : ""}>${t === "shell" ? "Your shell" : t}</option>`).join("")}</select></label></div>
-        <p class="eng-hint">Set <a href="#/settings/bots">bot defaults</a> or choose a <a href="${esc(projectSettings(_WS, "defaults"))}">project default</a>. A bot's project settings take precedence.</p>
+        <p class="eng-hint">Set <a href="#/settings/bots">bot defaults</a> or choose a <a href="${esc(projectSettings(settingsWorkspace(), "defaults"))}">project default</a>. A bot's project settings take precedence.</p>
       </section>`;
     box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { adding = b.dataset.add; draw(); });
     box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => { adding = b.dataset.edit; draw(); });
@@ -3701,7 +3816,7 @@ async function renderIntegrations(ws){
     ${settingsTop()}
     <div class="scroll"><div class="help">${ws
       ? `Choose accounts for ${esc(wsById(ws).name)}. Set each bot's permissions in <a href="${esc(projectSettings(ws, "team"))}">Team</a>. <a href="#/settings/integrations">Manage connections</a>`
-      : `Connect apps through your Composio account. Choose accounts in <a href="${esc(projectSettings(_WS, "integrations"))}">Projects, Integrations</a>, then set each bot's permissions in Projects, Team.`}</div><div id="integ">Loading accounts…</div></div>`;
+      : `Connect apps through your Composio account. Choose accounts in <a href="${esc(projectSettings(settingsWorkspace(), "integrations"))}">Projects, Integrations</a>, then set each bot's permissions in Projects, Team.`}</div><div id="integ">Loading accounts…</div></div>`;
   let polls = 0, replacing = false;
   // A logo that fails to load leaves its letter showing (error events do not bubble).
   $("#integ").addEventListener("error", e => { if (e.target.matches?.(".integ-logo img")) e.target.remove(); }, true);
@@ -3892,7 +4007,7 @@ async function toggleMemory(row, botId, ws){
   };
   const draw = (el, [scope, head, hint], lines) => {
     el.innerHTML = `${head ? `<div class="mem-head">${esc(head)}</div>` : ""}${lines.length ? lines.map(line).join("") : `<div class="mem-empty">Nothing remembered here yet.</div>`}
-      <form class="mem-add"><input name="text" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type"><option value="fact">Fact</option><option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
+      <form class="mem-add"><input name="text" aria-label="${esc(hint)}" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type"><option value="fact">Fact</option><option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
     const redraw = async (url, extra) => {
       try { draw(el, [scope, head, hint], (await jpost(url, { ws, bot: botId, scope, ...extra })).lines); } catch (e) { toast("✗ " + e.message); }
     };
