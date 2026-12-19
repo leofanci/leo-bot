@@ -570,7 +570,7 @@ class StartupGate(Base):
 
     def test_gate_is_held_before_jobs_and_the_sweeper_start(self):
         src = Path(server.__file__).read_text(encoding="utf-8")
-        main = src[src.index("srv = ThreadingHTTPServer("):]
+        main = src[src.index("srv = DashboardServer("):]
         hold = main.index("browser_upstream.POOL.hold_starts()")
         self.assertLess(hold, main.index("job_runner.Runner("))
         self.assertLess(hold, main.index("browser_upstream.POOL.start_sweeper()"))

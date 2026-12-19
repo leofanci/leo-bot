@@ -6927,6 +6927,12 @@ def shutdown_children(*_a):
     release_pid_lock()
 
 
+class DashboardServer(ThreadingHTTPServer):
+    # One page load opens many connections at once. Python's default queue of 5 drops some of them
+    # (a blank app, broken pictures), so let the system hold a full burst.
+    request_queue_size = 128
+
+
 def main():
     # Line-buffer stdout/stderr so the startup banner + request log reach
     # server.log immediately (anaconda python block-buffers a redirected stdout,
@@ -6982,7 +6988,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *a: (shutdown_children(), sys.exit(0)))
 
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        srv = DashboardServer(("127.0.0.1", args.port), Handler)
     except OSError:
         release_pid_lock()
         raise

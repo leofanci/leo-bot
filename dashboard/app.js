@@ -262,11 +262,7 @@ function parseRoute(hash){
   stopCanvasBrowserWatch();
   let path = (hash||"#/calendar").replace(/^#/,"").replace(/\?.*$/,"");
   if (isPerson() && !PERSON_ROUTE.test(path)) path = "/team";
-  if (!/^\/settings\b/.test(path)) {
-    selectedSettingsProject = null;
-    instructionDrafts.clear();
-    profileDrafts.clear();
-  }
+  if (!/^\/settings\b/.test(path)) selectedSettingsProject = null;
   ROUTE_SEQ += 1;
   $("#main")?.classList.toggle("form-view", /\/(?:new|edit|setup|add|log|generate|revise)$/.test(path));
   $("#app")?.classList.toggle("settings-open", /^\/settings\b/.test(path));
@@ -2538,7 +2534,7 @@ async function renderTeam(){
       <div class="eng-choice"><label><span>Name</span> <input id="bot-new-name" maxlength="60" placeholder="Data Analyst"></label></div>
       <div class="eng-choice"><label><span>Role</span> <textarea id="bot-new-role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
       <div class="eng-choice"><label>Switch on in <select id="bot-new-ws">${workspaceOptions(ws)}</select></label></div>
-      <button class="go" id="bot-new-go">Create</button> <small>Starts at the Ask access level, reporting to you.</small></details>`;
+      <button class="btn primary" id="bot-new-go">Create</button> <small>Starts at the Ask access level, reporting to you.</small></details>`;
   const globalPage = () => {
     const notes = warnings.map(w => `<div class="help">${esc(w)}</div>`).join("");
     if (!page.bot) return `<p class="help">Profiles, skills and defaults apply across projects. Choose a bot to see its assignments.</p>
@@ -2613,7 +2609,7 @@ async function renderTeam(){
     };
     const offRow = b => `<div class="post team-row off">
         ${botAvatar(b)}
-        <div class="t"><b>${esc(b.name)}</b> <small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} handles its skills${b.recommended ? " · recommended here" : ""}</small></div>
+        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b> @${esc(b.handle)}</a>`} <small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} handles its skills${b.recommended ? " · recommended here" : ""}</small></div>
         ${person ? "" : `<button class="go" data-bot-toggle="${esc(b.id)}" data-on="0">Switch on</button>`}
       </div>`;
     const on = roster.filter(b => b.active), off = roster.filter(b => !b.active);
@@ -2981,7 +2977,6 @@ function botSetupHtml(d, ws, bot, { instructions = true } = {}){
     <label><span>Engine</span><select data-choice="bots" data-scope="${esc(scope)}">${engines.join("")}</select></label>
     <label><span>Model</span><select data-choice="models" data-scope="${esc(scope)}" title="Auto: quick turns on the engine's fast model, real work on its strong one">${models.join("")}</select></label>
     <label><span>Access</span><select data-choice="access" data-scope="${esc(scope)}" title="What this bot may do on its own in your private threads">${access.join("")}</select></label>
-
   </div>`;
 }
 // Wire the picks and instruction boxes inside `box`. `saved(view)` gets the new /api/engines view.
@@ -4012,7 +4007,7 @@ async function toggleMemory(row, botId, ws){
   };
   const draw = (el, [scope, head, hint], lines) => {
     el.innerHTML = `${head ? `<div class="mem-head">${esc(head)}</div>` : ""}${lines.length ? lines.map(line).join("") : `<div class="mem-empty">Nothing remembered here yet.</div>`}
-      <form class="mem-add"><input name="text" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type"><option value="fact">Fact</option><option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
+      <form class="mem-add"><input name="text" aria-label="${esc(hint)}" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type"><option value="fact">Fact</option><option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
     const redraw = async (url, extra) => {
       try { draw(el, [scope, head, hint], (await jpost(url, { ws, bot: botId, scope, ...extra })).lines); } catch (e) { toast("✗ " + e.message); }
     };

@@ -224,6 +224,19 @@ class SettingsScreen(unittest.TestCase):
         self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
                          ['saved', 'saved'])
 
+    def test_leaving_settings_keeps_unsaved_text(self):
+        route = APP_JS.split('function parseRoute(', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('selectedSettingsProject = null', route)
+        self.assertNotIn('Drafts.clear()', route)
+
+    def test_switched_off_bots_open_their_page(self):
+        row = APP_JS.split('const offRow = b =>', 1)[1].split('</div>`;', 1)[0]
+        self.assertIn('projectSettings(ws, "team", b.id)', row)
+
+    def test_memory_inputs_have_names(self):
+        form = APP_JS.split('<form class="mem-add">', 1)[1].split('</form>', 1)[0]
+        self.assertIn('<input name="text" aria-label=', form)
+
     def test_account_assignment_has_one_editor(self):
         screen = APP_JS.split('async function renderIntegrations(', 1)[1].split('\n}\n', 1)[0]
         self.assertEqual(screen.count('data-pick="'), 1)

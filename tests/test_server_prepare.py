@@ -32,7 +32,7 @@ class MainWiringCase(unittest.TestCase):
             mock.patch.object(server.datadir, "prepare", side_effect=prepare),
             mock.patch.object(server.subprocess, "run", side_effect=run),
             mock.patch.object(server.signal, "signal"),
-            mock.patch.object(server, "ThreadingHTTPServer", side_effect=Stop),
+            mock.patch.object(server, "DashboardServer", side_effect=Stop),
             mock.patch.object(server, "release_pid_lock", side_effect=lambda: events.append("release")),
         ]
         for p in patches:
