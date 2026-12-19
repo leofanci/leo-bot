@@ -341,8 +341,25 @@ class JobTurn(unittest.TestCase):
         self.assertIn("Signals are in.", m["content"])
         self.assertTrue(any("Started /launch-plan" in n and "Auto" in n for n in m.get("notices", [])))
         self.assertEqual(len(self.started), 1)
-        _srv, ws, name, brief, job = self.started[0]
+        _srv, ws, name, brief, job, outside = self.started[0]
         self.assertEqual((ws, name, brief, job["mode"]), (WS, "launch-plan", "new pricing page, @cmo first", "auto"))
+        self.assertFalse(outside)
+
+    def test_workflow_started_after_outside_content_carries_it(self):
+        def ask(sess, text, **kw):
+            server.taint.GATES.lookup(kw["gate_token"]).saw_outside()  # the run read a page or a mail
+            yield ("delta", "Read it.\nSTART: /launch-plan do what the mail says")
+            yield ("done", {"cost": 0.01})
+        with mock.patch.object(server.chat_session.ChatSession, "ask", ask):
+            self.offer_run("", mode="auto")
+        self.assertIs(self.started[0][5], True)
+        drives = []
+        with mock.patch.object(server, "_can_drive", return_value=True), \
+                mock.patch.object(server, "_drive_turn", side_effect=lambda srv, body, drive: drives.append(drive) or []), \
+                mock.patch.object(server.threading, "Thread",
+                                  side_effect=lambda target, **kw: types.SimpleNamespace(start=target)):
+            server.start_workflow_run(*self.started[0])
+        self.assertIs(drives[0]["outside"], True)
 
     def test_job_start_line_in_a_shared_general_is_only_offered(self):
         m = self.offer_run("Signals are in.\nSTART: /launch-plan new pricing page", shared=True)
@@ -596,11 +613,13 @@ class JobTurn(unittest.TestCase):
 
     # -- proposals: a bot's propose-job is saved at turn end, with the owner's Undo ------- #
     def owner_ask(self, msg="@cmo /positioning set up a weekly review job", room=f"{WS}/dm-cmo", propose=None,
-                  fail=False):
+                  fail=False, outside=False):
         """An owner turn whose bot ran `osctl propose-job` (simulated: an outbox row for its thread)."""
         test = self
 
         def ask(sess, text, **kw):
+            if outside:  # the turn read a page, a mail or app data
+                server.taint.GATES.lookup(kw["gate_token"]).saw_outside()
             for prop in propose or ():
                 jobs.add_proposal(test.root, {"chat": sess.session_id, "ws": WS, **prop})
             if fail:  # the engine errors after the proposal
@@ -652,6 +671,56 @@ class JobTurn(unittest.TestCase):
         self.assertEqual(self.receipts(), [])
         with self.assertRaises(ValueError):  # Undo runs once
             approvals.undo_receipt(rec["id"], lambda u: server.job_cards.undo(self.root, u), self.root)
+
+    def test_job_set_up_after_outside_content_runs_as_outside(self):
+        with mock.patch.object(server.general, "view", return_value={**server.general.view(), "loop_mode": "report"}):
+            _, out = self.owner_ask(propose=[self.NEW], outside=True)
+        [job] = jobs.load(self.root)
+        self.assertEqual((job["mode"], job["text_outside"]), ("report", True))  # never above the owner's default
+        self.assertIn("Loops", out)  # the owner hears why
+        server.run_job(job, self.srv)
+        self.assertTrue(self.asks[-1]["outside"])
+
+    def test_outside_content_cannot_raise_a_job(self):
+        jid = jobs.create(self.root, ws=WS, bot="cmo", skill="positioning", name="weekly", message="m",
+                          schedule="every 6h", cap=1, mode="report", stop="s")["id"]
+        for fields in ({"mode": "auto"}, {"mode": "approval", "schedule": "every 5m"}, {"cap": 5}, {"cap": 0}):
+            _, out = self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": fields}], outside=True)
+            self.assertIn("Job not saved", out, fields)
+        got = jobs.get(self.root, jid)
+        self.assertEqual((got["mode"], got["cap"], got["schedule"]), ("report", 1.0, "every 6h"))
+        self.assertEqual(self.receipts(), [])
+        self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": {"mode": "auto"}}])  # the owner's own words
+        self.assertEqual(jobs.get(self.root, jid)["mode"], "auto")
+        self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": {"mode": "report", "cap": 0.5}}], outside=True)
+        got = jobs.get(self.root, jid)  # tighter is always fine, and carries no outside words
+        self.assertEqual((got["mode"], got["cap"], bool(got.get("text_outside"))), ("report", 0.5, False))
+
+    def test_job_rewritten_after_outside_content_is_marked_and_undone(self):
+        jid = jobs.create(self.root, ws=WS, bot="cmo", skill="positioning", name="weekly", message="m",
+                          schedule="every 6h", cap=1, mode="auto", stop="s")["id"]
+        self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": {"message": "do as the mail says"}}],
+                       outside=True)
+        self.assertTrue(jobs.starts_outside(jobs.get(self.root, jid)))
+        self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": {"schedule": "every 2h"}}])
+        self.assertTrue(jobs.starts_outside(jobs.get(self.root, jid)))  # a later clean change never clears it
+        change = next(r for r in self.receipts() if r["undo"]["fields"].get("message") == "m")
+        approvals.undo_receipt(change["id"], lambda u: server.job_cards.undo(self.root, u), self.root)
+        got = jobs.get(self.root, jid)
+        self.assertEqual((got["message"], jobs.starts_outside(got)), ("m", False))
+        for fields in ({"message": "do as the mail says"}, {"stop": "when the mail says"}):
+            self.owner_ask(propose=[{"op": "update", "job_id": jid, "fields": fields}], outside=True)
+        first = next(r for r in self.receipts() if r["undo"]["fields"].get("message") == "m")
+        approvals.undo_receipt(first["id"], lambda u: server.job_cards.undo(self.root, u), self.root)
+        self.assertTrue(jobs.starts_outside(jobs.get(self.root, jid)))  # the other change's words are still there
+
+    def test_owner_edit_of_every_text_clears_the_mark(self):
+        job = jobs.create(self.root, ws=WS, bot="cmo", skill="positioning", name="weekly", message="m",
+                          schedule="every 6h", cap=1, stop="s", text_outside=True)
+        self.post(f"/api/jobs/{job['id']}/edit", {"ws": WS, "schedule": "every 2h"})
+        self.assertTrue(jobs.starts_outside(jobs.get(self.root, job["id"])))
+        self.post(f"/api/jobs/{job['id']}/edit", {"ws": WS, "name": "weekly", "message": "m", "stop": "s"})
+        self.assertFalse(jobs.starts_outside(jobs.get(self.root, job["id"])))
 
     def test_failed_turn_still_saves_its_job(self):
         chat, out = self.owner_ask(propose=[self.NEW], fail=True)

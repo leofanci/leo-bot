@@ -2195,7 +2195,7 @@ def run_job(job, srv):
         _JOB_RUN["live"] = None
     start = live.get("start")
     if start and not live.get("stopped") and not halt.halted(ROOT):  # the run is the job's: its mode, its cap
-        start_workflow_run(srv, ws, start["name"], start["brief"], job)
+        start_workflow_run(srv, ws, start["name"], start["brief"], job, start["outside"])
     chat = live.get("chat")
     rec = chat_store.load(chat) if chat else None
     events = [ln[6:] for ln in h.wfile.getvalue().decode(errors="replace").splitlines()
@@ -2361,9 +2361,11 @@ def _drive_loop(chat, srv):
             _WF_DRIVING.discard(chat)
 
 
-def start_workflow_run(srv, ws, name, brief, job):
+def start_workflow_run(srv, ws, name, brief, job, outside):
     """A scheduled job's START line: `/name brief` runs in a new thread of the workspace's #general, in
-    the job's mode, driven to its end in the background. False when it cannot start here."""
+    the job's mode, driven to its end in the background. `outside`: the job's run held outside
+    content, so its brief may carry those words and the new thread starts with the same mark.
+    False when it cannot start here."""
     if not _can_drive(srv):
         return False
 
@@ -2371,7 +2373,7 @@ def start_workflow_run(srv, ws, name, brief, job):
         try:
             events = _drive_turn(srv, {"messages": [{"role": "user", "content": f"/{name} {brief}".strip()}],
                                        "room_id": f"{ws}/general"},
-                                 {"mode": jobs.mode_of(job), "job": job["id"]})
+                                 {"mode": jobs.mode_of(job), "job": job["id"], "outside": bool(outside)})
             chat = next((e["chat_id"] for e in events if isinstance(e.get("chat_id"), str)), None)
             if chat:
                 drive_workflow(chat, srv)
@@ -3164,10 +3166,11 @@ def _team_card_action(verb, chat, msg):
         return 200, {"ok": True, "team": _set_team(chat, msg, status="applied", card=card_id)}
 
 
-def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice):
+def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True):
     """Take this thread's job proposals; when `allowed`, apply each that still checks out (the
     turn's own workspace, room and bot, never the proposal's) and return its receipt, with
-    Undo. Else drop them."""
+    Undo. Else drop them. `outside`: the turn held outside content, so a proposal raises nothing
+    and its job starts every run as outside content (job_cards.hold_autonomy)."""
     if not isinstance(chat, str) or not chat:
         return []
     try:
@@ -3183,11 +3186,14 @@ def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice):
             ok = job_cards.proposal(ROOT, thread_ws=ws, op=prop.get("op"), job_id=prop.get("job_id"),
                                     fields=prop.get("fields") if isinstance(prop.get("fields"), dict) else {},
                                     projects=projects)
+            ok, held = job_cards.hold_autonomy(ROOT, ok) if outside else (ok, None)
             line, undo, job_id = job_cards.apply(ROOT, {"ws": ws, "job": {k: ok[k] for k in ("op", "job_id", "fields")}},
-                                                 projects)
+                                                 projects, outside=outside)
         except ValueError as e:
             notice(f"Job not saved: {e}")
             continue
+        if held:
+            notice(held)
         cards.append(approvals.add_job_receipt(ROOT, ws=ws, room=(room or {}).get("id"), chat=chat, bot=bot_id,
                                                job_id=job_id, summary=ok["summary"], result=line, undo=undo,
                                                preview=ok["preview"]))
@@ -4472,7 +4478,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "name" in fields:  # one name per workspace, as for a bot's proposal
                     job_cards.name_free(jobs.load(ROOT), job.get("workspace"), jobs.clean("name", fields["name"]),
                                          skip=jid)
-                jobs.update(ROOT, jid, **{k: "" if v is None and k == "stop" else v for k, v in fields.items()})
+                # The owner saved every word a run's prompt carries: they are the owner's words now.
+                jobs.update(ROOT, jid, text_outside=False if {"name", "message", "stop"} <= set(fields) else None,
+                            **{k: "" if v is None and k == "stop" else v for k, v in fields.items()})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         elif verb == "renew":  # on again, expiring Settings' loop days from now; it must still be able to run
@@ -4957,14 +4965,15 @@ class Handler(BaseHTTPRequestHandler):
         # every run in it. A guest's message or a thread invited people can see is outside content.
         # Saved files that came from outside content and the owner has not trusted yet count too
         # (core/provenance.py): a clean thread that reads them reads outside words.
-        # A job's notepad written on a run that held outside content counts too (jobs.notes_outside).
+        # A job's notepad or its own words written with outside content in count too (jobs.starts_outside).
         turn = taint.Turn(app_data=getattr(sess, "app_data", False),
                           outside=getattr(sess, "outside", False) or bool(person) or bool(shared)
                           or bool(provenance.pending(ROOT, ws))
-                          or bool(job and jobs.notes_outside(jobs.get(ROOT, job["id"]) or job)),
+                          or bool(job and jobs.starts_outside(jobs.get(ROOT, job["id"]) or job)),
                           who={"ws": ws, "chat": chat_id,
                                "person": (person or {}).get("id"), "job": (job or {}).get("id") or run_job_id or None})
-        if wf_ctx and wf_ctx.get("outside"):  # a plan drafted after outside content: its run carries it
+        # A plan drafted, or a workflow a job started, after outside content: the run carries it.
+        if wf_ctx and wf_ctx.get("outside"):
             turn.saw_outside()
         files_scan = provenance.scan(ROOT, ws)  # what this request changes is labeled if it is tainted
         st = _turn_setup(route, caps=_lead_caps)
@@ -5738,7 +5747,8 @@ class Handler(BaseHTTPRequestHandler):
                         msgs[i].setdefault("notices", []).append(note)
                         emit({"notice": note, "msg": i})
                     elif job and not _shared_room(ws, rooms.get_room(f"{ws}/general", team, ROOT)):
-                        live["start"] = {"name": wf.name, "brief": brief[:workflow_turns.BRIEF_MAX]}
+                        live["start"] = {"name": wf.name, "brief": brief[:workflow_turns.BRIEF_MAX],
+                                         "outside": bool(turn.outside)}
                         note = (f"Started /{wf.name} in #general in this loop's mode "
                                 f"({JOB_MODE_LABELS.get(job_mode, job_mode)}): it runs to its end on its own.")
                         msgs[i].setdefault("notices", []).append(note)
@@ -5798,7 +5808,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 receipts = _job_cards_for_turn(getattr(sess, "session_id", None), ws, room, bot_id,
                                                allowed=not job and not shared and not person,
-                                               notice=lambda t: _quiet(notice, t))
+                                               notice=lambda t: _quiet(notice, t), outside=turn.outside)
             except Exception:  # noqa: BLE001 - the turn is still saved
                 traceback.print_exc()
                 receipts = []

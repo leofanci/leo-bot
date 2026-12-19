@@ -1376,6 +1376,12 @@ class ServerDrivenRuns(_Turns):
             {"id": "acme/general", "kind": "channel"}, False, self.root)
         run = got[1]["run"]
         self.assertEqual((run["mode"], run["job"]), ("auto", "j1"))
+        self.assertFalse(got[1]["outside"])
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general"},
+            {**server.OWNER, "drive": {"mode": "auto", "job": "j1", "outside": True}}, "acme", team,
+            {"id": "acme/general", "kind": "channel"}, False, self.root)
+        self.assertTrue(got[1]["outside"])  # the job's run held outside content
         got = workflow_turns.prepare(
             {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general",
              "drive": {"mode": "auto"}}, server.OWNER, "acme", team,

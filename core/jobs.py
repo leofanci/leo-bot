@@ -17,7 +17,8 @@ at no cost) and `check` may instead be {"own": <source>, "id"}: a change in Leo 
 every run's prompt carries it), `stop` (its stop condition: a run that finds it met ends its reply
 with `LOOP DONE: <why>` and the job turns itself off, status `finished`) and `expires` (epoch:
 past it the runner turns the job off, status `expired`, until the owner renews it; None never
-expires, as for every job saved before loops had one).
+expires, as for every job saved before loops had one) and `text_outside` (a bot wrote this job's
+words in a conversation that held outside content: every run starts as outside content).
 
 Modes: `approval` (reads and drafts; every save waits for Approve), `auto` (creates and
 updates in Leo Bot by itself; deletes, memory and app writes still wait), `report` (reads
@@ -275,7 +276,7 @@ def clean(field, value):
 
 
 def create(root, *, ws, bot, skill, name, message, schedule, cap, mode="approval", check=None, now=None,
-           stop="", expires=None):
+           stop="", expires=None, text_outside=False):
     job = {"id": uuid.uuid4().hex[:8], "name": clean("name", name), "workspace": clean("workspace", ws),
            "bot": clean("bot", bot), "skill": clean("skill", skill), "message": clean("message", message),
            "schedule": clean("schedule", schedule), "cap": clean("cap", cap),
@@ -283,6 +284,8 @@ def create(root, *, ws, bot, skill, name, message, schedule, cap, mode="approval
            "created": time.time() if now is None else now, "last_run": None, "last_status": None,
            "last_chat": None, "stop": clean("stop", stop),
            "expires": float(expires) if expires is not None else None}
+    if text_outside:
+        job["text_outside"] = True
 
     def fn(data):
         if len(data["jobs"]) >= MAX_JOBS:
@@ -299,7 +302,9 @@ def _find(data, job_id):
     return job
 
 
-def update(root, job_id, **fields):
+def update(root, job_id, *, text_outside=None, **fields):
+    """Change a job's fields. `text_outside` True or False sets that mark (see starts_outside), None
+    leaves it: only the server passes it, never a proposal's fields (job_cards._UPDATABLE)."""
     unknown = set(fields) - _EDITABLE
     if unknown:
         raise ValueError(f"not editable: {', '.join(sorted(unknown))}")
@@ -311,6 +316,10 @@ def update(root, job_id, **fields):
         job.update(changes)
         if "notes" in changes and not changes["notes"]:
             job.pop("notes_outside", None)  # an empty notepad carries nothing
+        if text_outside:
+            job["text_outside"] = True
+        elif text_outside is not None:
+            job.pop("text_outside", None)
         return dict(job)
     return _change(root, fn)
 
@@ -404,6 +413,12 @@ def mark_notes_outside(root, job_id):
 def notes_outside(job):
     """Does this job's notepad count as outside content?"""
     return bool((job or {}).get("notes_outside") and str((job or {}).get("notes") or "").strip())
+
+
+def starts_outside(job):
+    """Does a run of this job start as outside content (dashboard/taint.py)? Its notepad, or its own
+    words, came from a conversation that held some."""
+    return bool((job or {}).get("text_outside")) or notes_outside(job)
 
 
 def set_check_seen(root, job_id, digest):

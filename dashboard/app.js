@@ -2785,7 +2785,8 @@ async function renderLoops(ws = _WS){
     return `<div class="post team-row job-row${j.enabled ? "" : " off"}" data-job="${esc(j.id)}">
       <div class="t"><b>${esc(j.name)}</b>
         <small class="team-meta">${esc(jobMetaText(j, wsById(j.workspace)?.name || j.workspace, now))} · 7 days: ${money(j.cost_7d || 0)}${j.last_chat ? ` · <a href="#" data-job-open>Open last run</a>` : ""}</small>
-        <small class="team-meta">Stops when: ${esc(j.stop || "not set")} · ${esc(exp)}${j.check ? ` · runs when ${esc(j.check.own ? ({ approvals: "cards waiting for you", list: `list ${j.check.id}` }[j.check.own] || j.check.own) : `${j.check.app} ${j.check.action}`)} change` : ""}</small></div>
+        <small class="team-meta">Stops when: ${esc(j.stop || "not set")} · ${esc(exp)}${j.check ? ` · runs when ${esc(j.check.own ? ({ approvals: "cards waiting for you", list: `list ${j.check.id}` }[j.check.own] || j.check.own) : `${j.check.app} ${j.check.action}`)} change` : ""}</small>${j.text_outside ? `
+        <small class="team-meta">Written by a bot that had read outside content, so every run is treated as outside content. To clear this, open Edit, check the text and Save.</small>` : ""}</div>
       <input data-job-cap type="number" min="0" step="0.5" inputmode="decimal" placeholder="No cap" value="${j.cap ? esc(String(j.cap)) : ""}" aria-label="Cap, dollars per 24 hours (empty: no cap)" title="Dollars per 24 hours; empty for no cap">
       <select data-job-mode aria-label="Mode">${Object.entries(JOB_MODES).map(([m, label]) => `<option value="${m}"${j.mode === m ? " selected" : ""}>${label}</option>`).join("")}</select>
       ${(j.expires && j.expires <= now) || (!j.enabled && j.last_status === "expired") ? `<button class="go" data-job-renew>Renew</button>`

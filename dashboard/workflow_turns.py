@@ -879,8 +879,10 @@ def prepare(body, viewer, ws, team, room, shared, root, general_shared=False):
             hint = SWITCH_ON if any("switched off" in b for b in bad) else ""
             return f"{title(wf)} cannot start here:\n" + "\n".join(f"- {b}" for b in bad) + hint
         drive = viewer.get("drive") or {}  # a run a scheduled job starts: the job's mode (never the browser's)
-        return _turn(body, workflows.new_run(wf, brief[:BRIEF_MAX], ws, (room or {}).get("id"),
-                                             mode=drive.get("mode"), job=drive.get("job")), wf)
+        body, ctx = _turn(body, workflows.new_run(wf, brief[:BRIEF_MAX], ws, (room or {}).get("id"),
+                                                  mode=drive.get("mode"), job=drive.get("job")), wf)
+        ctx["outside"] = bool(drive.get("outside"))  # the job's run held outside content: its brief may carry it
+        return body, ctx
     if tick:
         wf = workflows.of_run(live) if live else None
         if not wf:

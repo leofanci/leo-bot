@@ -28,9 +28,13 @@ click from the owner. Each piece is enforced in code at the moment a tool runs.
 - **Saved words keep their origin.** Files a tainted request writes (docs, memos, bot memory)
   are labeled (`core/provenance.py`). While a workspace holds a labeled file the owner has not
   trusted, every conversation there counts as holding outside content.
-- **Nothing in content raises autonomy.** Job modes, access levels, app grants and browser
-  levels change only by the owner's hand. There is no "emergency" or "urgent" mode that a
-  message could trigger.
+- **Nothing in content raises autonomy.** Access levels, app grants and browser levels change
+  only by the owner's hand. A bot sets a job's mode or cap only from the owner's private thread
+  while it holds no outside content. There is no "emergency" or "urgent" mode that a message
+  could trigger.
+- **Scheduled work keeps the mark.** A job set up or reworded after outside content starts every
+  run as outside content, never above the owner's default mode, until the owner saves its text in
+  Loops (`dashboard/job_cards.py`). A workflow that a job starts carries the mark of that run.
 - **New destinations wait.** "Sends without asking" and "Acts on its own" still hold a send for
   one click when the request read outside content and the send names an address, phone number,
   host, channel or recipient this workspace never used (`core/destinations.py`). A browser at
