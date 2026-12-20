@@ -13,9 +13,8 @@ def bot_page(ws, bot):
 
 def allow_app(ws, bot):
     """The account is connected; this bot may not use it in this project."""
-    return (_COPY + f'1. [Open my settings]({bot_page(ws, bot)}). 2. Under "Apps it may use here" press '
-            '"Let it use an account". 3. Pick the account and "Asks before sending", then Save. '
-            '4. Tell me "done" and I carry on.')
+    return (_COPY + f'1. [Open my settings]({bot_page(ws, bot)}). 2. Under "Apps it may use here" change '
+            'the account from "Off" to "Asks before sending". 3. Tell me "done" and I carry on.')
 
 
 def raise_app(ws, bot):

@@ -116,15 +116,17 @@ class Helpers(unittest.TestCase):
         self.assertIn("Gmail · home", out[5])
 
     def test_let_a_bot_use_an_account_offers_only_what_is_new(self):
-        acct, bot, none = _run(self.FNS, '[useAddHtml(d, {account:"ca_1"}), useAddHtml(d, {ws:"acme", bot:"cos"}),'
-                                         ' useAddHtml({...d, access:{acme:{cos:{ca_1:"read", ca_2:"read"}}}}, {ws:"acme", bot:"cos"})]', prelude=self.VIEW)
+        acct, full, off = _run(self.FNS, '[useAddHtml(d, {account:"ca_1"}), useAddHtml({...d, workspaces:[]}, {account:"ca_1"}),'
+                                         ' useRowHtml(d, {ws:"acme", bot:"cos", account:"ca_2", scope:"", a:{id:"ca_2", toolkit:"gmail"}}, "bot")]',
+                               prelude=self.VIEW + 'const settingsWorkspace = () => "acme";')
         self.assertIn('<option value="social"', acct)
         self.assertNotIn('<option value="cos"', acct)  # already uses it
         self.assertNotIn('value="demo"', acct)  # no bot to pick there
         self.assertIn('value="write" selected', acct)  # the safe level comes first
-        self.assertIn('<option value="ca_2"', bot)
-        self.assertNotIn('<option value="ca_1"', bot)
-        self.assertEqual(none, "")
+        self.assertEqual(full, "")
+        # On a bot's page an account it may not use is a line too, at Off: no level is picked.
+        self.assertIn('<option value="">Off</option>', off)
+        self.assertNotIn("selected", off)
 
 
 class Guards(unittest.TestCase):

@@ -705,7 +705,7 @@ def undo(card, root):
         for bot in sorted(created):
             if _bot_in_use(bot, root):
                 return (f"Cannot undo: @{bot} has memory or chat messages already. "
-                        "Delete it in Settings, Bots instead.")
+                        "Delete it in Settings, All bots instead.")
         skipped = []
         try:
             snap = _undo_snapshot(root, ops)

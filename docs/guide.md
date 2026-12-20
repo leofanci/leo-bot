@@ -86,18 +86,23 @@ You can change your team yourself, or ask @cos to propose the change in chat. No
 
 ### Settings
 
-Settings has four parts. Search at the top finds a setting by name; Enter opens the first result.
+One menu on the left holds every page. Search at its top finds a setting by name; Enter opens the first result. The arrow on top goes back to the page you came from, and from the first page to your chat.
 
 - **General** is how Leo Bot works for you: preferences, engines, browser, automation, spending and sharing.
-- **Projects** is one project at a time: its details, bots, people, folders, loops, engine and limits, and usage. Picking another project here does not switch your chat. HQ has no invited people, and its usage covers every project.
-- **Bots** is who each bot is and where it works.
 - **Apps** is your connected accounts and who may use them.
+- **All bots** is who each bot is, the same in every project.
+- **Projects** lists each project with its bots under it. A project's page has its bots, people, folders, loops, engine and limits, usage and details. Opening another project here does not switch your chat. HQ has no invited people, and its usage covers every project.
+- **New project** asks for a name, the bots to switch on and who may use each account. Folder, kind, status and short name are under More.
 
-### A bot: everywhere, and in one project
+### A bot: in one project, and everywhere
 
-- **Settings, Bots** lists every bot with the projects it is on in. Open one for *Where it works*: switch it on or off per project, or press Customize to open its page there. Below that is what holds everywhere: picture, name, what it does, extra instructions, skills, engine and file access.
-- **A bot's page in a project** says what it should do there: instructions, the accounts it may use, its browser, engine, file access and memory. Instructions for the project are added to the ones for every project. The first choice of each engine, model or file access list follows the wider setting and names it.
-- **New bot**: a name and what it does are enough. The @handle comes from the name, and the new bot changes files only when you tag it.
+The settings button on top of a bot's chat opens its page for that project.
+
+- The switch under its name says what you are editing: **Only in** this project, or **Every project**.
+- The lines below say what the bot can do there right now, in plain words.
+- **Only in** a project: what to do there (it saves itself while you type), a level for each connected account, and its browser. Engine, file access, memory, skills and usage are under More. These instructions are added to the ones for every project. The first choice of each engine, model or file access list follows the wider setting and names it.
+- **Every project**: where it works, picture, name, what it does, extra instructions, skills, engine and file access.
+- **Add a bot**, under each project: switch on one you have, or make a new one. A name and what it does are enough. The @handle comes from the name, and the new bot changes files only when you tag it.
 - A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
 - **Reset to the original** undoes your edits to a bot that came with Leo Bot. **Duplicate** copies any bot. **Delete** is on bots you made yourself.
 - **History** lists the applied changes per bot. Changes you asked a bot for, in chat, can be undone from here.
@@ -106,7 +111,7 @@ Settings has four parts. Search at the top finds a setting by name; Enter opens 
 
 A bot that lacks an app or its browser answers with the steps and a link to the right settings page.
 
-Connect an account once in **Settings, Apps**, with your own free Composio key. A new account can be used by nobody. On its card, *Let a bot use this* asks for a project, a bot and a level, so a mailbox can belong to one bot in one project:
+Connect an account once in **Settings, Apps**, with your own free Composio key. A new account can be used by nobody. Set its level on a bot's page, or from the account: on its card, *Let a bot use this* asks for a project, a bot and a level, so a mailbox can belong to one bot in one project:
 
 - **Only reads**: it can look, never send or change anything.
 - **Asks before sending**: every email, post or change waits for your click.
@@ -194,7 +199,7 @@ You do not need a workflow file for a request that needs several teammates. The 
 
 ## Loops
 
-A loop is a scheduled job: one bot, one skill and one message, run on a schedule. A bot sets one up from your private thread, and you see it with Undo. Manage every loop in Settings, Projects, Loops.
+A loop is a scheduled job: one bot, one skill and one message, run on a schedule. A bot sets one up from your private thread, and you see it with Undo. Manage them in Settings: open the project, then Loops.
 
 - A new loop starts in Report only: it reads and reports and saves nothing. Settings, General, Automation, *New loops start in* changes that default. You promote a loop to Approval or Auto yourself, on the Loops screen. A loop never raises its own mode or cap.
 - A bot that has read outside content (a web page, mail, app data) can still set up a loop, but not above your default mode, and it cannot raise a loop's mode or cap. Every run of that loop then counts as outside content, so in Auto it asks before it saves. To clear that, open Edit on the Loops screen, check the text and Save.

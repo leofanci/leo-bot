@@ -41,7 +41,7 @@ class SettingsScreen(unittest.TestCase):
         self.assertNotIn('data-view="settings"', APP_JS)
         self.assertIn(".ws-settings{margin-top:auto", APP_CSS)
 
-    def test_settings_has_four_parts(self):
+    def test_settings_pages(self):
         helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
         script = '''const _WS = 'hq', wsById = id => ['hq','demo'].includes(id);
         ''' + helpers + '''
@@ -57,8 +57,73 @@ class SettingsScreen(unittest.TestCase):
         self.assertEqual(pages[7]['section'], 'folders')
         self.assertEqual([p['group'] for p in pages[8:10]], ['general', 'general'])
         self.assertEqual(pages[10:], [None] * 8)  # accounts and permissions live on Apps alone
-        top = APP_JS.split('function settingsTop(){', 1)[1].split('\n}\n', 1)[0]
-        self.assertIn('[["general", "General"], ["projects", "Projects"], ["bots", "Bots"], ["apps", "Apps"]]', top)
+
+    def tree(self, hash_, here="demo"):
+        """The menu as [(address, current, text)], with demo's bots known."""
+        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('const loadSettingsTeams =')]
+        html = APP_JS[APP_JS.index('function settingsTreeHtml('):APP_JS.index('function paintSettingsNav(')]
+        script = f'''let _WS = {json.dumps(here)}; const esc = String, icon = () => '', botAvatar = () => '', botById = () => null;
+        const _WORKSPACES = [{{id:'hq',name:'HQ'}},{{id:'demo',name:'Demo'}}], wsById = id => _WORKSPACES.find(w => w.id === id);
+        ''' + helpers + html + f'''
+        _TEAMS = [{{ws:'hq',bots:[{{id:'cos',name:'Chief of Staff'}}]}},{{ws:'demo',bots:[{{id:'cmo',name:'CMO'}}]}}];
+        const page = settingsPage({json.dumps(hash_)});
+        console.log(JSON.stringify([settingsTreeHtml(page), settingsCrumbs(page).map(c => c[0])]));'''
+        html, crumbs = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        links = re.findall(r'<a href="([^"]+)"[^>]*?( aria-current="page")?>.*?<span class="rail-name">([^<]*)</span>', html)
+        return [(h, bool(c), t) for h, c, t in links], crumbs
+
+    def test_one_menu_holds_every_page_and_marks_the_open_one(self):
+        links, crumbs = self.tree("projects/demo/team/cmo")
+        self.assertEqual([t for _, _, t in links], ["Preferences", "Engines", "Browser", "Automation", "Spending", "Sharing",
+                                                    "Apps", "All bots", "HQ", "Demo", "CMO", "Add a bot", "New project"])
+        self.assertEqual([t for _, on, t in links if on], ["CMO"])
+        self.assertEqual(crumbs, ["Settings", "Demo", "CMO"])
+        for page, current in (("engines", "Engines"), ("apps", "Apps"), ("bots/cmo", "All bots"), ("projects/demo/people", "Demo"),
+                              ("projects/demo/add", "Add a bot"), ("new-project", "New project")):
+            self.assertEqual([t for _, on, t in self.tree(page)[0] if on], [current], page)
+
+    def test_back_goes_through_the_pages_opened_then_to_the_chat(self):
+        back = APP_JS[APP_JS.index('const SETTINGS_TRAIL ='):APP_JS.index('let _TEAMS =')]
+        script = back + '''
+        const went = []; const navigate = h => { went.push(h); trackSettings(h); }, closeSettings = () => went.push('chat');
+        ['a', 'b', 'b', 'c'].forEach(trackSettings);
+        settingsBack(); settingsBack(); settingsBack();
+        console.log(JSON.stringify(went));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)), ['b', 'a', 'chat'])
+        nav = APP_JS.split('function renderCanvasNav(){', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('data-cn-back title="Back" aria-label="Back"', nav)
+        self.assertIn('addEventListener("click", settingsBack)', nav)
+
+    def test_what_a_bot_can_do_is_said_in_words(self):
+        fns = APP_JS[APP_JS.index('const APP_LEVELS ='):APP_JS.index('const APP_LEVEL_HELP =')] \
+            + APP_JS[APP_JS.index('const listWords ='):APP_JS.index('function levelOptions(')]
+        script = fns + '''
+        const u = (scope, n) => ({scope, n}), name = x => x.n;
+        console.log(JSON.stringify([
+          botCan([u('write','Gmail'), u('write','Slack'), u('read','Drive')], {level:'off'}, name),
+          botCan([u('act','Gmail')], {level:'write'}, name), botCan([], null, name), botCan(null, null, name)]));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)), [
+            ["Reads Drive", "Uses Gmail and Slack, asks before sending", "Cannot open web pages"],
+            ["Uses Gmail, sends on its own", "Works on websites, asks before sending"],
+            ["Cannot use any account"], []])   # not known is never said to be "cannot"
+
+    def test_instructions_save_themselves(self):
+        wire = APP_JS.split('box.querySelectorAll("[data-instr-auto]").forEach(', 1)[1].split('\n  });\n}', 1)[0]
+        script = '''const instructionDrafts = new Map(), sent = []; let fail = true, pending;
+        const setTimeout = f => { pending = f; return 1; }, clearTimeout = () => { pending = null; }, saved = () => {};
+        const note = {textContent:''}, area = {dataset:{instr:'demo/cmo'}, isConnected:true, value:'', parentElement:{querySelector:()=>note}};
+        const draftInstr = (a, typed) => { if (typed) instructionDrafts.set('demo/cmo', a.value); };
+        const saveInstr = async a => { if (fail) throw Error('offline.'); sent.push(a.value); instructionDrafts.delete('demo/cmo'); };
+        (''' + wire + '''
+        })(area);
+        (async () => {
+          area.value = 'one'; area.oninput(); await pending(); const first = note.textContent, kept = instructionDrafts.get('demo/cmo');
+          fail = false; area.value = 'two'; area.oninput(); await pending();
+          await area.onchange();
+          console.log(JSON.stringify([first, kept, sent, note.textContent]));
+        })();'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         ['Not saved: offline. Type again to retry.', 'one', ['two'], 'Saved ✓'])
 
     def test_shared_profile_keeps_the_selected_project_separate_from_chat(self):
         helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
@@ -69,16 +134,6 @@ class SettingsScreen(unittest.TestCase):
         console.log(JSON.stringify([settingsWorkspace(), settingsPage('projects').ws, _WS]));'''
         self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
                          ['demo', 'demo', 'hq'])
-
-    def test_project_switch_keeps_bot_but_does_not_activate_it(self):
-        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
-        script = '''const _WS = 'hq', wsById = id => ['hq','demo','acme'].includes(id);
-        ''' + helpers + '''
-        console.log(JSON.stringify(['projects/demo/team/cos','bots/cos','projects/demo/people',
-          'projects/demo/folders'].map(t => settingsProjectLink(settingsPage(t), t.endsWith('people') ? 'hq' : 'acme'))));'''
-        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)), [
-            '#/settings/projects/acme/team/cos', '#/settings/projects/acme/team/cos',
-            '#/settings/projects/hq/overview', '#/settings/projects/acme/folders'])
 
     def test_choices_inherit_by_scope_and_do_not_share_text(self):
         setup = APP_JS[APP_JS.index('const ACCESS_LEVELS ='):APP_JS.index('function wireBotSetup(')]
@@ -107,7 +162,7 @@ class SettingsScreen(unittest.TestCase):
     def test_old_links_still_land(self):
         routes = APP_JS[APP_JS.index('const ROUTES = ['):APP_JS.index('// What an invited person may open')]
         script = '''const isPerson = () => false, _WS = 'demo', STATE = {}, projectSettings = (w,s) => `#/settings/projects/${w}/${s}`;
-        const setState = () => {}, renderSettings = () => {}; let gone; const location = {replace: h => { gone = h; }};
+        const setState = () => {}, renderSettings = () => {}, trackSettings = () => {}; let gone; const location = {replace: h => { gone = h; }};
         ''' + routes + '''
         const land = path => { gone = null; for (const [re, fn] of ROUTES) { const m = path.match(re); if (m) { fn(m.slice(1)); break; } } return gone; };
         console.log(JSON.stringify(['/engines','/integrations','/settings/integrations','/settings/defaults',
@@ -118,7 +173,7 @@ class SettingsScreen(unittest.TestCase):
 
     def test_settings_is_not_inside_a_workspace(self):
         crumbs = APP_JS.split("function canvasCrumbs(){", 1)[1].split("\n}", 1)[0]
-        self.assertIn('if (/^\\/settings\\b/.test(path)) return [];', crumbs)
+        self.assertIn('return settingsCrumbs(', crumbs)
         self.assertIn('classList.toggle("settings-open"', APP_JS.split("function parseRoute(hash){", 1)[1].split("\n}", 1)[0])
         self.assertIn(".app.settings-open #rail", APP_CSS)
 
@@ -263,7 +318,7 @@ class SettingsScreen(unittest.TestCase):
                 "password": "browser", "proxy": "browser", "gmail": "apps", "composio": "apps", "permission": "apps",
                 "email": "apps", "delete project": "projects/hq/overview", "duplicate": "bots", "server": "access",
                 "data folder": "access", "update": "access", "turn off bot": "bots", "switch off bot": "bots",
-                "loops expire": "automation", "integrations": "apps", "terminal": "engines"}
+                "loops expire": "automation", "new bot": "projects/hq/add", "create project": "new-project", "integrations": "apps", "terminal": "engines"}
         script = '''const _WS = 'hq', _WORKSPACES = [{id:'hq',name:'HQ'}], wsById = id => _WORKSPACES.find(w => w.id === id);
         const _BOTS = [{id:'cmo', name:'Head of Marketing', handle:'cmo'}];
         ''' + helpers + find + '''
