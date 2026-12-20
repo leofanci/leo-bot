@@ -8,6 +8,10 @@ are then, writes it, and returns the Undo the thread's receipt offers (core/appr
 
 A proposal is {"op": "create" | "update" | "delete", "job_id", "fields"}. Every field is
 untrusted text a bot wrote; the receipt shows exactly what was saved.
+
+In a conversation that holds outside content (dashboard/taint.py) a page or a mail may have
+written the proposal: it never raises a job's mode or loosens its cap, and the job's words
+keep the mark, so each of its runs starts as outside content too (jobs.starts_outside).
 """
 import time
 
@@ -16,6 +20,12 @@ from core import bots, general, jobs, loop_templates, own_checks
 OPS = ("create", "update", "delete")
 _CREATE_NEEDS = ("bot", "skill", "name", "message", "schedule", "stop")
 _UPDATABLE = ("name", "message", "schedule", "cap", "skill", "mode", "check", "stop")
+_WORDS = ("name", "message", "stop")  # the fields whose text a run's prompt carries
+_REACH = {"report": 0, "approval": 1, "auto": 2}  # how much a mode does without the owner
+RAISE_OFF = ("this conversation read outside content (mail, pages, app data), so a bot cannot raise a loop's "
+             "mode or cap from it: change it in Loops")
+MODE_HELD = ("Job saved as {mode}: this conversation read outside content, so a bot cannot pick a higher mode. "
+             "Change it in Loops.")
 _LABELS = {"name": "Name", "message": "Message", "schedule": "Schedule", "cap": "Cap",
            "skill": "Skill", "mode": "Mode", "check": "Runs when", "stop": "Stops when"}
 MODE_TEXT = {"approval": "Approval: saves wait for your click",
@@ -172,8 +182,31 @@ def proposal(root, *, thread_ws, op, job_id=None, fields=None, projects=()):
             "preview": {"title": f"Change job: {name}", "fields": rows}}
 
 
-def apply(root, rec, projects):
-    """Write what a proposal or approved card holds, after checking it again.
+def hold_autonomy(root, p):
+    """A checked proposal from a conversation that held outside content: (the proposal to apply, a
+    notice or None). A new job never starts above the owner's default mode; a change that raises
+    the mode or loosens the cap is refused (ValueError)."""
+    f = p["fields"]
+    if p["op"] == "create":
+        top = jobs.clean("mode", general.view()["loop_mode"])
+        if _REACH[f["mode"]] <= _REACH[top]:
+            return p, None
+        rows = [[k, MODE_TEXT[top] if k == _LABELS["mode"] else v] for k, v in p["preview"]["fields"]]
+        return ({**p, "fields": {**f, "mode": top}, "preview": {**p["preview"], "fields": rows}},
+                MODE_HELD.format(mode=MODE_TEXT[top].split(":")[0]))
+    if p["op"] == "update":
+        job = jobs.get(root, p["job_id"]) or {}
+        old = job.get("cap")
+        if "mode" in f and _REACH[f["mode"]] > _REACH[jobs.mode_of(job)]:
+            raise ValueError(RAISE_OFF)
+        if "cap" in f and old and (not f["cap"] or f["cap"] > old):
+            raise ValueError(RAISE_OFF)
+    return p, None
+
+
+def apply(root, rec, projects, outside=False):
+    """Write what a proposal or approved card holds, after checking it again. `outside`: its
+    conversation held outside content, so the job's words are marked.
     (result line, undo, job id); ValueError when it may no longer be saved."""
     stored = rec.get("job") or {}
     p = proposal(root, thread_ws=rec.get("ws") or bots.HQ, op=stored.get("op"),
@@ -182,19 +215,24 @@ def apply(root, rec, projects):
     if p["op"] == "create":
         job = jobs.create(root, ws=f["workspace"], bot=f["bot"], skill=f["skill"], name=f["name"],
                           message=f["message"], schedule=f["schedule"], cap=f["cap"], mode=f["mode"],
-                          check=f.get("check"), stop=f["stop"], expires=f.get("expires"))
+                          check=f.get("check"), stop=f["stop"], expires=f.get("expires"),
+                          text_outside=outside)
         return (f"Job created: {job['name']}, next run {_when(jobs.next_due(job))}.",
                 {"op": "delete", "job_id": job["id"]}, job["id"])
     before = jobs.get(root, p["job_id"])
     if before is None:
         raise ValueError(f"no job {p['job_id']}")
     if p["op"] == "update":
+        marks = outside and any(k in f for k in _WORDS)
         try:
-            job = jobs.update(root, p["job_id"], **f)
+            job = jobs.update(root, p["job_id"], text_outside=True if marks else None, **f)
         except LookupError as e:
             raise ValueError(str(e)) from None
         old = {k: (before.get(k) if k != "mode" else jobs.mode_of(before)) for k in f}
-        return f"Job changed: {job['name']}.", {"op": "update", "job_id": job["id"], "fields": old}, job["id"]
+        back = {"op": "update", "job_id": job["id"], "fields": old}
+        if marks and not before.get("text_outside"):  # the words that carried no mark (see undo)
+            back["clean"] = {k: before.get(k) for k in _WORDS}
+        return f"Job changed: {job['name']}.", back, job["id"]
     if not jobs.delete(root, p["job_id"]):
         raise ValueError(f"no job {p['job_id']}")
     return (p["summary"].replace("Delete job", "Job deleted") + ".",
@@ -212,6 +250,9 @@ def undo(root, u):
     if op == "update":
         try:
             job = jobs.update(root, u.get("job_id"), **(u.get("fields") or {}))
+            clean = u.get("clean")  # the mark goes only when every word is back to what it was before it
+            if clean and all((job.get(k) or "") == (clean.get(k) or "") for k in _WORDS):
+                jobs.update(root, job["id"], text_outside=False)
         except LookupError:
             raise ValueError("that job is gone") from None
         return f"Undone: job {job['name']} is back as it was."

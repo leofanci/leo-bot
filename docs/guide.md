@@ -182,6 +182,7 @@ You do not need a workflow file for a request that needs several teammates. The 
 A loop is a scheduled job: one bot, one skill and one message, run on a schedule. A bot sets one up from your private thread, and you see it with Undo. Manage every loop in Team, *Manage loops*.
 
 - A new loop starts in Report only: it reads and reports and saves nothing. Settings, General, *New loops start in* changes that default. You promote a loop to Approval or Auto yourself, on the Loops screen. A loop never raises its own mode or cap.
+- A bot that has read outside content (a web page, mail, app data) can still set up a loop, but not above your default mode, and it cannot raise a loop's mode or cap. Every run of that loop then counts as outside content, so in Auto it asks before it saves. To clear that, open Edit on the Loops screen, check the text and Save.
 - Every new loop has a stop condition. When a run finds that it holds, the bot ends its reply with `LOOP DONE: <why>` and the loop turns itself off.
 - A loop expires after 30 days (Settings, General, *Loops expire after*; 0 means it never expires). An expired loop pauses until you click Renew. Renewing never runs the slots it missed: it runs once at the next check.
 - A loop can wake only when something changed. It can watch a connected app (as before), or Leo Bot's own data: the workspace's waiting cards, one list, its memos or its experiments. The check runs as code before the model, so a quiet run costs nothing.

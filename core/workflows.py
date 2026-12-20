@@ -309,16 +309,17 @@ def _path(root, chat):
     return _inside(Path(root) / "team" / "workflow_runs", f"{chat}.json")
 
 
-def new_run(wf, brief, ws, room, mode=None, job=None):
+def new_run(wf, brief, ws, room, mode=None, job=None, outside=False):
     """A run record. `mode` and `job`: a run a scheduled job started (one of MODES, the job's id); an
-    owner's run has neither."""
+    owner's run has neither. `outside`: its brief or steps were written with outside content in: every
+    turn of the run starts with that mark, even when its thread was never saved (a restart)."""
     now = time.time()
     plan = {"plan": True, "title": wf.name, "steps": list(wf.lines)} if wf.plan else {}
     return {**plan, "name": wf.name, "chat": None, "ws": ws, "room": room, "brief": brief, "step": 0,
             "phase": "stage", "card_phase": "", "consulted": 0, "retried": False, "notes": "", "status": "running",
             "why": "", "cost": 0.0, "started": now, "updated": now,
             "team": [], "round": 0, "panel": [], "debated": 0, "objections": [], "open": "", "asked": "",
-            "ask_phase": "",
+            "ask_phase": "", "outside": bool(outside),
             "mode": mode if mode in MODES else "", "job": str(job or "") if mode in MODES else ""}
 
 
