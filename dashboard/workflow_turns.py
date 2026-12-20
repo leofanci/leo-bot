@@ -17,7 +17,7 @@ from core import approvals, rooms, skill_loads, workflows
 PRIVATE_ONLY = "Workflows run in your own private threads."
 NO_DM = "Start a workflow in a channel, not a direct message: its steps go to several bots."
 ANSWER_CARD = "Approve or reject the card first."
-CAPPED = ("This run reached its cost cap (Settings, General, workflow cost). "
+CAPPED = ("This run reached its cost cap (Settings, General, Automation). "
           "Raise the cap, then Continue.")
 SWITCH_ON = "\nSwitch them on in this workspace's Team, then start again."
 NO_PLAN = "No plan to start here."

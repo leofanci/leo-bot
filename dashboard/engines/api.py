@@ -50,9 +50,9 @@ def set_backends(**kw):
 
 def friendly_status(status, name):
     if status in (401, 403):
-        return f"{name} refused the API key. Check it in Settings, Engines."
+        return f"{name} refused the API key. Check it in Settings, General, Engines."
     if status == 404:
-        return f"{name} does not know this model. Check the model names in Settings, Engines."
+        return f"{name} does not know this model. Check the model names in Settings, General, Engines."
     if status == 429:
         return f"{name} is rate limiting this key. Try again in a minute."
     if status == 402:
@@ -343,7 +343,7 @@ class ApiEngine(Engine):
         session._proc = cancel
         model = self.resolve_model(model)
         if not model:
-            yield ("error", f"{self.label} has no model set. Add one in Settings, Engines.")
+            yield ("error", f"{self.label} has no model set. Add one in Settings, General, Engines.")
             return
         if getattr(policy, "shell", False) and getattr(policy, "level", "") == "approve":
             request = text.rsplit("## Request\n", 1)[-1][-REVIEW_REQUEST_CHARS:]

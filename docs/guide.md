@@ -86,18 +86,31 @@ You can change your team yourself, or ask @cos to propose the change in chat. No
 
 ### Settings
 
-- **General** contains preferences, engines, message and terminal defaults, app connections, browser setup, automation, spending caps and access. Search for a setting by name.
-- **Projects** opens the current workspace. Selecting another project here does not switch your chat. Use Overview for project details, People for invitations, Folders for linked folders and Integrations to choose connected accounts. HQ has no invited people, and its usage covers every project.
-- **Projects > Team** switches bots on and off. Select an active bot for its engine, model, permissions, additional instructions, apps, browser and memory here. Choose the first engine, model or access option to inherit again. Project instructions are added after shared instructions.
-- **Bots** lists every bot, including those switched off in the current project. Open a bot to edit its shared profile and defaults or follow a link to an assigned project.
+Settings has four parts. Search at the top finds a setting by name; Enter opens the first result.
 
-### In Settings > Bots
+- **General** is how Leo Bot works for you: preferences, engines, browser, automation, spending and sharing.
+- **Projects** is one project at a time: its details, bots, people, folders, loops, engine and limits, and usage. Picking another project here does not switch your chat. HQ has no invited people, and its usage covers every project.
+- **Bots** is who each bot is and where it works.
+- **Apps** is your connected accounts and who may use them.
 
-- **New bot**: a name and role text are enough. The rest has defaults, and the new bot starts at the Ask access level.
-- Select a bot to edit its identity (name, icon, title line), its role text, who it reports to and its skills. A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
-- A shipped bot you edited shows "Edited". **Reset to shipped** brings back the original.
-- **Duplicate** and **Delete** are on bots you made yourself.
+### A bot: everywhere, and in one project
+
+- **Settings, Bots** lists every bot with the projects it is on in. Open one for *Where it works*: switch it on or off per project, or press Customize to open its page there. Below that is what holds everywhere: picture, name, what it does, extra instructions, skills, engine and file access.
+- **A bot's page in a project** says what it should do there: instructions, the accounts it may use, its browser, engine, file access and memory. Instructions for the project are added to the ones for every project. The first choice of each engine, model or file access list follows the wider setting and names it.
+- **New bot**: a name and what it does are enough. The @handle comes from the name, and the new bot changes files only when you tag it.
+- A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
+- **Reset to the original** undoes your edits to a bot that came with Leo Bot. **Duplicate** copies any bot. **Delete** is on bots you made yourself.
 - **History** lists the applied changes per bot. Changes you asked a bot for, in chat, can be undone from here.
+
+### Apps: accounts and permissions
+
+Connect an account once in **Settings, Apps**, with your own free Composio key. A new account can be used by nobody. On its card, *Let a bot use this* asks for a project, a bot and a level, so a mailbox can belong to one bot in one project:
+
+- **Only reads**: it can look, never send or change anything.
+- **Asks before sending**: every email, post or change waits for your click.
+- **Sends on its own**: it goes out at once and shows in Approvals. Deletes, payments, ads, databases, code, sharing and paid lookups always ask.
+
+Each account has its own level, also when one bot uses two accounts of the same app.
 
 ### Changes proposed in chat
 
@@ -107,7 +120,7 @@ Ask @cos in your own private thread, for example "add a data analyst bot that re
 - Each change shows a before and after line. A new bot shows its full role text. Access raises and skill moves are marked.
 - **Approve** applies every change together. If a bot was deleted since the draft, or a check now fails (access above the proposer's level, an engine or skill no longer valid), nothing is applied and the card says so. A plain field someone else changed in between is not checked for and gets overwritten. The card works once, then shows "Applied" with **Undo**.
 - **Reject** takes an optional note. It goes to the bot as your next message.
-- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete in Settings > Bots. A new channel with messages stays, and the rest is undone.
+- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete in Settings, Bots. A new channel with messages stays, and the rest is undone.
 - A block that fails its checks shows "The team change did not hold up" with the reason, and no card.
 - Models are the tiers Auto, Fast and Strong. A card never names a raw model id.
 
@@ -135,8 +148,8 @@ In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` l
 - A bot can pass work only to an active bot in the same room.
 - When two bots keep handing the work back and forth (four turns in a row), the chain pauses and asks you what to do next.
 - A bot that asks for your approval ends the chain there: approve or reject, and the thread continues with that bot.
-- Settings > General > Automation, *Bots passing work on*: hops per message and a cost cap per message. Both default to 0, which means no limit. Daily spending caps and Stop still apply.
-- A workspace can set its own limits in Settings > Projects > Defaults, *Bot chains here*. An empty field uses the Settings value.
+- Settings, General, Automation, *Bots passing work on*: hops per message and a cost cap per message. Both default to 0, which means no limit. Daily spending caps and Stop still apply.
+- A project can set its own limits in its *Engine and limits*. An empty field uses the value above.
 - A scheduled job may pass work along a chain too. Every hop runs in the job's mode, and its spend counts against the job's cap.
 
 ## Workflows
@@ -148,7 +161,7 @@ A workflow is a fixed sequence of skills, each run by a named bot. Start one in 
 - A step can name up to 3 teammates under `consult:`. The step's bot writes a draft, each teammate advises on it in turn, then the bot revises it before the checker sees it. Advice and checks are read-only: they save nothing and raise no card. A weak check retries only the revision.
 - A workflow you start never saves on its own. A step either writes its output in the thread, or proposes the save with an approval card. Approve and the run goes on; reject and it waits. A step with a checker writes its output and its proposal in one turn: the card shows only once the check passes, so no extra turn runs to propose it. Only a run an Auto loop started saves its steps by itself.
 - The run pauses on a card, a step still weak after its retry, a failed turn, Stop, the cost cap, a restart of Leo Bot, or 30 minutes with no step. Closing the tab never pauses it. The bar above the message box shows the step and why it waits. Continue picks it up; Stop workflow ends it.
-- Settings, General, *Cost per workflow run*: dollars one run may spend over all its steps. 0 means no cap.
+- Settings, General, Automation, *Cost per workflow run*: dollars one run may spend over all its steps. 0 means no cap.
 - In a run, every turn of a bot on Auto uses the strong model, a step with no skill tag too; checks stay on the fast one. A bot set to Always fast or Always strong keeps that model.
 - On Claude Code, every turn keeps the model's prompt cache for 5 minutes instead of an hour. A 5-minute cache costs less to write, and most replies come within 5 minutes; a later reply writes the thread to the cache again.
 - Workflows run only in your own private threads, one run per thread. A thread invited people can see or an invited person's message never starts one. A loop can (see Loops).
@@ -179,12 +192,12 @@ You do not need a workflow file for a request that needs several teammates. The 
 
 ## Loops
 
-A loop is a scheduled job: one bot, one skill and one message, run on a schedule. A bot sets one up from your private thread, and you see it with Undo. Manage every loop in Team, *Manage loops*.
+A loop is a scheduled job: one bot, one skill and one message, run on a schedule. A bot sets one up from your private thread, and you see it with Undo. Manage every loop in Settings, Projects, Loops.
 
-- A new loop starts in Report only: it reads and reports and saves nothing. Settings, General, *New loops start in* changes that default. You promote a loop to Approval or Auto yourself, on the Loops screen. A loop never raises its own mode or cap.
+- A new loop starts in Report only: it reads and reports and saves nothing. Settings, General, Automation, *New loops start in* changes that default. You promote a loop to Approval or Auto yourself, on the Loops screen. A loop never raises its own mode or cap.
 - A bot that has read outside content (a web page, mail, app data) can still set up a loop, but not above your default mode, and it cannot raise a loop's mode or cap. Every run of that loop then counts as outside content, so in Auto it asks before it saves. To clear that, open Edit on the Loops screen, check the text and Save.
 - Every new loop has a stop condition. When a run finds that it holds, the bot ends its reply with `LOOP DONE: <why>` and the loop turns itself off.
-- A loop expires after 30 days (Settings, General, *Loops expire after*; 0 means it never expires). An expired loop pauses until you click Renew. Renewing never runs the slots it missed: it runs once at the next check.
+- A loop expires after 30 days (Settings, General, Automation, *Loops expire after*; 0 means it never expires). An expired loop pauses until you click Renew. Renewing never runs the slots it missed: it runs once at the next check.
 - A loop can wake only when something changed. It can watch a connected app (as before), or Leo Bot's own data: the workspace's waiting cards, one list, its memos or its experiments. The check runs as code before the model, so a quiet run costs nothing.
 - A loop can start a saved workflow by ending its reply with `START: /<workflow> <brief>`. The run starts at once in a new thread of the workspace's #general and runs to its end on its own, in the loop's mode: in Auto each step saves its own work with no card (deletes, whole-document replaces and memory still wait for you), in Approval each save waits on its card, in Report only nothing is saved. The loop's cap and the workflow cost cap both hold. Where #general is shared with invited people, the line only offers a *Start* button.
 - Before proposing a loop, a bot loads the *loop-design* skill: it picks the loop type and cadence, writes down the stop condition and what the notepad keeps, and shows you the design first. Each item a loop works on gets at most 3 tries; after that the loop stops and lists it for you.
@@ -196,9 +209,9 @@ A loop is a scheduled job: one bot, one skill and one message, run on a schedule
 
 @sales can run outreach from end to end: `/outreach <who you sell to>` builds a sourced prospect list, drafts one first message per row, then plans every message as its own send. The *reply-watch* loop sorts the replies as they come in.
 
-- Nothing goes out without your click. In a workflow step or a scheduled run every send waits as its own card, even when the bot's app is set to "Sends without asking" or its browser to "Acts on its own". Approving the workflow's plan approves no send. In your own chat those settings apply as you chose them.
-- Each connected account has a daily send limit: 50 unless you set 1 to 500 in Apps, *Sends per day*. It counts every bot and workspace using that account for 24 hours. Over the limit, a bot's own send is refused and an Approve click leaves the card waiting.
-- Browser sends are paced per site: LinkedIn 120 seconds apart, Instagram 180, other sites 30 (Settings, Browser, *Seconds between sends*). A send due within two minutes waits; a later one is refused with the time it can go.
+- Nothing goes out without your click. In a workflow step or a scheduled run every send waits as its own card, even when the bot's app or browser is set to "Sends on its own". Approving the workflow's plan approves no send. In your own chat those settings apply as you chose them.
+- Each connected account has a daily send limit: 50 unless you set 1 to 500 in Settings, Apps, *Sends per day*. It counts every bot and workspace using that account for 24 hours. Over the limit, a bot's own send is refused and an Approve click leaves the card waiting.
+- Browser sends are paced per site: LinkedIn 120 seconds apart, Instagram 180, other sites 30 (Settings, General, Browser, *Seconds between sends*). A send due within two minutes waits; a later one is refused with the time it can go.
 - A reply that asks to stop is marked do-not-contact and gets no answer.
 - Results have no metric source. *reply-triage* ends with a tally line (sent, replied, interested, opt-outs) that you save as an evidence entry (`add-evidence`).
 

@@ -109,7 +109,7 @@ RESTORES = frozenset("agent_browser_" + n for n in ("back", "forward", "reload",
 MAX_PLAN = 20
 MAX_TEXT = 10000
 MODE_LABELS = {"bot": "the bot browser", "my_chrome": "the owner's Chrome"}
-LEVEL_LABELS = {"write": "Read + write", "act": "Acts on its own"}
+LEVEL_LABELS = {"write": "Asks before sending", "act": "Sends on its own"}
 
 SITE_MODE = "{site} is set to open only in {mode_label}. This bot uses {other_label}, so it did not open it."
 NO_PLAN = ("This would send what you typed, and no approved send plan matches it. Call leobot_plan_sends with "
@@ -126,14 +126,14 @@ TOO_SOON = ("{site} takes one send every {gap} seconds. The next one can go at {
             "Send it then, or in a later run.")
 MOVED_WHILE_WAITING = "The page changed while this send waited for its turn. Nothing was sent. Open it again."
 CAPPED = ("{site} reached today's limit of {daily} sends. Nothing was sent. Try again tomorrow or ask the owner "
-          "to raise the limit in Settings, Browser.")
+          "to raise the limit in Settings, General, Browser.")
 REPORT_ONLY = "This scheduled job only reports, so it does not send. Nothing was sent."
 HELD_PLAN = "{n} sends wait for one approval (Approve all in Approvals). None has gone out. Tell the user."
 REFUSED = '"{name}" is not available to this bot. This call was not performed.'
-OFF = ("Browsing is off for this bot. Ask the owner to turn it on in Settings, Browser, then stop. "
+OFF = ("Browsing is off for this bot. Ask the owner to turn it on in Settings, General, Browser, then stop. "
        "This call was not performed.")
 READ_LEVEL = ('"{name}" changes the page, and this bot may only read in the browser. Ask the owner to allow more '
-              'in Settings, Browser, then stop. This call was not performed.')
+              'in Settings, General, Browser, then stop. This call was not performed.')
 BAD_URL = "This address could not be read safely, so it was not opened. Use the full https address of the page."
 NO_PAGE = "The address of this page is unknown, so no send could be checked. Nothing was sent."
 BAD_PLAN = ('leobot_plan_sends takes "sends": a list of up to {max} items, each {{"url", "text"}}: the full https '
@@ -710,10 +710,10 @@ def _send(rid, name, arguments, sid, ctx, upstream, bkey, tt, typed, url, settin
     if refusal:
         return _text(rid, refusal), sid
     daily = (browser.sites(root).get(site) or {}).get("daily") if site else None
-    # A job run or a workflow step sends only approved plan items, even at "Acts on its own".
+    # A job run or a workflow step sends only approved plan items, even at "Sends on its own".
     planned = setting["level"] == "write" or bool(ctx.get("hold_sends"))
-    # Acts on its own sends without a plan only where the owner said it may: a site listed in
-    # Settings, Browser, or one an approved plan already sent to (core/destinations.py). A page can
+    # Sends on its own sends without a plan only where the owner said it may: a site listed in
+    # Settings, General, Browser, or one an approved plan already sent to (core/destinations.py). A page can
     # steer the bot anywhere, so a new site waits for one approved plan.
     new_site = not planned and not site and bool(destinations.unknown(ctx["ws"], destinations.site(url), root))
     gap = browser.gap_of(site, root)

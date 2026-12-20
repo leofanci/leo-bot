@@ -1,4 +1,4 @@
-"""Bot browser over HTTP: approving held sends, Settings, Browser, Team levels, first logins."""
+"""Bot browser over HTTP: approving held sends, Settings, General, Browser, Team levels, first logins."""
 import io
 import json
 import os
@@ -638,13 +638,13 @@ def _run(names, expr):
 
 class Screens(unittest.TestCase):
     def test_labels(self):
-        self.assertEqual(_run(["browserLevelLabel"], '["off","read","write","act",undefined].map(browserLevelLabel)'),
-                         ["Off", "Reads only", "Read + write", "Acts on its own", "Off"])
+        self.assertEqual(_run(["levelLabel"], '["off","read","write","act",undefined].map(levelLabel)'),
+                         ["Off", "Only reads", "Asks before sending", "Sends on its own", "Off"])
         self.assertEqual(_run(["browserModeLabel"], '["bot","my_chrome"].map(browserModeLabel)'),
                          ["Bot browser", "My Chrome"])
-        html = _run(["browserLevelLabel", "browserOptionsHtml"],
-                    'browserOptionsHtml(["off","read","write","act"], browserLevelLabel, "write")')
-        self.assertIn('<option value="write" selected>Read + write</option>', html)
+        html = _run(["levelLabel", "browserOptionsHtml"],
+                    'browserOptionsHtml(["off","read","write","act"], levelLabel, "write")')
+        self.assertIn('<option value="write" selected>Asks before sending</option>', html)
         self.assertEqual(html.count("selected"), 1)
 
     def test_site_row_and_chrome_check(self):

@@ -38,20 +38,20 @@ NEW_DESTINATION = ("Held, not run: {title} names {where}, which this workspace h
 HELD_BATCH = ("{n} actions wait for one approval (Approve all in Approvals): {titles}. None has run. "
               "Tell the user the plan is waiting for one click.")
 RAN = "Ran on its own: {title}. Say in your reply what went out."
-CONNECT = ('"{slug}": you have no {toolkit} access in this workspace. Ask the owner to connect {toolkit} '
-           'in Apps and give you access, then stop. This call was not performed.')
-READ_GRANT = ('"{slug}": you have read-only access to {toolkit}. If the job needs this, ask the owner to set '
-              '{toolkit} to "Read + write" or "Acts on its own" for you in Team, then stop. '
+CONNECT = ('"{slug}": no {toolkit} account is connected. Ask the owner to connect {toolkit} in Settings, Apps '
+           'and let you use it in this project, then stop. This call was not performed.')
+NOT_YOURS = ('"{slug}": {toolkit} is connected, but you may not use it in this project. Tell the owner '
+             'that, and that Settings, Apps is where they let you use it, then stop. This call was not performed.')
+READ_GRANT = ('"{slug}": you may only read {toolkit}. If the job needs this, ask the owner to change you to '
+              '"Asks before sending" or "Sends on its own" for {toolkit} in Settings, Apps, then stop. '
               'This call was not performed.')
 NOT_SENT = "Did not go out: {title} ({why})."
 REFUSED = '"{slug}" is not available to this bot. This call was not performed.'
 REPORT_ONLY = '"{slug}" is not a read, and this scheduled job only reports. This call was not performed.'
 UNREADABLE = "This call could not be read as a list of app tools. It was not performed."
-NO_ACCOUNT = ('"{slug}": {toolkit} has no account picked in this workspace. Ask the owner to connect {toolkit} '
-              'in Apps, then stop. This call was not performed.')
 CAPPED = ("Not sent: {title}. {account} reached today's limit of {daily} sends. Try again tomorrow or ask "
-          "the owner to raise it in Apps.")
-PICK_ACCOUNT = ('"{slug}": set "account" on the tool to one of this workspace\'s {toolkit} accounts: '
+          "the owner to raise it in Settings, Apps.")
+PICK_ACCOUNT = ('"{slug}": set "account" on the tool to one of your {toolkit} accounts here: '
                 '{choices}. This call was not performed.')
 
 
@@ -138,17 +138,22 @@ def choices_text(ids, root=bots.ROOT):
     return ", ".join(f'"{i}" ({(known.get(i) or {}).get("label") or i})' for i in ids)
 
 
-def pick_account(call, toolkit, picks, root=bots.ROOT):
-    """(account id or None, refusal or None) for one call on a workspace's picks."""
-    ids = picks.get(toolkit) or []
-    if not ids:
-        return None, NO_ACCOUNT.format(slug=call["tool_slug"], toolkit=toolkit)
+def pick_account(call, toolkit, mine, root=bots.ROOT):
+    """(account id or None, refusal or None) for one call by a bot that may use `mine`."""
+    ids = mine.get(toolkit) or []
     asked = call.get("account")
     if len(ids) == 1 and asked in (None, "", ids[0]):
         return ids[0], None
     if asked in ids:
         return asked, None
     return None, PICK_ACCOUNT.format(slug=call["tool_slug"], toolkit=toolkit, choices=choices_text(ids, root))
+
+
+def no_access(slug, toolkit, root=bots.ROOT):
+    """Why a bot with no account of this app cannot run the call: none is connected, or the
+    owner has not let this bot use the connected ones in this project."""
+    connected = any(row.get("toolkit") == toolkit for row in integrations.known(root).values())
+    return (NOT_YOURS if connected else CONNECT).format(slug=slug, toolkit=toolkit)
 
 
 def _error(rid, code, message):
@@ -174,8 +179,11 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
     calls = app_rules.calls_in(name, params.get("arguments"))
     if calls is None:
         return _text(rid, [UNREADABLE], True), sid
-    grant = integrations.grant(ctx["ws"], ctx["bot"], root)  # re-read: grants change mid-turn
-    picks = integrations.accounts_for(ctx["ws"], root)  # and so do a workspace's accounts
+    # Re-read on every call: the owner may change access mid-turn.
+    access = integrations.access(ctx["ws"], ctx["bot"], root)
+    widest = integrations.effective_grant(ctx["ws"], ctx["bot"], root)
+    mine = integrations.accounts_of(ctx["ws"], ctx["bot"], root)
+    pinned = integrations.accounts_for(ctx["ws"], root)  # every account the project's session carries
     if catalog is not None:
         cat, paid, holds = list(catalog), frozenset(), frozenset()
     else:
@@ -189,10 +197,15 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
     # holds outside content, a send naming a destination this workspace never used is held too
     # (core/destinations.py), so injected text cannot pick a recipient. Reads still mark the turn.
     turn = ctx.get("taint")
+    toolkits = set(cat) | app_rules.BLOCKED_TOOLKITS
     # No turn to read is counted as outside content: the new-destination rule fails closed.
     outside = True if turn is None else bool(getattr(turn, "outside", True))
     for c in calls:
         fresh = set()
+        # The account decides the level: a bot may send from one and only read another.
+        tk = app_rules.toolkit_of(c["tool_slug"], toolkits)
+        account, refusal = pick_account(c, tk, mine, root) if tk in mine else (None, None)
+        grant = {**widest, tk: access[account]} if account in access else widest
         verdict, tk = app_rules.decide(c["tool_slug"], grant, cat, c["arguments"], read_only, paid, holds)
         dests = None
         if verdict == "run":
@@ -205,13 +218,12 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
                 # A job run or a workflow step: approving the plan never approves its sends.
                 verdict = "hold"
         if verdict == "refuse":
-            # An app Leo Bot knows but this bot may not use here: the owner can fix that in Apps or Team.
+            # An app Leo Bot knows but this bot may not use here: the owner can fix that in Settings, Apps.
             known = tk and tk not in app_rules.BLOCKED_TOOLKITS
-            notes.append(CONNECT.format(slug=c["tool_slug"], toolkit=tk) if known and tk not in grant else
+            notes.append(no_access(c["tool_slug"], tk, root) if known and tk not in grant else
                          READ_GRANT.format(slug=c["tool_slug"], toolkit=tk) if known and grant.get(tk) == "read" else
                          REFUSED.format(slug=c["tool_slug"]))
             continue
-        account, refusal = pick_account(c, tk, picks, root)
         if refusal:
             notes.append(refusal)
         elif verdict == "read" or (verdict == "run" and not ctx.get("report")):
@@ -228,9 +240,9 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
                     notes.append(CAPPED.format(title=title, account=label,
                                                daily=integrations.send_cap(account, root)))
                     continue
-            # The account travels only when there is a choice: one account is the pin.
+            # The account travels only when the session has a choice: one account is the pin.
             reads.append({"tool_slug": c["tool_slug"], "arguments": c["arguments"],
-                          **({"account": account} if len(picks[tk]) > 1 else {})})
+                          **({"account": account} if len(pinned[tk]) > 1 else {})})
             if rec is not None:
                 runs.append((rec, tk, c, account, len(reads) - 1, None if outside else dests))
         elif ctx.get("report"):  # a Report only job: nothing waits for a click, nothing goes out

@@ -48,6 +48,10 @@ class CrudTest(unittest.TestCase):
         # body (voice) preserved
         self.assertIn("our voice", (self.root / "projects/acme/project.md").read_text())
 
+    def test_update_project_refuses_an_empty_name(self):
+        with self.assertRaises(fileops.ActionError):
+            fileops.update_project("acme", {"name": "  "})
+
     def test_update_project_unknown_raises(self):
         with self.assertRaises(fileops.ActionError):
             fileops.update_project("nope", {"name": "X"})

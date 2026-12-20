@@ -114,7 +114,8 @@ class AppSendCap(unittest.TestCase):
         self.assertEqual(approvals.claim(ev["id"], self.root, daily=1)["status"], "running")
 
     def test_relay_refuses_over_cap(self):
-        integrations.set_grant("hq", "cos", {"gmail": "act", "googlecalendar": "act"}, self.root)
+        for account in ("acc1", "cal1"):
+            integrations.set_access("hq", "cos", account, "act", self.root)
         integrations.set_send_cap("acc1", 1, self.root)
         up = FakeUpstream()
 

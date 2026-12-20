@@ -2,7 +2,7 @@
 
 Claude Code, Codex, an Anthropic key, OpenAI and OpenRouter search with their provider's tools.
 Any other OpenAI-compatible address (Ollama, DeepSeek, LM Studio...) searches here, through the
-search key the owner added in Settings, Engines (team/engines.json, owner-only):
+search key the owner added in Settings, General, Engines (team/engines.json, owner-only):
 
   tavily   POST https://api.tavily.com/search      (Authorization: Bearer <key>)
   brave    GET  https://api.search.brave.com/res/v1/web/search   (X-Subscription-Token: <key>)

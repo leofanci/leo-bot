@@ -82,11 +82,9 @@ class RosterApps(unittest.TestCase):
             self.addCleanup(p.stop)
         integrations.note_known([{"id": "ca_g1", "toolkit": "gmail", "label": "work"},
                                  {"id": "ca_i1", "toolkit": "instagram", "label": "brand"}], self.root)
-        integrations.set_account("acme", "ca_g1", True, self.root)
-        integrations.set_account("acme", "ca_i1", True, self.root)
-        integrations.set_grant("acme", "social", {"instagram": "write", "gmail": "read"}, self.root)
-        integrations.set_grant("acme", "cmo", {}, self.root)
-        integrations.set_grant("acme", "cos", {"gmail": "read"}, self.root)
+        integrations.set_access("acme", "social", "ca_i1", "write", self.root)
+        integrations.set_access("acme", "social", "ca_g1", "read", self.root)
+        integrations.set_access("acme", "cos", "ca_g1", "read", self.root)
         bots.set_active("social", True, self.root, "acme")
         self.team = bots.set_active("cmo", True, self.root, "acme")
 

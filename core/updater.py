@@ -31,7 +31,7 @@ DEFAULTS = {"channel": "stable", "checked_at": None, "latest": None, "latest_com
             # The running server asks origin once a day whether a release is out (git ls-remote:
             # the origin host sees this machine's address, nothing else is sent). False: never.
             "auto_check": True,
-            # Chat replies in Leo Bot's short style (Settings, Bots). False: the bots' plain style.
+            # Chat replies in Leo Bot's short style (Settings, General, Preferences). False: the bots' plain style.
             "short_replies": True}
 HEALTH_TIMEOUT = 60  # seconds for the new server to answer with the target version
 POLL = 0.5

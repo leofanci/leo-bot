@@ -1,6 +1,6 @@
 # Engines: what runs your bots
 
-Connect providers in Settings > General > Engines. Choose message and terminal defaults in General > Defaults. Each reply says what it ran on.
+Connect providers in Settings, General, Engines. The same page sets the default for your messages, for invited people and for the terminal. Each reply says what it ran on.
 
 | Engine | Login | Where it can run | Who it can answer |
 |---|---|---|---|
@@ -13,11 +13,11 @@ Connect providers in Settings > General > Engines. Choose message and terminal d
 ## Who runs on what
 
 - Your messages: your default engine. A workspace can have its own.
-- A bot: its engine in Projects > Team, then the engine in Projects > Defaults, then its pick for
-  every workspace (Settings > Bots), then your default. A project model overrides the bot’s default:
+- A bot: its engine on its page in the project, then the project's engine (*Engine and limits*), then its pick for
+  every project (Settings, Bots), then your default. A project model overrides the bot’s default:
   Auto (the fast model for quick turns, the strong one for real work), Always fast or Always
   strong. On an API key, fast and strong are the two models you named for it. On Codex, name
-  them under Settings, Engines, Models; one you leave empty uses your login's default.
+  them under Settings, General, Engines, Models; one you leave empty uses your login's default.
 - Sub-agents: on Claude Code and Codex a bot may split a big job across its engine's own
   sub-agents, with the same tools and rules. On every engine it can also CONSULT teammates
   and send FIND lookups.
@@ -25,7 +25,7 @@ Connect providers in Settings > General > Engines. Choose message and terminal d
   OpenAI-compatible key, bots get a `web_search` tool that uses the provider's own search:
   OpenAI's Responses API or OpenRouter's web plugin (both bill each search). Other
   OpenAI-compatible addresses (Ollama, DeepSeek...) search with the Tavily or Brave key you
-  add under Settings, Engines, *Web search for keys without their own*; without one they
+  add under Settings, General, Engines, *Web search for keys without their own*; without one they
   fetch only pages you name.
 - Invited people: the API key you pick under **Invited people**, or their own runner.
   With neither, bots tell them so and nothing is spent. They never use your login.
@@ -49,7 +49,7 @@ pick one. Claude Code and API keys are locked down in shared threads (see
 On Claude Code and API-key engines, bots can change files in a workspace's Edit folders
 on a tagged message, never git, editor or secret files. **Codex and other CLIs over ACP
 are read-only in linked folders**: their own tools have no per-folder rule for that
-never-write list, so Leo Bot never gives them edit access, and Settings, Engines says so.
+never-write list, so Leo Bot never gives them edit access, and Settings, General, Engines says so.
 
 ## Your own CLI setup stays out
 
@@ -57,9 +57,9 @@ Claude Code and Codex start without your own plugins, skills and settings, so a 
 picks up your personal setup. CLIs over ACP start as clean as they allow: Gemini CLI with
 `-e none` (no extensions), OpenCode with `OPENCODE_DISABLE_CLAUDE_CODE=1` (no
 `~/.claude/CLAUDE.md` or `.claude/skills`). Neither can skip its own context files
-(`GEMINI.md`, `AGENTS.md` and OpenCode's own config), so Settings, Engines marks them
+(`GEMINI.md`, `AGENTS.md` and OpenCode's own config), so Settings, General, Engines marks them
 "Loads its own context files". To get Leo Bot's short reply style, use the Short replies
-setting (Settings, General), not a plugin of your own.
+setting (Settings, General, Preferences), not a plugin of your own.
 
 ## Keys
 

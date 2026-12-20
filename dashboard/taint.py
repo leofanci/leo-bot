@@ -7,7 +7,7 @@ data, content someone else wrote, and a way to send things out. Leo Bot keeps th
      the conversation: an Auto job's saves wait for one approval, and a shell level sends
      nothing off the machine (named sending commands are refused, every other command runs in
      the OS sandbox with no internet: dashboard/shell_rules.py). App actions follow the owner's per-app choice instead
-     ("Sends without asking" sends; dashboard/apps_relay.py).
+     ("Sends on its own" sends; dashboard/apps_relay.py).
   2. App data no longer turns web search off; a fetch still reaches only hosts the owner
      typed (the engine's own rules), so a page cannot steer a fetch to another host.
 

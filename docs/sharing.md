@@ -13,7 +13,7 @@ workspace (never HQ) as **admin** or **member**:
 | Remove | anyone | members | leave only |
 | Manage channels (open or private) | yes | yes | no |
 | Chat with people and bots in channels they can see | yes | yes | yes |
-| Content, Files, Calendar, Approvals, Integrations, terminal | yes | no | no |
+| Content, Files, Calendar, Approvals, Settings, terminal | yes | no | no |
 
 **Shared threads are locked down.** Any thread an invited person can see
 (#general, open channels, private channels you added them to, their own DMs
@@ -25,7 +25,7 @@ but not your other workspaces, your files, your keys or your mail.
 **What you tell a bot privately stays private.** Each bot has two memories in a
 workspace. Its private memory is for your DMs and channels with no people, and it
 never reaches a shared thread. Its team memory is what shared threads use. Only you
-add to team memory, in Team, under the bot's Memory. Everyone in those threads can
+add to team memory, on the bot's page in the project's settings. Everyone in those threads can
 get a bot to repeat what's in it. A background tidy-up of a long memory keeps one
 backup of the previous list and never drops a decision or preference.
 Shared threads never get your linked folders, their paths, or an outline of
@@ -74,14 +74,14 @@ or requests through it look like they came from this machine.
 
 ## 2. Save the address in Leo Bot
 
-Settings, Access, **Sharing address**: paste the https address (no path) and Save.
+Settings, General, Sharing, **Sharing address**: paste the https address (no path) and Save.
 Leo Bot then accepts requests for that address and builds invite links from it.
 Clear the field to stop sharing; existing people keep their seats but cannot
 reach the server until an address is set again.
 
 ## 3. Invite
 
-Owners open Settings > Projects > People. Invited admins open Team. Pick a role and how long the link
+Owners open Settings, Projects, People. Invited admins open Team. Pick a role and how long the link
 lives (1, 7 or 30 days), **Create invite link**, Copy, and send it to one
 person. A link works once. Pending invites can be revoked.
 
@@ -105,7 +105,7 @@ that cookie at once.
   bots on your own turns later, like any document a teammate edits. Check it
   before acting on it.
 - Your own messages run on this machine's Claude Code login or an API key. Invited
-  people's messages only ever run on an API key you pick in Settings > General > Defaults, billed to
+  people's messages only ever run on an API key you pick in Settings, General, Engines, billed to
   that key. Until you pick one, bots tell them so and nothing is spent. Each reply
   shows what it ran on.
 - On your Mac, owner login works over the sharing address too, but the address travels

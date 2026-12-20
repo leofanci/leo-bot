@@ -439,10 +439,10 @@ class Turn(Root):
                 mock.patch.object(server.shell_rules, "can_sandbox", return_value=False):
             browser.set_bot("hq", "cos", "write", "bot", self.root)
             self.assertEqual(self.run_turn(), [])  # refused before any model run
-            self.assertIn("Settings, Browser", self.out)
-            self.assertIn("Read + write", self.out)
+            self.assertIn("Settings, General, Browser", self.out)
+            self.assertIn("Asks before sending", self.out)
             self.assertIn("Full access", self.out)
-            browser.set_bot("hq", "cos", "read", "bot", self.root)  # Reads only: the pair is allowed
+            browser.set_bot("hq", "cos", "read", "bot", self.root)  # Only reads: the pair is allowed
             self.assertEqual(len(self.run_turn()), 1)
 
     def test_browser_turn_walls_its_shell(self):
@@ -455,7 +455,7 @@ class Turn(Root):
         browsing.assert_called_once_with(mock.ANY, self.root, sends=True, unwalled=None)
 
     def test_unwalled_shell_is_named_to_the_relay(self):
-        # Reads only with a shell Leo Bot cannot wall: the turn runs, and the relay is told, so a
+        # Only reads with a shell Leo Bot cannot wall: the turn runs, and the relay is told, so a
         # level raised mid-turn still sends nothing (round 2, B4).
         browser.set_bot("hq", "cos", "read", "bot", self.root)
         work = str(self.root)
@@ -470,7 +470,7 @@ class Turn(Root):
 
     def test_note_names_level_mode_and_report_jobs(self):
         note = server._browser_note({"level": "act", "mode": "my_chrome"}, "report")
-        self.assertIn("Acts on its own", note.split("Your level:")[1])
+        self.assertIn("Sends on its own", note.split("Your level:")[1])
         self.assertIn("owner's Chrome", note)
         self.assertIn("only reports", note)
         self.assertIn("daily limit", note)
@@ -655,7 +655,8 @@ class WorkspaceDelete(Root):
     def test_delete_tidies_the_old_epoch_and_drops_it(self):
         browser.set_bot("acme", "growth", "write", "bot", self.root)
         old = browser.epoch("acme", self.root)
-        server.integrations.set_grant("acme", "outreach", {"gmail": "read"}, self.root)
+        server.integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "work"}], self.root)
+        server.integrations.set_access("acme", "side-app-bot", "ca_1", "read", self.root)
         team = self.root / "projects" / "acme" / "team"
         team.mkdir(parents=True)
         (team / "state.json").write_text(json.dumps({"active": {"side-bot": True}}))
@@ -673,8 +674,8 @@ class WorkspaceDelete(Root):
         self.assertEqual(tidy.call_args.kwargs, {"ups": ["k"]})
         ws, epoch, ids, root = tidy.call_args.args
         self.assertEqual((ws, epoch, root), ("acme", old, self.root))
-        # Shipped bots, its browser setting, its app grant and its team state (a non-shipped id).
-        self.assertTrue({"growth", "outreach", "side-bot", "cos"} <= ids)
+        # Shipped bots, its browser setting, its app access and its team state (a non-shipped id).
+        self.assertTrue({"growth", "side-app-bot", "side-bot", "cos"} <= ids)
         self.assertNotIn("acme", browser.epochs(self.root))  # a recreated slug gets a new epoch
         self.assertIsNone(server.BROWSER_TOKENS.lookup(tok))
         self.assertNotIn("browser", data)  # nothing to wait for: new names never meet old ones

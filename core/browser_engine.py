@@ -30,7 +30,7 @@ VERSION = "0.41.0"
 BINARY_NAME = "agent-browser"
 ENV_VAR = "LEOBOT_AGENT_BROWSER"
 INSTALL_TIMEOUT = 600
-_INSTALL_HINT = "Install it from Settings, Browser (a {v} download into {dir})."
+_INSTALL_HINT = "Press Install on Settings, General, Browser (a {v} download into {dir})."
 RELEASE_URL = "https://github.com/vercel-labs/agent-browser/releases/download/v{v}/{asset}"
 # SHA-256 of each release binary of VERSION. Taken from the npm package of VERSION (its registry
 # integrity checked) and equal to the GitHub release copies. A download that differs is refused.

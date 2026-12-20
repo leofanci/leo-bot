@@ -11,8 +11,8 @@ ARGS = ("instagram", "INSTAGRAM_GET_X", {}, "acme", "product")
 def read(*a, grant=None, accounts=None, run=None, **kw):
     grant = {"instagram": "read"} if grant is None else grant
     accounts = {"instagram": ["ca_1"]} if accounts is None else accounts
-    with mock.patch.object(composio.integrations, "grant", return_value=grant), \
-            mock.patch.object(composio.integrations, "accounts_for", return_value=accounts):
+    with mock.patch.object(composio.integrations, "effective_grant", return_value=grant), \
+            mock.patch.object(composio.integrations, "accounts_of", return_value=accounts):
         return composio.read_metric(*a, catalog=CAT, read_only=kw.pop("read_only", lambda s: True),
                                     run=run or (lambda *x: {"data": {"n": 1}}), **kw)
 

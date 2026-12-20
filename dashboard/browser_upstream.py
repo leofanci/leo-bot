@@ -26,7 +26,7 @@ no server-wide AGENT_BROWSER_* setting reaches it.
 A call that takes longer than CALL_SECONDS stops the child; so does a crash. Either is
 answered once as an MCP error and the next call starts a fresh child.
 
-A first login (Settings, Browser, "Log in"): the owner gets the bot's bot-mode session in a
+A first login (Settings, General, Browser, "Log in"): the owner gets the bot's bot-mode session in a
 headed window (Pool.begin_login, open_login). The bot's child is closed first and every call of
 that bot in bot mode answers LOGGING_IN until the session's daemon is gone (Done, the engine's
 idle timeout, or LOGIN_SECONDS), so the bot never sees the login page.
@@ -107,11 +107,11 @@ CHROME_DIRS = {
 }
 
 CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Open Chrome and "
-              "turn on remote debugging (Settings, Browser shows how), then ask again.")
-NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, Browser, then stop."
+              "turn on remote debugging (Settings, General, Browser shows how), then ask again.")
+NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, General, Browser, then stop."
 NO_KEY = ("The browser's saved-login key could not be read, so the browser did not start. Ask the owner to "
           "check the run folder in the data folder.")
-NO_START = "The browser engine did not start. Try again; if it keeps failing, ask the owner to check Settings, Browser."
+NO_START = "The browser engine did not start. Try again; if it keeps failing, ask the owner to check Settings, General, Browser."
 CRASHED = "The browser stopped during this call, so it may not have finished. The next call starts it fresh."
 TIMED_OUT = ("The browser did not answer within {s} seconds and was restarted, so this call may not have "
              "finished. The next call starts it fresh.")

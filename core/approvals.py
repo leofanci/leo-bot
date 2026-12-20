@@ -562,7 +562,7 @@ def undo_receipt(aid, apply, root=bots.ROOT, now=None):
             raise ValueError("no such receipt")
         _need(r, "done")
         if now - (r.get("created") or 0) > RECEIPT_TTL:
-            raise ValueError("too old to undo: change it on the Team screen")
+            raise ValueError("too old to undo: change it in Settings, Bots")
         line = apply(r.get("undo") or {})
         r.update(status="undone", result=str(line)[:SUMMARY_MAX], undone=now)
     return _mutate_held(aid, root, fn, kinds=(JOB,))

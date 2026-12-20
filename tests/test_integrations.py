@@ -52,95 +52,134 @@ class Store(unittest.TestCase):
         self.assertEqual(integrations.session("ceo", "hq", self.root), {})
         self.assertEqual(integrations.session("ceo", "acme", self.root)["session_id"], "sess2")
 
-    def test_new_accounts_join_hq_only_once(self):
-        rows = [{"id": "ca_1", "toolkit": "gmail", "label": "work"}]
-        integrations.note_known(rows, self.root)
-        self.assertEqual(integrations.accounts_for("hq", self.root), {"gmail": ["ca_1"]})
-        self.assertEqual(integrations.accounts_for("acme", self.root), {})  # never automatic
-        integrations.set_account("hq", "ca_1", False, self.root)
-        integrations.note_known(rows, self.root)  # seen before: HQ's choice stands
-        self.assertEqual(integrations.accounts_for("hq", self.root), {})
+    def know(self, *rows):
+        integrations.note_known([{"id": i, "toolkit": tk, "label": i} for i, tk in rows], self.root)
 
-    def test_pick_accounts_per_workspace(self):
-        integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "a"},
-                                 {"id": "ca_2", "toolkit": "gmail", "label": "b"},
-                                 {"id": "ca_3", "toolkit": "gmail", "label": "c"}], self.root)
-        integrations.set_account("acme", "ca_1", True, self.root)
-        integrations.set_account("demo", "ca_2", True, self.root)
-        integrations.set_account("demo", "ca_3", True, self.root)
-        integrations.set_account("demo", "ca_3", True, self.root)  # twice is once
-        self.assertEqual(integrations.accounts_for("acme", self.root), {"gmail": ["ca_1"]})
-        self.assertEqual(integrations.accounts_for("demo", self.root), {"gmail": ["ca_2", "ca_3"]})
-        for bad in ("ca_9", "../x", None):
+    def let(self, ws, bot, account, scope="write"):
+        return integrations.set_access(ws, bot, account, scope, self.root)
+
+    def test_a_new_account_is_open_to_nobody(self):
+        self.know(("ca_1", "gmail"))
+        self.assertEqual(integrations.accounts_for("hq", self.root), {})
+        self.assertEqual(integrations.effective_grant("hq", "cos", self.root), {})
+
+    def test_access_is_per_project_bot_and_account(self):
+        self.know(("ca_1", "gmail"), ("ca_2", "gmail"))
+        self.let("acme", "cos", "ca_1", "read")
+        self.let("acme", "social", "ca_2", "act")
+        self.assertEqual(integrations.access("acme", "cos", self.root), {"ca_1": "read"})
+        self.assertEqual(integrations.accounts_of("acme", "social", self.root), {"gmail": ["ca_2"]})
+        self.assertEqual(integrations.access("hq", "cos", self.root), {})
+        self.assertEqual(integrations.access("demo", "cos", self.root), {})
+        # The project's session is pinned to what its bots may use, together.
+        self.assertEqual(integrations.accounts_for("acme", self.root), {"gmail": ["ca_1", "ca_2"]})
+
+    def test_two_levels_on_two_accounts_of_one_app(self):
+        self.know(("ca_1", "gmail"), ("ca_2", "gmail"))
+        self.let("acme", "cos", "ca_1", "act")
+        self.let("acme", "cos", "ca_2", "read")
+        self.assertEqual(integrations.access("acme", "cos", self.root), {"ca_1": "act", "ca_2": "read"})
+        self.assertEqual(integrations.effective_grant("acme", "cos", self.root), {"gmail": "act"})  # the widest
+
+    def test_access_is_changed_and_removed(self):
+        self.know(("ca_1", "gmail"))
+        self.let("acme", "cos", "ca_1", "read")
+        self.assertEqual(self.let("acme", "cos", "ca_1", "write"), {"ca_1": "write"})
+        self.assertEqual(self.let("acme", "cos", "ca_1", None), {})
+        self.assertEqual(integrations.all_access(self.root), {})
+        self.assertEqual(self.let("acme", "cos", "ca_1", None), {})  # twice is fine
+
+    def test_set_access_validates(self):
+        self.know(("ca_1", "gmail"))
+        for account, scope in (("ca_9", "read"), ("../x", "read"), (None, "read"), ("ca_1", "all"), ("ca_1", "")):
             with self.assertRaises(ValueError):
-                integrations.set_account("acme", bad, True, self.root)
+                self.let("acme", "cos", account, scope)
+        self.assertEqual(integrations.all_access(self.root), {})
 
     def test_gone_account_is_not_used(self):
-        integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "a"}], self.root)
-        integrations.set_account("acme", "ca_1", True, self.root)
-        integrations.note_known([], self.root)  # revoked in Composio
+        self.know(("ca_1", "gmail"))
+        self.let("acme", "cos", "ca_1")
+        self.know()  # revoked in Composio
         self.assertEqual(integrations.accounts_for("acme", self.root), {})
-        self.assertEqual(integrations.assigned(self.root)["acme"], {"gmail": ["ca_1"]})
+        self.assertEqual(integrations.access("acme", "cos", self.root), {})
+        self.know(("ca_1", "gmail"))  # back again: the owner's choice stands
+        self.assertEqual(integrations.access("acme", "cos", self.root), {"ca_1": "write"})
 
     def test_forget_account_everywhere(self):
-        integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "a"},
-                                 {"id": "ca_2", "toolkit": "gmail", "label": "b"}], self.root)
-        integrations.set_account("acme", "ca_1", True, self.root)
+        self.know(("ca_1", "gmail"), ("ca_2", "gmail"))
+        self.let("acme", "cos", "ca_1")
+        self.let("hq", "cos", "ca_2")
         integrations.forget_account("ca_1", self.root)
         self.assertNotIn("ca_1", integrations.known(self.root))
-        self.assertEqual(integrations.assigned(self.root), {"hq": {"gmail": ["ca_2"]}, "acme": {}})
+        self.assertEqual(integrations.all_access(self.root), {"hq": {"cos": {"ca_2": "write"}}})
 
     def test_forget_workspace(self):
-        integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "a"}], self.root)
-        integrations.set_account("acme", "ca_1", True, self.root)
-        integrations.set_grant("acme", "cos", {"gmail": "write"}, self.root)
+        self.know(("ca_1", "gmail"))
+        self.let("acme", "cos", "ca_1")
+        self.let("hq", "cos", "ca_1")
         integrations.save_session("ceo", "acme", "s1", "https://mcp.acme.example/x", "{}", self.root)
         integrations.forget_workspace("acme", self.root)
-        self.assertEqual(integrations.accounts_for("acme", self.root), {})
-        self.assertEqual(integrations.grant("acme", "cos", self.root), {})
+        self.assertEqual(integrations.access("acme", "cos", self.root), {})
         self.assertEqual(integrations.session("ceo", "acme", self.root), {})
         integrations.forget_workspace("hq", self.root)  # HQ is never forgotten
         self.assertEqual(integrations.accounts_for("hq", self.root), {"gmail": ["ca_1"]})
 
-    def test_account_cap(self):
-        integrations.note_known([{"id": f"ca_{i}", "toolkit": "gmail", "label": str(i)}
-                                 for i in range(integrations.MAX_ACCOUNTS + 1)], self.root)
+    def test_account_cap_counts_the_whole_project(self):
+        ids = [f"ca_{i}" for i in range(integrations.MAX_ACCOUNTS + 1)]
+        self.know(*((i, "gmail") for i in ids))
+        for n, i in enumerate(ids[:-1]):
+            self.let("acme", ("cos", "social")[n % 2], i)
         with self.assertRaises(ValueError):
-            integrations.set_account("hq", f"ca_{integrations.MAX_ACCOUNTS}", True, self.root)
+            self.let("acme", "cos", ids[-1])
+        self.let("acme", "social", ids[0])  # already used in this project: not one more
 
-    def test_effective_grant_needs_an_account(self):
-        integrations.set_grant("acme", "cos", {"gmail": "write", "slack": "read"}, self.root)
-        self.assertEqual(integrations.effective_grant("acme", "cos", self.root), {})
-        integrations.note_known([{"id": "ca_1", "toolkit": "gmail", "label": "a"}], self.root)
-        integrations.set_account("acme", "ca_1", True, self.root)
-        self.assertEqual(integrations.effective_grant("acme", "cos", self.root), {"gmail": "write"})
+    # -- files written before access was per account ------------------------------------------ #
 
-    def test_default_and_explicit_empty_grant(self):
-        self.assertEqual(integrations.grant("hq", "cos", self.root),
-                         {"gmail": "write", "googlecalendar": "write"})
-        self.assertEqual(integrations.grant("acme", "cos", self.root), {})
-        self.assertEqual(integrations.grant("hq", "cmo", self.root), {})
-        integrations.set_grant("hq", "cos", {}, self.root)
-        self.assertEqual(integrations.grant("hq", "cos", self.root), {})
+    def old(self, **data):
+        (self.root / "team").mkdir(parents=True, exist_ok=True)
+        (self.root / "team" / "integrations.json").write_text(json.dumps(data))
 
-    def test_set_grant_round_trip(self):
-        integrations.set_grant("acme", "social", {"instagram": "write", "googledrive": "read"}, self.root)
-        self.assertEqual(integrations.grant("acme", "social", self.root),
-                         {"instagram": "write", "googledrive": "read"})
+    KNOWN = {"ca_1": {"toolkit": "gmail", "label": "a"}, "ca_2": {"toolkit": "gmail", "label": "b"},
+             "ca_i": {"toolkit": "instagram", "label": "c"}}
 
-    def test_set_grant_validates(self):
-        for bad in ({"firecrawl": "write"}, {"gmail": "all"}, {"Bad Slug": "read"}, ["gmail"]):
-            with self.assertRaises(ValueError):
-                integrations.set_grant("hq", "cos", bad, self.root)
+    def test_old_picks_and_grants_keep_the_same_access(self):
+        self.old(known=self.KNOWN, seen=["ca_1"],
+                 accounts={"hq": {"gmail": ["ca_1", "ca_2"]}, "acme": {"instagram": ["ca_i"]}},
+                 grants={"acme": {"social": {"instagram": "write", "gmail": "read"}}})
+        # HQ's Chief of Staff had Gmail without a stored grant.
+        self.assertEqual(integrations.access("hq", "cos", self.root), {"ca_1": "write", "ca_2": "write"})
+        self.assertEqual(integrations.access("acme", "social", self.root), {"ca_i": "write"})
+        self.assertEqual(integrations.access("acme", "cos", self.root), {})
+        self.know(("ca_1", "gmail"), ("ca_2", "gmail"), ("ca_i", "instagram"))  # the first write keeps it
+        data = integrations.load(self.root)
+        self.assertEqual(data["access"], {"hq": {"cos": {"ca_1": "write", "ca_2": "write"}},
+                                          "acme": {"social": {"ca_i": "write"}}})
+        self.assertFalse({"accounts", "grants", "seen"} & set(data))
 
-    def test_remove_key_drops_sessions_keeps_grants(self):
+    def test_old_switched_off_apps_stay_off(self):
+        self.old(known=self.KNOWN, accounts={"hq": {"gmail": ["ca_1"]}}, grants={"hq": {"cos": {}}})
+        self.assertEqual(integrations.access("hq", "cos", self.root), {})
+
+    def test_removed_access_never_comes_back(self):
+        self.old(known=self.KNOWN, accounts={"hq": {"gmail": ["ca_1"]}}, grants={})
+        self.let("hq", "cos", "ca_1", None)
+        self.assertEqual(integrations.access("hq", "cos", self.root), {})
+
+    def test_a_broken_file_gives_nobody_access(self):
+        for access in ("x", {"acme": "x"}, {"acme": {"cos": "x"}}, {"acme": {"cos": {"ca_1": "all"}}}):
+            self.old(known=self.KNOWN, access=access)
+            self.assertEqual(integrations.access("acme", "cos", self.root), {})
+            self.assertEqual(integrations.accounts_for("acme", self.root), {})
+
+    def test_remove_key_drops_sessions_keeps_access(self):
         integrations.set_key("ak_testkey", self.root)
         integrations.save_session("ceo", "hq", "sess1", "https://mcp.acme.example/x", "{}", self.root)
-        integrations.set_grant("acme", "social", {"instagram": "read"}, self.root)
+        self.know(("ca_i", "instagram"))
+        self.let("acme", "social", "ca_i", "read")
         integrations.remove_key(self.root)
         self.assertIsNone(integrations.api_key(self.root))
         self.assertNotIn("sessions", integrations.person("ceo", self.root))
-        self.assertEqual(integrations.grant("acme", "social", self.root), {"instagram": "read"})
+        self.assertEqual(integrations.access("acme", "social", self.root), {"ca_i": "read"})
 
 
 if __name__ == "__main__":

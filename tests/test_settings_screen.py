@@ -1,5 +1,6 @@
 """Settings separates machine, project and bot controls without changing the chat."""
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -40,22 +41,24 @@ class SettingsScreen(unittest.TestCase):
         self.assertNotIn('data-view="settings"', APP_JS)
         self.assertIn(".ws-settings{margin-top:auto", APP_CSS)
 
-    def test_settings_routes_separate_chat_and_project(self):
-        self.assertIn('function settingsPage(', APP_JS)
+    def test_settings_has_four_parts(self):
         helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
         script = '''const _WS = 'hq', wsById = id => ['hq','demo'].includes(id);
         ''' + helpers + '''
-        console.log(JSON.stringify(['general','engines','bots','bots/cmo','projects',
+        console.log(JSON.stringify(['general','engines','bots','bots/cmo','apps','projects',
           'projects/demo/team/cmo','projects/demo/folders','automation','spending','projects/acme/team',
-          'projects/hq/people','projects/demo/usage/cmo','projects/%xx/team'].map(t=>settingsPage(t))));'''
+          'projects/hq/people','projects/demo/usage/cmo','projects/%xx/team','projects/demo/integrations',
+          'integrations','defaults','apps/x'].map(t=>settingsPage(t))));'''
         pages = json.loads(subprocess.check_output(['node', '-e', script], text=True))
-        self.assertEqual([p['group'] for p in pages[:5]], ['general','general','bots','bots','projects'])
+        self.assertEqual([p['group'] for p in pages[:6]], ['general', 'general', 'bots', 'bots', 'apps', 'projects'])
         self.assertEqual(pages[3]['bot'], 'cmo')
-        self.assertEqual(pages[4]['ws'], 'hq')
-        self.assertEqual((pages[5]['ws'], pages[5]['bot']), ('demo','cmo'))
-        self.assertEqual(pages[6]['section'], 'folders')
-        self.assertEqual([p['group'] for p in pages[7:9]], ['general', 'general'])
-        self.assertEqual(pages[9:], [None] * 4)
+        self.assertEqual(pages[5]['ws'], 'hq')
+        self.assertEqual((pages[6]['ws'], pages[6]['bot']), ('demo', 'cmo'))
+        self.assertEqual(pages[7]['section'], 'folders')
+        self.assertEqual([p['group'] for p in pages[8:10]], ['general', 'general'])
+        self.assertEqual(pages[10:], [None] * 8)  # accounts and permissions live on Apps alone
+        top = APP_JS.split('function settingsTop(){', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('[["general", "General"], ["projects", "Projects"], ["bots", "Bots"], ["apps", "Apps"]]', top)
 
     def test_shared_profile_keeps_the_selected_project_separate_from_chat(self):
         helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
@@ -80,30 +83,38 @@ class SettingsScreen(unittest.TestCase):
     def test_choices_inherit_by_scope_and_do_not_share_text(self):
         setup = APP_JS[APP_JS.index('const ACCESS_LEVELS ='):APP_JS.index('function wireBotSetup(')]
         script = 'const esc = String;\n' + setup + '''
-        const d = {workspaces:{demo:'project'}, bots:{'*/cmo':'shared'},
+        const d = {workspaces:{demo:'project'}, bots:{'*/cmo':'shared'}, access:{'*/cmo':'full'},
           models:{'*/cmo':'fast','demo/cmo':'strong'},
           instructions:{'*/cmo':'shared text','demo/cmo':'private text'}};
-        console.log(JSON.stringify(['*','demo','acme'].map(ws=>botSetupHtml(d,ws,'cmo'))));'''
-        shared, project, other = json.loads(subprocess.check_output(['node', '-e', script], text=True))
-        self.assertIn('data-instr="*/cmo"', shared)
-        self.assertIn('Shared instructions', shared)
-        self.assertLess(project.index('data-instr="demo/cmo"'), project.index('data-choice="models"'))
-        self.assertIn('Save assignment', project)
-        self.assertNotIn('Save assignment', shared)
-        self.assertNotIn('private text', shared)
+        console.log(JSON.stringify([...['*','demo','acme'].map(ws=>botSetupHtml(d,ws,'cmo')),
+          ...['demo','acme'].map(ws=>botInstrHtml(d,ws,'cmo'))]));'''
+        every, project, other, text, none = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        self.assertNotIn('Every project:', every)
         self.assertIn('data-scope="demo/cmo"', project)
-        self.assertIn('shared text', project)
-        self.assertIn('private text', project)
         self.assertIn('value="strong" selected', project)
-        self.assertIn('Bot default: Always fast', project)
-        self.assertIn('Bot default: shared', other)
-        self.assertIn('Project default: project', project)
-        self.assertNotIn('Project default:', other)
-        self.assertNotIn('private text', other)
+        self.assertIn('Same as everywhere: Always fast', project)
+        self.assertIn('Same as everywhere: shared', other)
+        self.assertIn('Same as this project: project', project)
+        self.assertNotIn('Same as this project:', other)
+        # The level in force is explained next to it, inherited or not.
+        self.assertIn('Runs any shell command', every)
+        self.assertIn('Runs any shell command', other)
+        self.assertIn('data-instr="demo/cmo"', text)
+        self.assertIn('private text', text)
+        self.assertIn('shared text', text)  # what it adds to
+        self.assertNotIn('private text', none)
 
     def test_old_links_still_land(self):
-        self.assertIn("/^\\/(engines|integrations)$/", APP_JS)
-        self.assertIn("/^\\/settings\\/folders$/", APP_JS)
+        routes = APP_JS[APP_JS.index('const ROUTES = ['):APP_JS.index('// What an invited person may open')]
+        script = '''const isPerson = () => false, _WS = 'demo', STATE = {}, projectSettings = (w,s) => `#/settings/projects/${w}/${s}`;
+        const setState = () => {}, renderSettings = () => {}; let gone; const location = {replace: h => { gone = h; }};
+        ''' + routes + '''
+        const land = path => { gone = null; for (const [re, fn] of ROUTES) { const m = path.match(re); if (m) { fn(m.slice(1)); break; } } return gone; };
+        console.log(JSON.stringify(['/engines','/integrations','/settings/integrations','/settings/defaults',
+          '/settings/projects/acme/integrations','/settings/folders','/folders','/settings/apps'].map(land)));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)), [
+            '#/settings/engines', '#/settings/apps', '#/settings/apps', '#/settings/engines', '#/settings/apps',
+            '#/folders', '#/settings/projects/demo/folders', None])
 
     def test_settings_is_not_inside_a_workspace(self):
         crumbs = APP_JS.split("function canvasCrumbs(){", 1)[1].split("\n}", 1)[0]
@@ -120,7 +131,7 @@ class SettingsScreen(unittest.TestCase):
         team = APP_JS.split("async function renderTeam(){", 1)[1].split("\n}\n", 1)[0]
         self.assertNotIn("sharingSection", team)
         self.assertIn("sharingSection", APP_JS.split("async function renderAccess(){", 1)[1].split("\n}\n", 1)[0])
-        self.assertIn("Settings, Access", APP_JS)
+        self.assertIn("Settings, General, Sharing", APP_JS)
 
     def test_invited_people_stay_out(self):
         self.assertNotIn("settings", APP_JS.split("const PERSON_ROUTE =", 1)[1].split("\n", 1)[0])
@@ -128,7 +139,6 @@ class SettingsScreen(unittest.TestCase):
 
     def test_no_message_points_at_a_screen_that_is_gone(self):
         # Engines, Integrations and sharing left HQ for Settings: errors must say where they are now.
-        import re
         gone = re.compile(r"HQ, (?:Engines|Integrations|Team|Folders)|HQ · settings")
         base = Path(server.HERE).parent
         files = [*base.joinpath("dashboard").rglob("*.py"), *base.joinpath("dashboard").glob("*.js"),
@@ -139,13 +149,13 @@ class SettingsScreen(unittest.TestCase):
 
     def test_hq_total_says_it_covers_every_workspace(self):
         # HQ's spend adds up all workspaces, so it can exceed what HQ's own bots show.
-        self.assertIn('ws === "hq" ? "All workspaces, last" : "Last"', APP_JS)
+        self.assertIn('ws === "hq" ? "All projects, last" : "Last"', APP_JS)
 
     def test_hq_bots_do_not_promise_a_workspace_engine(self):
         # HQ has no workspace-level pick: its bots fall back to their every-workspace pick, then
         # your messages. "Same as its workspace" shows only when the workspace has its own pick.
         setup = APP_JS.split("function botSetupHtml(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('d.workspaces?.[ws] ? `Project default:', setup)
+        self.assertIn('d.workspaces?.[ws] ? `Same as this project:', setup)
         self.assertIn('if (ws === "hq") return "";', APP_JS.split('function workspaceEngine(', 1)[1].split("\n}", 1)[0])
 
     def test_global_and_local_settings_have_distinct_targets(self):
@@ -155,7 +165,7 @@ class SettingsScreen(unittest.TestCase):
         self.assertNotIn('ws: _WS', team)
         self.assertNotIn('_BOTS =', team)
         self.assertIn('toggleMemory(row, row.dataset.bot, ws)', team)
-        self.assertIn('projectSettings(g.ws, "team", b.id)', team)
+        self.assertIn('projectSettings(w.id, "team", b.id)', team)
         self.assertNotIn('botSetupHtml(', APP_JS.split('async function renderEngines(', 1)[1].split('\n}\n', 1)[0])
 
     def test_picture_picker_saves_only_the_picture_and_marks_the_selection(self):
@@ -237,20 +247,90 @@ class SettingsScreen(unittest.TestCase):
         form = APP_JS.split('<form class="mem-add">', 1)[1].split('</form>', 1)[0]
         self.assertIn('<input name="text" aria-label=', form)
 
-    def test_account_assignment_has_one_editor(self):
-        screen = APP_JS.split('async function renderIntegrations(', 1)[1].split('\n}\n', 1)[0]
-        self.assertEqual(screen.count('data-pick="'), 1)
-        self.assertIn('projectSettings(w.id, "integrations")', screen)
+    def test_account_assignment_has_one_home(self):
+        # Permissions are written in one place; the Apps page and a bot's page share it.
+        self.assertEqual(APP_JS.count('"/api/integrations/access"'), 1)
+        self.assertNotIn('/api/integrations/grants', APP_JS)
+        self.assertNotIn('/api/integrations/accounts"', APP_JS)
+        for screen in ('async function renderApps(', 'async function renderTeam('):
+            self.assertIn('useRowHtml(', APP_JS.split(screen, 1)[1].split('\n}\n', 1)[0])
+
+    def test_every_page_is_found_by_the_words_people_use(self):
+        helpers = APP_JS[APP_JS.index('const GENERAL_TABS ='):APP_JS.index('function settingsTop(')]
+        find = APP_JS[APP_JS.index('function settingsFind('):APP_JS.index('document.addEventListener("input", e => {\n  if (e.target.id !== "settings-find")')]
+        want = {"timezone": "general", "dark": "general", "theme": "general", "about me": "general", "claude": "engines",
+                "api key": "engines", "openai": "engines", "budget": "spending", "limit": "spending", "cap": "spending",
+                "password": "browser", "proxy": "browser", "gmail": "apps", "composio": "apps", "permission": "apps",
+                "email": "apps", "delete project": "projects/hq/overview", "duplicate": "bots", "server": "access",
+                "data folder": "access", "update": "access", "turn off bot": "bots", "switch off bot": "bots",
+                "loops expire": "automation", "integrations": "apps", "terminal": "engines"}
+        script = '''const _WS = 'hq', _WORKSPACES = [{id:'hq',name:'HQ'}], wsById = id => _WORKSPACES.find(w => w.id === id);
+        const _BOTS = [{id:'cmo', name:'Head of Marketing', handle:'cmo'}];
+        ''' + helpers + find + '''
+        console.log(JSON.stringify(''' + json.dumps(list(want)) + '''.map(q => settingsFind(q).map(r => r[1].replace('#/settings/','')))));'''
+        got = json.loads(subprocess.check_output(['node', '-e', script], text=True))
+        for (words, page), found in zip(want.items(), got):
+            self.assertIn(page, found, words)
+
+    def test_enter_opens_the_first_result(self):
+        self.assertIn('if (e.key === "Enter" && e.target.id === "settings-find")', APP_JS)
+
+    def test_destructive_buttons_ask_twice(self):
+        fn = APP_JS.split('function twoClicks(', 1)[1].split('\n}\n', 1)[0]
+        script = '''let ran = 0, later; const setTimeout = f => { later = f; return 1; }, clearTimeout = () => {};
+        const classes = new Set(), b = {textContent:'Remove', dataset:{}, isConnected:true,
+          classList:{add:c=>classes.add(c), remove:c=>classes.delete(c)}};
+        function twoClicks(''' + fn + '''}
+        twoClicks(b, 'Click again to remove', () => ran++);
+        const seen = [];
+        b.onclick(); seen.push([ran, b.textContent]); later(); seen.push([ran, b.textContent]);
+        b.onclick(); b.onclick(); seen.push([ran, b.textContent]);
+        console.log(JSON.stringify(seen));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         [[0, 'Click again to remove'], [0, 'Remove'], [1, 'Remove']])
+        for what in ('data-mem-del', 'data-key="remove"', 'data-unlink', 'data-remove', 'data-remove-acp', 'data-site-rm',
+                     'data-job-rm', 'data-disconnect', 'data-person-rm'):
+            attr = what.split('=')[0]
+            wired = [l for l in APP_JS.splitlines() if attr in l and 'twoClicks(' in l]
+            self.assertTrue(wired, what)
+
+    def test_unsaved_text_survives_leaving_a_page(self):
+        fn = APP_JS.split('function keepDraft(', 1)[1].split('\n}\n', 1)[0]
+        script = '''const formDrafts = new Map();
+        function keepDraft(''' + fn + '''}
+        const form = () => { const f = {name:'about', value:'old'}; let on;
+          return {f, type: v => { f.value = v; on(); }, querySelectorAll: () => [f], addEventListener: (_, h) => { on = h; }}; };
+        const a = form(), note = {textContent:''}; keepDraft('k', a, note); a.type('new');
+        const b = form(), note2 = {textContent:''}; const saved = keepDraft('k', b, note2);
+        const seen = [note.textContent, b.f.value, note2.textContent]; saved();
+        const c = form(); keepDraft('k', c, note2);
+        console.log(JSON.stringify([...seen, c.f.value, note2.textContent]));'''
+        self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
+                         ['Unsaved changes', 'new', 'Unsaved changes', 'old', ''])
+        for key in ('keepDraft("about"', 'keepDraft(`project:${slug}`', 'keepDraft("new-bot"'):
+            self.assertIn(key, APP_JS)
+
+    def test_loops_page_names_the_mode_new_loops_start_in(self):
+        loops = APP_JS.split('async function renderLoops(', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('/api/settings/general', loops)
+        self.assertNotIn('starts in ${esc(JOB_MODES.report)}', loops)
+
+    def test_settings_speaks_of_projects(self):
+        # One word for one thing: the screens said project and workspace for the same choice.
+        for name in ('renderTeam', 'renderApps', 'renderGeneral', 'renderEngines', 'renderBrowserSettings'):
+            body = APP_JS.split(f'async function {name}(', 1)[1].split('\n}\n', 1)[0]
+            body = re.sub(r'//.*', '', body)
+            self.assertEqual(re.findall(r'>[^<>{}`]*\b[Ww]orkspaces?\b[^<>{}`]*<', body), [], name)
 
 
 class UpdateCard(unittest.TestCase):
-    def test_legacy_tabs_still_mount_the_notice(self):
+    def test_bots_and_apps_mount_the_notice(self):
         render = APP_JS.split('function renderSettings(tab){', 1)[1].split('\n}\n', 1)[0]
         script = '''let count = 0;
-        const settingsPage = tab => ({section:tab, group:tab==='bots'?'bots':'general'});
-        const renderTeam = () => {}, renderIntegrations = () => {}, mountUpdateCard = () => count++;
+        const settingsPage = tab => ({section:tab, group:tab});
+        const renderTeam = () => {}, renderApps = () => {}, mountUpdateCard = () => count++;
         function renderSettings(tab){''' + render + '''}
-        renderSettings('integrations'); renderSettings('bots'); console.log(count);'''
+        renderSettings('apps'); renderSettings('bots'); console.log(count);'''
         self.assertEqual(subprocess.check_output(['node', '-e', script], text=True).strip(), '2')
 
     def test_settings_has_the_update_card_hook(self):

@@ -184,7 +184,7 @@ def ensure_session(pid, ws, root=bots.ROOT):
         raise ComposioError("not a workspace")
     accounts = integrations.accounts_for(ws, root)
     if not accounts:
-        raise ComposioError("no app account is picked for this workspace")
+        raise ComposioError("no bot may use an app in this project")
     return _session(pid, ws, accounts, root)
 
 
@@ -390,7 +390,7 @@ def read_metric(app, action, args, ws, bot, root=bots.ROOT, person=bots.CEO, cat
                 read_only=None, paid=frozenset(), run=None):
     """One scheduled read of an experiment's metric source, with no click. It holds to the same
     bar as a bot's own read: the metric is checked again here (so one saved before a rule change
-    is re-checked), and the bot must still hold at least a read grant for the app. Raises
+    is re-checked), and the bot must still be allowed to use an account of the app here. Raises
     ComposioError with the reason when it cannot run. `catalog`, `read_only`, `paid`, `run` stand
     in for Composio's answers (tests)."""
     if catalog is None:
@@ -400,12 +400,12 @@ def read_metric(app, action, args, ws, bot, root=bots.ROOT, person=bots.CEO, cat
     why = app_rules.metric_problem(app, action, catalog, args, read_only, paid)
     if why:
         raise ComposioError(why)
-    verdict, tk = app_rules.decide(action, integrations.grant(ws, bot, root), catalog, args, read_only, paid)
+    verdict, tk = app_rules.decide(action, integrations.effective_grant(ws, bot, root), catalog, args, read_only, paid)
     if verdict != "read":
         raise ComposioError(f"@{bot} may not read {app} in {ws}")
-    ids = integrations.accounts_for(ws, root).get(tk) or []
+    ids = integrations.accounts_of(ws, bot, root).get(tk) or []
     if not ids:
-        raise ComposioError(f"no {tk} account is connected for {ws}")
+        raise ComposioError(f"@{bot} has no {tk} account to use in {ws}")
     out = (run or execute)(person, ws, action, args, ids[0], root)
     # A real result has no `successful` key: a failure is a non-null `error` or a failed result_type.
     if isinstance(out, dict) and (out.get("successful") is False or out.get("error")

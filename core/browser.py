@@ -249,7 +249,7 @@ def set_site(host, mode, daily, root=bots.ROOT, new=False, proxy=None, gap=None)
     site bound to My Chrome: only the bot browser uses it."""
     name = _host(host)
     if not name or "." not in name:
-        raise ValueError("host required")
+        raise ValueError("type a site, like example.com")
     if mode is not None and mode not in MODES:
         raise ValueError("unknown mode")
     if daily is not None and (isinstance(daily, bool) or not isinstance(daily, int) or not 1 <= daily <= MAX_DAILY):
@@ -280,7 +280,7 @@ def remove_site(host, root=bots.ROOT):
     """Take a site off the list: its mode and daily limit go. True when it was listed."""
     name = _host(host)
     if not name:
-        raise ValueError("host required")
+        raise ValueError("type a site, like example.com")
 
     def fn(d):
         if not isinstance(d.get("sites"), dict):
