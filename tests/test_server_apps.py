@@ -526,7 +526,7 @@ class Turn(Base):
         integrations.set_access("acme", "cos", "ca_g2", "write", self.root)
         integrations.set_access("hq", "social", "ca_g2", "write", self.root)
         note = server._apps_accounts_note("hq", "cos")
-        self.assertIn('- gmail: "ca_g1" (work) waits for approval', note)
+        self.assertIn('- gmail: "ca_g1" (work) is ready: each send waits for the owner\'s click', note)
         self.assertNotIn("ca_g2", note)
         self.assertNotIn("not for you", note)
 
@@ -543,7 +543,7 @@ class Turn(Base):
         # Connected for one project only: the bot elsewhere says so, not that it is missing.
         note = server._apps_accounts_note("acme", "cos")
         self.assertIn("Connected, but not for you in this project: gmail.", note)
-        self.assertIn("Settings, Apps", note)
+        self.assertIn("(#/settings/projects/acme/team/cos)", note)
         self.assertNotIn("ca_g1", note)
         # A turn that carries no apps never lists accounts, nor claims the bot lacks access.
         self.assertEqual(server._apps_accounts_note("hq", "cos", mounted=False), "")

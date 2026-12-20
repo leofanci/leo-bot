@@ -50,7 +50,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from core import action_log, approvals, bots, browser, browser_engine, destinations
+from core import action_log, approvals, bots, browser, browser_engine, destinations, owner_steps
 from dashboard import shell_rules
 from core.browser_engine import COMMIT_TOOLS, NAV_TOOLS, READ_TOOLS, TYPE_TOOLS
 
@@ -126,14 +126,13 @@ TOO_SOON = ("{site} takes one send every {gap} seconds. The next one can go at {
             "Send it then, or in a later run.")
 MOVED_WHILE_WAITING = "The page changed while this send waited for its turn. Nothing was sent. Open it again."
 CAPPED = ("{site} reached today's limit of {daily} sends. Nothing was sent. Try again tomorrow or ask the owner "
-          "to raise the limit in Settings, General, Browser.")
+          "to raise the limit in [Settings, General, Browser](#/settings/browser).")
 REPORT_ONLY = "This scheduled job only reports, so it does not send. Nothing was sent."
 HELD_PLAN = "{n} sends wait for one approval (Approve all in Approvals). None has gone out. Tell the user."
 REFUSED = '"{name}" is not available to this bot. This call was not performed.'
-OFF = ("Browsing is off for this bot. Ask the owner to turn it on in Settings, General, Browser, then stop. "
-       "This call was not performed.")
-READ_LEVEL = ('"{name}" changes the page, and this bot may only read in the browser. Ask the owner to allow more '
-              'in Settings, General, Browser, then stop. This call was not performed.')
+OFF = "Browsing is off for this bot. This call was not performed. {steps} Then stop."
+READ_LEVEL = ('"{name}" changes the page, and this bot may only read in the browser. This call was '
+              'not performed. {steps} Then stop.')
 BAD_URL = "This address could not be read safely, so it was not opened. Use the full https address of the page."
 NO_PAGE = "The address of this page is unknown, so no send could be checked. Nothing was sent."
 BAD_PLAN = ('leobot_plan_sends takes "sends": a list of up to {max} items, each {{"url", "text"}}: the full https '
@@ -704,7 +703,8 @@ def _send(rid, name, arguments, sid, ctx, upstream, bkey, tt, typed, url, settin
     if unwalled and setting["level"] in LEVEL_LABELS:  # a shell beside it could send past the gate
         return _text(rid, shell_rules.BROWSER_SHELL_OFF.format(
             bot=ctx["bot"], browser=LEVEL_LABELS[setting["level"]], shell=unwalled.get("shell", "a shell"),
-            engine=unwalled.get("engine", "this engine"))), sid
+            engine=unwalled.get("engine", "this engine"),
+            page=owner_steps.bot_page(ctx["ws"], ctx["bot"]))), sid
     site = browser.site_of(url, root)
     refusal = _mode_refusal(site, mode, root)
     if refusal:
@@ -766,9 +766,9 @@ def _gate(frame, ctx, sid, upstream, root):
     setting = browser.bot_setting(ctx["ws"], ctx["bot"], root)  # re-read: the owner may change it mid-turn
     level = setting["level"]
     if level == "off":
-        return _text(rid, OFF), sid
+        return _text(rid, OFF.format(steps=owner_steps.browser(ctx["ws"], ctx["bot"]))), sid
     if level == "read" and name not in READ_TOOLS and name not in NAV_TOOLS and name != CLICK:
-        return _text(rid, READ_LEVEL.format(name=name)), sid
+        return _text(rid, READ_LEVEL.format(name=name, steps=owner_steps.browser(ctx["ws"], ctx["bot"]))), sid
     mode = _mode_of(upstream, setting)
     if mode == "my_chrome" and name in CHROME_TAB_TOOLS:
         return _text(rid, CHROME_TABS), sid

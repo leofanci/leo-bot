@@ -371,7 +371,10 @@ class Turn(Root):
 
     def test_token_minted_when_on_and_revoked_after(self):
         self.assertNotIn("browser_token", self.run_turn()[0])  # level off: no token, no server
-        self.assertNotIn("## Browser", self.run_turn()[0]["prompt"])
+        off = self.run_turn()[0]["prompt"]
+        self.assertIn("Your web browser is off in this project", off)
+        self.assertIn("/team/cos)", off)  # the page where the owner turns it on
+        self.assertNotIn("agent_browser_", off)
         browser.set_bot("hq", "cos", "write", "bot", self.root)
         kw = self.run_turn()[0]
         self.assertEqual(len(kw["browser_token"]), 64)
@@ -439,7 +442,7 @@ class Turn(Root):
                 mock.patch.object(server.shell_rules, "can_sandbox", return_value=False):
             browser.set_bot("hq", "cos", "write", "bot", self.root)
             self.assertEqual(self.run_turn(), [])  # refused before any model run
-            self.assertIn("Settings, General, Browser", self.out)
+            self.assertIn("(#/settings/projects/", self.out)
             self.assertIn("Asks before sending", self.out)
             self.assertIn("Full access", self.out)
             browser.set_bot("hq", "cos", "read", "bot", self.root)  # Only reads: the pair is allowed

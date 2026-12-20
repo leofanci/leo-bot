@@ -1,0 +1,56 @@
+"""What a bot tells the owner when it lacks access: the exact clicks, and a link chat can open."""
+import json
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+from core import owner_steps
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_JS = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
+
+
+def chat_html(text):
+    fns = "\n".join(re.search(rf"^function {n}\(.*?\n}}\n", APP_JS, re.S | re.M).group(0)
+                    for n in ("formatInlineMd", "formatBlocks", "formatChatText"))
+    one = "\n".join(re.search(rf"^(?:const|function) {n}\b.*$", APP_JS, re.M).group(0) for n in ("esc", "normalizeDashes"))
+    script = f"{one}\n{fns}\nprocess.stdout.write(formatChatText({json.dumps(text)}));"
+    return subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+
+
+class Steps(unittest.TestCase):
+    def test_each_names_the_page_and_the_buttons_on_it(self):
+        page = "(#/settings/projects/acme/team/cos)"
+        self.assertIn(page, owner_steps.allow_app("acme", "cos"))
+        self.assertIn(page, owner_steps.raise_app("acme", "cos"))
+        self.assertIn(page, owner_steps.browser("acme", "cos"))
+        self.assertIn("(#/settings/apps)", owner_steps.connect_app())
+        # The words are the ones on the screen: a renamed button must rename its step.
+        for text in ("Apps it may use here", "Let it use an account", "Let a bot use this"):
+            self.assertIn(text, APP_JS)
+        self.assertIn('"Apps it may use here"', owner_steps.allow_app("acme", "cos"))
+        self.assertIn('"Let it use an account"', owner_steps.allow_app("acme", "cos"))
+        self.assertIn('"Let a bot use this"', owner_steps.connect_app())
+        self.assertIn("<h3>Browser</h3>", APP_JS)
+
+
+class ChatLinks(unittest.TestCase):
+    def test_a_settings_link_opens(self):
+        self.assertIn('<a href="#/settings/projects/acme/team/cos">Open my settings</a>',
+                      chat_html("See [Open my settings](#/settings/projects/acme/team/cos)."))
+
+    def test_no_other_link_is_made(self):
+        for url in ("https://acme.example", "javascript:alert(1)", "#/project/acme/delete",
+                    '#/settings/apps" onclick="x', "//acme.example#/settings/apps"):
+            self.assertNotIn("<a ", chat_html(f"[go]({url})"), url)
+
+    def test_steps_right_after_a_sentence_are_a_list(self):
+        html = chat_html("I cannot send yet:\n1. Open it\n2. Press Save\nThen tell me.")
+        self.assertIn("<ol", html)
+        self.assertEqual(html.count("<li>"), 2)
+        self.assertIn("<p>Then tell me.</p>", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
