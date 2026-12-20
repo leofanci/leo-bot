@@ -89,9 +89,10 @@ _PUBLISH = {"npm", "pnpm", "yarn", "twine", "cargo", "gem", "poetry", "flit", "d
 
 NEVER = "This command could wreck the machine, so Leo Bot never runs it."
 UNREADABLE = "Leo Bot could not read this command (unbalanced quotes): write it plainly."
-BROWSER_SHELL_OFF = ("This did not run: {bot}'s browser is set to {browser} (Settings, General, Browser) and its shell "
-                     "to {shell} (Team), and on {engine} Leo Bot cannot keep that shell away from the browser, "
-                     "so a command could send past your approvals. Set the browser to Only reads or Off, or "
+BROWSER_SHELL_OFF = ("This did not run: {bot}'s browser is set to {browser} and its shell "
+                     "to {shell}, and on {engine} Leo Bot cannot keep that shell away from the browser, "
+                     "so a command could send past your approvals. On [its settings page]({page}), set the "
+                     "browser to Only reads or Off, or "
                      "the shell to a level without commands, then ask again.")
 NO_SANDBOX = ("This bot's browser can send, and this machine has no sandbox to keep shell commands away from "
               "the browser, so shell commands are off while it browses. Ask the owner to set the browser to "

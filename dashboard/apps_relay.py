@@ -26,7 +26,7 @@ import secrets
 import threading
 import time
 
-from core import action_log, app_preview, app_rules, approvals, bots, composio, destinations, integrations
+from core import action_log, app_preview, app_rules, approvals, bots, composio, destinations, integrations, owner_steps
 
 MAX_AGE = 1800  # hard cap; a token normally dies with its chat request
 METHODS = ("initialize", "ping", "tools/list", "tools/call")
@@ -38,19 +38,18 @@ NEW_DESTINATION = ("Held, not run: {title} names {where}, which this workspace h
 HELD_BATCH = ("{n} actions wait for one approval (Approve all in Approvals): {titles}. None has run. "
               "Tell the user the plan is waiting for one click.")
 RAN = "Ran on its own: {title}. Say in your reply what went out."
-CONNECT = ('"{slug}": no {toolkit} account is connected. Ask the owner to connect {toolkit} in Settings, Apps '
-           'and let you use it in this project, then stop. This call was not performed.')
-NOT_YOURS = ('"{slug}": {toolkit} is connected, but you may not use it in this project. Tell the owner '
-             'that, and that Settings, Apps is where they let you use it, then stop. This call was not performed.')
-READ_GRANT = ('"{slug}": you may only read {toolkit}. If the job needs this, ask the owner to change you to '
-              '"Asks before sending" or "Sends on its own" for {toolkit} in Settings, Apps, then stop. '
-              'This call was not performed.')
+CONNECT = ('"{slug}": no {toolkit} account is connected. This call was not performed. '
+           '{steps} Then stop.')
+NOT_YOURS = ('"{slug}": {toolkit} is connected, but you may not use it in this project. '
+             'This call was not performed. {steps} Then stop.')
+READ_GRANT = ('"{slug}": you may only read {toolkit}. This call was not performed. If the job needs it: '
+              '{steps} Then stop.')
 NOT_SENT = "Did not go out: {title} ({why})."
 REFUSED = '"{slug}" is not available to this bot. This call was not performed.'
 REPORT_ONLY = '"{slug}" is not a read, and this scheduled job only reports. This call was not performed.'
 UNREADABLE = "This call could not be read as a list of app tools. It was not performed."
 CAPPED = ("Not sent: {title}. {account} reached today's limit of {daily} sends. Try again tomorrow or ask "
-          "the owner to raise it in Settings, Apps.")
+          "the owner to raise it in [Settings, Apps](#/settings/apps).")
 PICK_ACCOUNT = ('"{slug}": set "account" on the tool to one of your {toolkit} accounts here: '
                 '{choices}. This call was not performed.')
 
@@ -149,11 +148,13 @@ def pick_account(call, toolkit, mine, root=bots.ROOT):
     return None, PICK_ACCOUNT.format(slug=call["tool_slug"], toolkit=toolkit, choices=choices_text(ids, root))
 
 
-def no_access(slug, toolkit, root=bots.ROOT):
+def no_access(slug, toolkit, ws, bot, root=bots.ROOT):
     """Why a bot with no account of this app cannot run the call: none is connected, or the
     owner has not let this bot use the connected ones in this project."""
     connected = any(row.get("toolkit") == toolkit for row in integrations.known(root).values())
-    return (NOT_YOURS if connected else CONNECT).format(slug=slug, toolkit=toolkit)
+    if connected:
+        return NOT_YOURS.format(slug=slug, toolkit=toolkit, steps=owner_steps.allow_app(ws, bot))
+    return CONNECT.format(slug=slug, toolkit=toolkit, steps=owner_steps.connect_app())
 
 
 def _error(rid, code, message):
@@ -220,8 +221,9 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
         if verdict == "refuse":
             # An app Leo Bot knows but this bot may not use here: the owner can fix that in Settings, Apps.
             known = tk and tk not in app_rules.BLOCKED_TOOLKITS
-            notes.append(no_access(c["tool_slug"], tk, root) if known and tk not in grant else
-                         READ_GRANT.format(slug=c["tool_slug"], toolkit=tk) if known and grant.get(tk) == "read" else
+            notes.append(no_access(c["tool_slug"], tk, ctx["ws"], ctx["bot"], root) if known and tk not in grant else
+                         READ_GRANT.format(slug=c["tool_slug"], toolkit=tk,
+                                           steps=owner_steps.raise_app(ctx["ws"], ctx["bot"])) if known and grant.get(tk) == "read" else
                          REFUSED.format(slug=c["tool_slug"]))
             continue
         if refusal:

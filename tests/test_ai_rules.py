@@ -52,7 +52,7 @@ class TestAiRules(unittest.TestCase):
         from dashboard.ai_rules import CHAT_RAIL
         self.assertIn("Given a job, do it end to end", CHAT_RAIL)
         self.assertIn("Ask only when blocked", CHAT_RAIL)
-        self.assertIn("connect it in Apps", CHAT_RAIL)          # a missing app or account
+        self.assertIn("[Connect it in Apps](#/settings/apps)", CHAT_RAIL)          # a missing app or account
         self.assertIn("one multi-execute", CHAT_RAIL)           # a whole plan, one approval
         self.assertIn("acts on its own", CHAT_RAIL)
         self.assertNotIn("Need input? Ask ONE question.", CHAT_RAIL)

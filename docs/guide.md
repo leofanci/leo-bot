@@ -104,6 +104,8 @@ Settings has four parts. Search at the top finds a setting by name; Enter opens 
 
 ### Apps: accounts and permissions
 
+A bot that lacks an app or its browser answers with the steps and a link to the right settings page.
+
 Connect an account once in **Settings, Apps**, with your own free Composio key. A new account can be used by nobody. On its card, *Let a bot use this* asks for a project, a bot and a level, so a mailbox can belong to one bot in one project:
 
 - **Only reads**: it can look, never send or change anything.

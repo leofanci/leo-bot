@@ -165,7 +165,8 @@ class Gate(unittest.TestCase):
     def test_ungranted_app_asks_the_owner_to_connect_it(self):
         reply = self.handle(multi({"tool_slug": "INSTAGRAM_GET_USER_INFO", "arguments": {}}))
         out = text_of(reply)
-        self.assertIn("Ask the owner to connect instagram in Settings, Apps", out)
+        self.assertIn("no instagram account is connected", out)
+        self.assertIn("(#/settings/apps)", out)
         self.assertIn("This call was not performed.", out)
         self.assertEqual(self.up.frames, [])
 
@@ -174,7 +175,7 @@ class Gate(unittest.TestCase):
         integrations.set_access("hq", "cos", "ca_g1", None, self.root)
         out = text_of(self.handle(multi({"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}})))
         self.assertIn("gmail is connected, but you may not use it in this project", out)
-        self.assertIn("Settings, Apps", out)
+        self.assertIn("(#/settings/projects/hq/team/cos)", out)
         self.assertNotIn("work", out)  # another project's account is not named
 
     def acts(self):
@@ -325,7 +326,7 @@ class Gate(unittest.TestCase):
     def test_read_grant_refuses_write(self):
         reply = self.handle(multi({"tool_slug": "GOOGLEDRIVE_UPLOAD_FILE", "arguments": {}}))
         self.assertIn("you may only read googledrive", text_of(reply))
-        self.assertIn("ask the owner", text_of(reply))
+        self.assertIn('change "Only reads" to "Asks before sending"', text_of(reply))
         self.assertEqual(approvals.pending(self.root), [])
 
     def test_hidden_meta_tool_refused(self):

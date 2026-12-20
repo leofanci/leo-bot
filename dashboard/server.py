@@ -60,7 +60,7 @@ from core import helpers  # noqa: E402
 from core import plans, team_changes, workflows  # noqa: E402
 from core import loop_templates  # noqa: E402
 from core import canvas_store  # noqa: E402
-from core import app_rules, browser, browser_engine, composio, integrations, people, ws_logos  # noqa: E402
+from core import app_rules, browser, browser_engine, composio, integrations, owner_steps, people, ws_logos  # noqa: E402
 import apps_relay        # noqa: E402
 import os_relay          # noqa: E402
 import ws                # noqa: E402
@@ -2903,7 +2903,7 @@ def _integrations_view():
     return view
 
 
-_HOW_IT_RUNS = {"act": "acts on its own", "write": "waits for approval", "read": "reads only"}
+_HOW_IT_RUNS = {"act": "acts on its own", "write": "is ready: each send waits for the owner's click", "read": "reads only"}
 
 BROWSER_NOTE = (
     "## Browser\n"
@@ -2915,6 +2915,7 @@ BROWSER_NOTE = (
     "own, a send goes out at once and counts toward a listed site's daily limit; past the limit it is "
     "refused until tomorrow.\n"
     "Your level: {level}.{report}")
+BROWSER_OFF_NOTE = "## Browser\nYour web browser is off in this project. Only when a job needs it: {steps}"
 _BROWSER_WHERE = {"bot": "your own browser, with the logins the owner saved for you",
                   "my_chrome": "your own tab of the owner's Chrome (tab tools are off there)"}
 _BROWSER_LEVELS = {"read": "Only reads (open and read pages, and follow links: snapshot, then click a link by its @ref; "
@@ -2942,8 +2943,7 @@ def _apps_accounts_note(ws, bot, mounted=True):
                     - set(mine) - app_rules.BLOCKED_TOOLKITS)
     if closed:
         lines.append(f"- Connected, but not for you in this project: {', '.join(closed)}. When a job needs one, say "
-                     "exactly that (never that it is not connected) and that the owner can let you use it in "
-                     "Settings, Apps. Then stop.")
+                     "exactly that (never that it is not connected). " + owner_steps.allow_app(ws, bot) + " Then stop.")
     if not lines:
         return ""
     several = mounted and any(len(ids) > 1 for ids in mine.values())
@@ -4851,7 +4851,7 @@ class Handler(BaseHTTPRequestHandler):
             # worst). This machine only: never a server or a runner.
             supports = getattr(engine, "supports", ())
             # The bot's browser: on every private turn its engine can carry it, when the owner set its
-            # level above off (Settings, General, Browser). Never a thread an invited person can see, never a
+            # level above off (the bot's page in Settings). Never a thread an invited person can see, never a
             # runner (the gate and its send counts live in this process).
             browse_setting = browser.bot_setting(ws, bot_id, ROOT)
             browse = (not locked and engine.kind != "runner" and "browser" in supports
@@ -4866,7 +4866,8 @@ class Handler(BaseHTTPRequestHandler):
                     and (getattr(engine, "own_sandbox", False) or not shell_rules.can_sandbox())):
                 return BROWSER_SHELL_OFF.format(
                     bot=bot_id, browser=_BROWSER_LEVELS[browse_setting["level"]].split(" (")[0],
-                    shell=SHELL_LEVELS.get(shell_level, SHELL_LEVELS["full"])[0], engine=engine.label)
+                    shell=SHELL_LEVELS.get(shell_level, SHELL_LEVELS["full"])[0], engine=engine.label,
+                    page=owner_steps.bot_page(ws, bot_id))
             folder_rows, read_dirs, edit_dirs = _turn_folders(
                 ws, room, bot_id, locked=locked, may_edit=may_edit,
                 drop_edit=False, engine=engine, shell=bool(shell_level))
@@ -4961,6 +4962,10 @@ class Handler(BaseHTTPRequestHandler):
                     x for x in (workspace, _apps_accounts_note(ws, bot_id, mounted=mount)) if x) or None
             if browse:
                 workspace = "\n\n".join(x for x in (workspace, _browser_note(browse_setting, job_mode)) if x)
+            elif (not locked and not person and engine.kind != "runner" and "browser" in supports
+                  and browse_setting["level"] == "off"):
+                workspace = "\n\n".join(x for x in (workspace, BROWSER_OFF_NOTE.format(
+                    steps=owner_steps.browser(ws, bot_id))) if x)
             if locked:
                 workspace = "\n\n".join(x for x in (workspace, SHARED_NOTE) if x)
             elif engine.kind == "api":

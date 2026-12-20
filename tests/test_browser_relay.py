@@ -131,7 +131,8 @@ class Gate(unittest.TestCase):
 
     def test_off_refuses_everything(self):
         reply = self.handle(call(P + "snapshot"))
-        self.assertEqual(text_of(reply), browser_relay.OFF)
+        self.assertIn("Browsing is off for this bot", text_of(reply))
+        self.assertIn("(#/settings/projects/", text_of(reply))
         self.assertEqual(self.up.frames, [])
 
     def test_read_level_refuses_typing(self):
@@ -384,7 +385,8 @@ class Gate(unittest.TestCase):
 
     def test_plan_tool_refused_when_off(self):
         reply = self.handle(call(browser_relay.PLAN_TOOL, sends=[{"url": self.page, "text": "x"}]))
-        self.assertEqual(text_of(reply), browser_relay.OFF)
+        self.assertIn("Browsing is off for this bot", text_of(reply))
+        self.assertIn("(#/settings/projects/", text_of(reply))
 
     def test_forward_marks_outside(self):
         self.level("read")
@@ -903,7 +905,8 @@ class Round2(FinalReview):
             self.handle(call(P + "fill", text="Hi"), up)
             line = text_of(self.handle(call(P + "click"), up))
             self.assertEqual(line, shell_rules.BROWSER_SHELL_OFF.format(
-                bot="b1", browser=browser_relay.LEVEL_LABELS[level], shell="Full access", engine="Codex"))
+                bot="b1", browser=browser_relay.LEVEL_LABELS[level], shell="Full access", engine="Codex",
+                page=f"#/settings/projects/acme/team/b1"))
             self.assertEqual(up.calls(), [P + "fill"])
         self.assertEqual(approvals.load(self.root), [])
         # a walled shell: the send goes on as before

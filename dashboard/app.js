@@ -11,6 +11,8 @@ function formatInlineMd(s){
   t=t.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
   t=t.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g,"<em>$1</em>");
   t=t.replace(/_([^_\n]+)_/g,"<em>$1</em>");
+  // A bot's link to a settings page (core/owner_steps.py). No other address becomes a link.
+  t=t.replace(/\[([^\[\]\n]+)\]\((#\/settings\/[a-z0-9\/-]+)\)/g,'<a href="$2">$1</a>');
   return t;
 }
 
@@ -172,7 +174,10 @@ function renderMemoBody(b,type){
 
 // Chat text: paragraphs and lists, with @mentions as accent-colored names.
 function formatChatText(raw){
-  return formatBlocks(raw).replace(/(^|[\s>(])@([a-z][a-z0-9-]*)/g, '$1<b class="mention">@$2</b>');
+  // Steps right under a sentence, or a sentence right under steps, are blocks of their own.
+  const item = /^\s*(?:[-*•]|\d+[.)])\s/, lines = String(raw ?? "").replace(/\r\n/g, "\n").split("\n");
+  const text = lines.map((l, i) => i && l.trim() && lines[i-1].trim() && !/^\s/.test(l) && item.test(l) !== item.test(lines[i-1]) ? "\n" + l : l).join("\n");
+  return formatBlocks(text).replace(/(^|[\s>(])@([a-z][a-z0-9-]*)/g, '$1<b class="mention">@$2</b>');
 }
 const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/(^-|-$)/g,"");
 function toast(m,sticky){const t=$("#toast");t.textContent=m;t.style.opacity=1;clearTimeout(t._timer);if(!sticky)t._timer=setTimeout(()=>t.style.opacity=0,2400);}
