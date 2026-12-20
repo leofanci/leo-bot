@@ -86,6 +86,14 @@ class WebviewSwift(unittest.TestCase):
         watch = watch[:watch.index("private func readToken") if "private func readToken" in watch else len(watch)]
         self.assertNotIn("runStartScript(", watch.split("waitUp(")[0])
 
+    def test_fast_restart_between_two_pings_logs_in_again(self):
+        # A new server has a new token: a window that never saw the old one go must still log in.
+        watch = self.src[self.src.index("private func watch"):]
+        up = watch[watch.index("if ping(repo)"):watch.index("waitUp(")]
+        self.assertIn("if readToken(repo) != openedToken { openDashboard(repo) }", up)
+        opened = self.src[self.src.index("private func openDashboard"):]
+        self.assertIn("openedToken = token", opened[:200])
+
     def test_server_pid_reset_and_checked(self):
         run = self.src[self.src.index("private func runStartScript"):]
         self.assertIn("serverPID = 0", run[:120])
