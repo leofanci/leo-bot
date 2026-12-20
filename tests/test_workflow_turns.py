@@ -1382,6 +1382,19 @@ class ServerDrivenRuns(_Turns):
             {**server.OWNER, "drive": {"mode": "auto", "job": "j1", "outside": True}}, "acme", team,
             {"id": "acme/general", "kind": "channel"}, False, self.root)
         self.assertTrue(got[1]["outside"])  # the job's run held outside content
+        # A restart during step 1: the run is on disk, its thread is not. Continue keeps the mark.
+        workflows.save(self.root, dict(got[1]["run"], chat=CHAT, status="paused"))
+        for body in ({"workflow": "next"}, {"workflow": "next"}):
+            got = workflow_turns.prepare(
+                {"messages": [{"role": "user", "content": "Continue"}], "chat_id": CHAT, "room_id": "acme/general", **body},
+                server.OWNER, "acme", team, {"id": "acme/general", "kind": "channel"}, False, self.root)
+            self.assertTrue(got[1]["outside"])
+        workflows.save(self.root, dict(got[1]["run"], status="paused", phase="approve", card_phase="stage"))
+        got = workflow_turns.prepare(
+            {"messages": [{"role": "user", "content": "Yes"}], "chat_id": CHAT, "room_id": "acme/general",
+             "approval": "approved"},
+            server.OWNER, "acme", team, {"id": "acme/general", "kind": "channel"}, False, self.root)
+        self.assertTrue(got[1]["outside"])  # the owner's answer to its card too
         got = workflow_turns.prepare(
             {"messages": [{"role": "user", "content": "/idea-to-experiment an idea"}], "room_id": "acme/general",
              "drive": {"mode": "auto"}}, server.OWNER, "acme", team,

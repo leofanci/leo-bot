@@ -660,6 +660,7 @@ def _turn(body, run, wf):
     team_stage = phase == "stage" and step.team
     advice = phase in ADVISORY or (work and (workflows.drafts_only(step) or (phase == "stage" and bool(step.consult))))
     return out, {"run": run, "wf": wf, "kind": phase, "route": route, "advice": advice, "team": team_stage,
+                 "outside": bool(run.get("outside")),
                  "solo": work and not team_stage and (bool(step.consult) or workflows.drafts_only(step))}
 
 
@@ -752,9 +753,10 @@ def _approve(body, viewer, ws, team, room, shared, root, general_shared):
         if isinstance(now, str):
             return now
         _set_plan(src, msg, status="started")
-    body, ctx = _turn(body, workflows.new_run(wf, wf.description[:BRIEF_MAX], ws, room["id"]), wf)
     # The drafting turn's outside content (a web page, app data) stays with the run, wherever it goes.
-    ctx.update(plan_ref=(src, msg), outside=bool(plan.get("outside")))
+    body, ctx = _turn(body, workflows.new_run(wf, wf.description[:BRIEF_MAX], ws, room["id"],
+                                              outside=bool(plan.get("outside"))), wf)
+    ctx["plan_ref"] = (src, msg)
     return body, ctx
 
 
@@ -879,10 +881,10 @@ def prepare(body, viewer, ws, team, room, shared, root, general_shared=False):
             hint = SWITCH_ON if any("switched off" in b for b in bad) else ""
             return f"{title(wf)} cannot start here:\n" + "\n".join(f"- {b}" for b in bad) + hint
         drive = viewer.get("drive") or {}  # a run a scheduled job starts: the job's mode (never the browser's)
-        body, ctx = _turn(body, workflows.new_run(wf, brief[:BRIEF_MAX], ws, (room or {}).get("id"),
-                                                  mode=drive.get("mode"), job=drive.get("job")), wf)
-        ctx["outside"] = bool(drive.get("outside"))  # the job's run held outside content: its brief may carry it
-        return body, ctx
+        # `outside`: the job's run held outside content, so its brief may carry those words.
+        return _turn(body, workflows.new_run(wf, brief[:BRIEF_MAX], ws, (room or {}).get("id"),
+                                             mode=drive.get("mode"), job=drive.get("job"),
+                                             outside=bool(drive.get("outside"))), wf)
     if tick:
         wf = workflows.of_run(live) if live else None
         if not wf:
@@ -895,7 +897,8 @@ def prepare(body, viewer, ws, team, room, shared, root, general_shared=False):
     if live and live["phase"] == "approve" and body.get("approval") in ("approved", "rejected"):
         wf = workflows.of_run(live)
         if wf:
-            return body, {"run": live, "wf": wf, "kind": "turn", "route": None}
+            return body, {"run": live, "wf": wf, "kind": "turn", "route": None,
+                          "outside": bool(live.get("outside"))}
     return body, None
 
 

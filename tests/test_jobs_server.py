@@ -681,6 +681,16 @@ class JobTurn(unittest.TestCase):
         server.run_job(job, self.srv)
         self.assertTrue(self.asks[-1]["outside"])
 
+    def test_proposal_a_crashed_turn_left_counts_as_outside(self):
+        # The server died mid-turn: nobody knows what that turn had read when it proposed.
+        with mock.patch.object(jobs.time, "time", return_value=time.time() - 60):
+            jobs.add_proposal(self.root, {"chat": "c-old", "ws": WS, **self.NEW})
+        with mock.patch.object(server.general, "view", return_value={**server.general.view(), "loop_mode": "report"}):
+            server._job_cards_for_turn("c-old", WS, {"id": f"{WS}/dm-cmo"}, "cmo", True, lambda t: None,
+                                       outside=False, since=time.time())
+        [job] = jobs.load(self.root)
+        self.assertEqual((job["mode"], job.get("text_outside")), ("report", True))
+
     def test_outside_content_cannot_raise_a_job(self):
         jid = jobs.create(self.root, ws=WS, bot="cmo", skill="positioning", name="weekly", message="m",
                           schedule="every 6h", cap=1, mode="report", stop="s")["id"]

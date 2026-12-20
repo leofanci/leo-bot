@@ -3166,11 +3166,12 @@ def _team_card_action(verb, chat, msg):
         return 200, {"ok": True, "team": _set_team(chat, msg, status="applied", card=card_id)}
 
 
-def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True):
+def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True, since=0.0):
     """Take this thread's job proposals; when `allowed`, apply each that still checks out (the
     turn's own workspace, room and bot, never the proposal's) and return its receipt, with
     Undo. Else drop them. `outside`: the turn held outside content, so a proposal raises nothing
-    and its job starts every run as outside content (job_cards.hold_autonomy)."""
+    and its job starts every run as outside content (job_cards.hold_autonomy). `since`: when this
+    turn began; an older proposal is one a crashed turn left, so it counts as outside too."""
     if not isinstance(chat, str) or not chat:
         return []
     try:
@@ -3182,13 +3183,14 @@ def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True):
         return []
     cards, projects = [], db.tree()
     for prop in proposed:
+        tainted = outside or float(prop.get("created") or 0) < since
         try:
             ok = job_cards.proposal(ROOT, thread_ws=ws, op=prop.get("op"), job_id=prop.get("job_id"),
                                     fields=prop.get("fields") if isinstance(prop.get("fields"), dict) else {},
                                     projects=projects)
-            ok, held = job_cards.hold_autonomy(ROOT, ok) if outside else (ok, None)
+            ok, held = job_cards.hold_autonomy(ROOT, ok) if tainted else (ok, None)
             line, undo, job_id = job_cards.apply(ROOT, {"ws": ws, "job": {k: ok[k] for k in ("op", "job_id", "fields")}},
-                                                 projects, outside=outside)
+                                                 projects, outside=tainted)
         except ValueError as e:
             notice(f"Job not saved: {e}")
             continue
@@ -5808,7 +5810,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 receipts = _job_cards_for_turn(getattr(sess, "session_id", None), ws, room, bot_id,
                                                allowed=not job and not shared and not person,
-                                               notice=lambda t: _quiet(notice, t), outside=turn.outside)
+                                               notice=lambda t: _quiet(notice, t), outside=turn.outside,
+                                               since=turn_started)
             except Exception:  # noqa: BLE001 - the turn is still saved
                 traceback.print_exc()
                 receipts = []
