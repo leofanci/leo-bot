@@ -67,7 +67,8 @@ class Base(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
-        integrations.note_known(ACCTS, self.root)  # joins HQ, as a first connect does
+        integrations.note_known(ACCTS, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "write", self.root)
 
 
 class Relay(Base):
@@ -113,18 +114,19 @@ class IntegrationsApi(Base):
         self.assertEqual(integrations.api_key(self.root), "ak_topsecret999")
         for method, path, body in (("GET", "/api/integrations", None),
                                    ("GET", "/api/integrations/catalog?q=gm", None),
-                                   ("POST", "/api/integrations/grants",
-                                    {"ws": "hq", "bot": "cos", "apps": {"gmail": "read"}})):
+                                   ("POST", "/api/integrations/access",
+                                    {"ws": "hq", "bot": "cos", "account": "ca_g1", "scope": "read"})):
             code, data, _, raw = request(method, path, body)
             self.assertEqual(code, 200, path)
             self.assertNotIn(b"ak_topsecret999", raw, path)
         code, data, _, _ = request("GET", "/api/integrations")
         self.assertEqual((data["configured"], data["connected"]), (True, ["gmail"]))
         self.assertTrue(any("instagram" in g["apps"] for g in data["pinned"]))
-        self.assertEqual(data["grants"]["hq"]["cos"], {"gmail": "read"})
+        self.assertEqual(data["access"], {"hq": {"cos": {"ca_g1": "read"}}})
         self.assertEqual(data["accounts"], ACCTS)
-        self.assertEqual(data["picked"], {"hq": {"gmail": ["ca_g1"]}})
-        self.assertEqual(data["workspaces"], [{"id": "hq", "name": "HQ"}])
+        # Each project with the bots switched on there: what "Let a bot use this" offers.
+        self.assertEqual(data["workspaces"], [{"id": "hq", "name": "HQ", "bots": [
+            {"id": "cos", "name": "Chief of Staff", "icon": mock.ANY}]}])
 
     def test_offline_view_keeps_last_accounts(self):
         integrations.set_key("ak_x", self.root)
@@ -133,21 +135,22 @@ class IntegrationsApi(Base):
         self.assertTrue(data["offline"])
         self.assertEqual(data["accounts"], ACCTS)
 
-    def test_pick_account_for_a_project(self):
-        tree = [{"slug": "acme", "name": "Acme"}]
+    def test_let_a_bot_use_an_account(self):
+        url, tree = "/api/integrations/access", [{"slug": "acme", "name": "Acme"}]
+        good = {"ws": "acme", "bot": "social", "account": "ca_g1", "scope": "act"}
         with mock.patch.object(server.db, "tree", return_value=tree):
-            code, data, _, _ = request("POST", "/api/integrations/accounts",
-                                       {"ws": "acme", "account": "ca_g1", "on": True})
-            self.assertEqual((code, data["picked"]), (200, {"gmail": ["ca_g1"]}))
-            self.assertEqual(request("POST", "/api/integrations/accounts",
-                                     {"ws": "acme", "account": "ca_g1", "on": True}, origin=False)[0], 403)
-            self.assertEqual(request("POST", "/api/integrations/accounts",
-                                     {"ws": "gone", "account": "ca_g1", "on": True})[0], 400)
-            self.assertEqual(request("POST", "/api/integrations/accounts",
-                                     {"ws": "acme", "account": "ca_nope", "on": True})[0], 400)
+            code, data, _, _ = request("POST", url, good)
+            self.assertEqual((code, data), (200, {"ws": "acme", "bot": "social", "access": {"ca_g1": "act"}}))
+            self.assertEqual(request("POST", url, good, origin=False)[0], 403)
+            # An unknown project must not fall back to HQ and open the account there.
+            for bad in ({"ws": "gone"}, {"account": "ca_nope"}, {"bot": "nobody"}, {"scope": "all"}):
+                self.assertEqual(request("POST", url, {**good, **bad})[0], 400, bad)
+            self.assertEqual(request("POST", url, {k: v for k, v in good.items() if k != "scope"})[0], 400)
             view = request("GET", "/api/integrations")[1]
-        self.assertEqual(view["picked"]["acme"], {"gmail": ["ca_g1"]})
-        self.assertEqual(integrations.accounts_for("hq", self.root), {"gmail": ["ca_g1"]})  # both now
+            self.assertEqual(view["access"], {"hq": {"cos": {"ca_g1": "write"}}, "acme": {"social": {"ca_g1": "act"}}})
+            code, data, _, _ = request("POST", url, {**good, "scope": None})
+        self.assertEqual((code, data["access"]), (200, {}))
+        self.assertEqual(integrations.all_access(self.root), {"hq": {"cos": {"ca_g1": "write"}}})
 
     def test_rename_account(self):
         with mock.patch.object(server.composio, "rename_account") as ren:
@@ -162,7 +165,8 @@ class IntegrationsApi(Base):
     def test_disconnect_account(self):
         tree = [{"slug": "acme", "name": "Acme"}]
         with mock.patch.object(server.db, "tree", return_value=tree):
-            request("POST", "/api/integrations/accounts", {"ws": "acme", "account": "ca_g1", "on": True})
+            request("POST", "/api/integrations/access",
+                    {"ws": "acme", "bot": "cos", "account": "ca_g1", "scope": "read"})
         with mock.patch.object(server.composio, "disconnect_account") as dc:
             self.assertEqual(request("POST", "/api/integrations/disconnect", {"account": "ca_g1"}, origin=False)[0], 403)
             dc.assert_not_called()
@@ -203,15 +207,13 @@ class IntegrationsApi(Base):
         ren.assert_not_called()
 
     def test_deleted_project_leaves_no_apps_behind(self):
-        integrations.set_account("acme", "ca_g1", True, self.root)
-        integrations.set_grant("acme", "cos", {"gmail": "write"}, self.root)
+        integrations.set_access("acme", "cos", "ca_g1", "write", self.root)
         with mock.patch.object(server.fileops, "delete_project", return_value={"slug": "acme", "deleted": True}):
             self.assertEqual(request("POST", "/api/project/acme/delete", {})[0], 200)
         self.assertEqual(integrations.accounts_for("acme", self.root), {})
-        self.assertEqual(integrations.grant("acme", "cos", self.root), {})
 
     def test_refused_project_delete_keeps_apps(self):
-        integrations.set_account("acme", "ca_g1", True, self.root)
+        integrations.set_access("acme", "cos", "ca_g1", "write", self.root)
         with mock.patch.object(server.fileops, "delete_project", side_effect=server.fileops.ActionError("in use")):
             self.assertNotEqual(request("POST", "/api/project/acme/delete", {})[0], 200)
         self.assertEqual(integrations.accounts_for("acme", self.root), {"gmail": ["ca_g1"]})
@@ -287,19 +289,6 @@ class IntegrationsApi(Base):
             code, data, _, _ = request("POST", "/api/integrations/connect", {"toolkit": "gmail"})
         self.assertEqual((code, data), (200, link))
 
-    def test_grants_unknown_workspace_400(self):
-        # An unknown workspace must not fall back to HQ and grant an HQ bot apps.
-        with mock.patch.object(server.db, "tree", return_value=[]):
-            code = request("POST", "/api/integrations/grants",
-                           {"ws": "gone-project", "bot": "cos", "apps": {"gmail": "write"}})[0]
-        self.assertEqual(code, 400)
-        self.assertEqual(integrations.all_grants(self.root), {})
-
-    def test_grants_invalid_400(self):
-        self.assertEqual(request("POST", "/api/integrations/grants",
-                                 {"ws": "hq", "bot": "cos", "apps": {"firecrawl": "write"}})[0], 400)
-
-
 class Approve(Base):
     def setUp(self):
         super().setUp()
@@ -367,7 +356,7 @@ class Approve(Base):
 
     def test_approve_still_runs_after_grant_raised_to_act(self):
         # Held under "write"; the owner then lets the bot act on its own: the card still runs.
-        integrations.set_grant("hq", "cos", {"gmail": "act"}, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "act", self.root)
         with mock.patch.object(server.composio, "execute", return_value={"successful": True, "data": {}}) as ex:
             code, data, _, _ = request("POST", self.path + "/approve", {})
         self.assertEqual((code, data["status"]), (200, "done"))
@@ -393,7 +382,7 @@ class Approve(Base):
         self.assertEqual(approvals.count_app_sends(approvals.load(self.root), "ca_g1", time.time()), 2)
 
     def test_approve_refused_after_grant_removed(self):
-        integrations.set_grant("hq", "cos", {}, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", None, self.root)
         with mock.patch.object(server.composio, "execute") as ex:
             code, data, _, _ = request("POST", self.path + "/approve", {})
         self.assertEqual(code, 409)
@@ -409,11 +398,12 @@ class Approve(Base):
     def test_approve_refused_when_account_unpicked(self):
         # The card named this account: it never runs on another one instead.
         integrations.note_known(ACCTS + [{"id": "ca_g2", "toolkit": "gmail", "label": "other"}], self.root)
+        integrations.set_access("hq", "cos", "ca_g2", "write", self.root)
         rec = approvals.add_app_action(self.root, ws="hq", room="hq/general", chat=self.chat, bot="cos",
                                        person="ceo", toolkit="gmail", slug="GMAIL_SEND_EMAIL",
                                        arguments={}, account="ca_g1")
         self.assertEqual(rec["preview"]["fields"][0], ["Account", "work"])
-        integrations.set_account("hq", "ca_g1", False, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", None, self.root)
         with mock.patch.object(server.composio, "execute") as ex:
             self.assertEqual(request("POST", f"/api/approvals/{rec['id']}/approve", {})[0], 409)
         ex.assert_not_called()
@@ -421,6 +411,8 @@ class Approve(Base):
     def test_approve_runs_on_the_held_account(self):
         two = ACCTS + [{"id": "ca_g2", "toolkit": "gmail", "label": "other"}]
         integrations.note_known(two, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "read", self.root)  # the held account's level counts
+        integrations.set_access("hq", "cos", "ca_g2", "write", self.root)
         rec = approvals.add_app_action(self.root, ws="hq", room="hq/general", chat=self.chat, bot="cos",
                                        person="ceo", toolkit="gmail", slug="GMAIL_SEND_EMAIL",
                                        arguments={}, account="ca_g2")
@@ -522,31 +514,41 @@ class Turn(Base):
             h._handle_ask({"messages": [{"role": "user", "content": text}]})
         return seen, lead, sink.getvalue().decode()
 
-    def test_project_without_picked_account_has_no_app_turn(self):
+    def test_project_without_access_has_no_app_turn(self):
         tree = [{"slug": "acme", "name": "Acme"}]
-        integrations.set_grant("acme", "cos", {"gmail": "write"}, self.root)
         with mock.patch.object(server.db, "tree", return_value=tree):
             self.assertEqual(server.integrations.effective_grant("acme", "cos", self.root), {})
-            integrations.set_account("acme", "ca_g1", True, self.root)
+            integrations.set_access("acme", "cos", "ca_g1", "write", self.root)
             self.assertEqual(server.integrations.effective_grant("acme", "cos", self.root), {"gmail": "write"})
 
-    def test_accounts_note_lists_only_this_workspace(self):
+    def test_accounts_note_lists_only_this_bots_accounts_here(self):
         integrations.note_known(ACCTS + [{"id": "ca_g2", "toolkit": "gmail", "label": "side"}], self.root)
-        integrations.set_account("hq", "ca_g2", False, self.root)
-        integrations.set_account("acme", "ca_g2", True, self.root)
-        note = server._apps_accounts_note("hq", {"gmail": "write"})
-        self.assertIn('"ca_g1" (work)', note)
+        integrations.set_access("acme", "cos", "ca_g2", "write", self.root)
+        integrations.set_access("hq", "social", "ca_g2", "write", self.root)
+        note = server._apps_accounts_note("hq", "cos")
+        self.assertIn('- gmail: "ca_g1" (work) waits for approval', note)
         self.assertNotIn("ca_g2", note)
-        self.assertEqual(server._apps_accounts_note("demo", {"gmail": "write"}), "")
+        self.assertNotIn("not for you", note)
 
-    def test_accounts_note_says_how_each_app_runs_and_what_to_connect(self):
-        integrations.set_grant("hq", "cos", {"gmail": "act", "instagram": "act"}, self.root)
-        note = server._apps_accounts_note("hq", {"gmail": "act"}, bot="cos")
-        self.assertIn("- gmail (acts on its own)", note)
-        self.assertIn("instagram: no account connected", note)
-        self.assertIn("connect", note)
-        integrations.set_grant("hq", "cos", {"gmail": "write"}, self.root)
-        self.assertIn("- gmail (waits for approval)", server._apps_accounts_note("hq", {"gmail": "write"}, bot="cos"))
+    def test_accounts_note_says_how_each_account_runs(self):
+        integrations.note_known(ACCTS + [{"id": "ca_g2", "toolkit": "gmail", "label": "side"}], self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "act", self.root)
+        self.assertNotIn('set "account"', server._apps_accounts_note("hq", "cos"))  # one: no choice
+        integrations.set_access("hq", "cos", "ca_g2", "read", self.root)
+        note = server._apps_accounts_note("hq", "cos")
+        self.assertIn('"ca_g1" (work) acts on its own, "ca_g2" (side) reads only', note)
+        self.assertIn('set "account"', note)
+
+    def test_accounts_note_tells_a_connected_app_the_bot_may_not_use(self):
+        # Connected for one project only: the bot elsewhere says so, not that it is missing.
+        note = server._apps_accounts_note("acme", "cos")
+        self.assertIn("Connected, but not for you in this project: gmail.", note)
+        self.assertIn("Settings, Apps", note)
+        self.assertNotIn("ca_g1", note)
+        # A turn that carries no apps never lists accounts, nor claims the bot lacks access.
+        self.assertEqual(server._apps_accounts_note("hq", "cos", mounted=False), "")
+        integrations.note_known([], self.root)
+        self.assertEqual(server._apps_accounts_note("acme", "cos"), "")
 
     def test_apps_are_on_whatever_the_wording(self):
         # No keyword routing: a granted bot has its apps on every private turn and decides itself.

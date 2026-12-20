@@ -61,8 +61,8 @@ class HeldNotesSurviveFailedReads(Tmp):
     def setUp(self):
         super().setUp()
         from core import integrations
-        integrations.set_grant("hq", "cos", {"gmail": "write"}, self.root)
         integrations.note_known([{"id": "ca_g1", "toolkit": "gmail", "label": "work"}], self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "write", self.root)
 
     def call(self, upstream):
         frame = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {

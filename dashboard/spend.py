@@ -122,7 +122,7 @@ def refusal(ws, by, now=None, pending=0.0, records=None, job=None):
         frees = ("from " if at[:3] == time.localtime(now)[:3] else "tomorrow at ") + time.strftime("%H:%M", at)
         who = "this workspace reached its" if kind == "workspace" else "you reached your"
         raise_it = (f"Raise {ENV[kind]}" if (os.environ.get(ENV[kind]) or "").strip()
-                    else "Raise it in Settings, General,")
+                    else "Raise it in Settings, General, Spending,")
         return (f"Paused: {who} daily cap ({_money(cap)} per 24 hours). Room frees up {frees}. "
                 f"{raise_it} to go on now.")
     return None

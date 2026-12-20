@@ -1025,6 +1025,8 @@ def update_project(slug: str, fields: dict) -> dict:
     f = _inside(_project_dir(slug) / "project.md", ROOT / "projects", "project")
     folders.load(slug, ROOT)  # moves an old local_folder line out first, so it is never lost
     fm, body = _parse_frontmatter(f.read_text(encoding="utf-8"))
+    if "name" in fields and not str(fields["name"] or "").strip():
+        raise ActionError("a project needs a name")
     name = _one_line(fields.get("name") or fm.get("name") or slug, "name")
     kind = _one_line(fields.get("kind") or fm.get("kind") or "venture", "kind")
     priority = _priority(fields.get("priority") or fm.get("priority") or "primary")

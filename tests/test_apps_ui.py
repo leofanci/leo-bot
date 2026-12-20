@@ -59,9 +59,9 @@ class Helpers(unittest.TestCase):
         out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [0, "Updated. Signing you back in.", 1, 2])
 
-    def test_grant_label(self):
-        self.assertEqual(_run(["grantLabel"], '[grantLabel(undefined), grantLabel("read"), grantLabel("write"), grantLabel("act")]'),
-                         ["Off", "Read", "Asks every time", "Sends without asking"])
+    def test_level_label(self):
+        self.assertEqual(_run(["levelLabel"], '[levelLabel("off"), levelLabel("read"), levelLabel("write"), levelLabel("act")]'),
+                         ["Off", "Only reads", "Asks before sending", "Sends on its own"])
 
     def test_batch_card_offers_approve_all(self):
         self.assertEqual(_run(["batchSize", "appCardHtml"],
@@ -93,11 +93,38 @@ class Helpers(unittest.TestCase):
         self.assertIn("/api/integrations/logo/a%20b", odd)
         self.assertNotIn("<i>", odd)
 
-    def test_acct_picked(self):
-        self.assertEqual(_run(["acctPicked"], '[acctPicked({acme:{gmail:["ca_1"]}}, "acme", "gmail", "ca_1"),'
-                                             ' acctPicked({acme:{gmail:["ca_1"]}}, "demo", "gmail", "ca_1"),'
-                                             ' acctPicked(undefined, "acme", "gmail", "ca_1")]'),
-                         [True, False, False])
+    VIEW = """const esc = String, icon = () => "", wsById = id => ({acme:{name:"Acme"}})[id], botById = () => null;
+        const projectSettings = (w, s, b) => `#/${w}/${s}/${b}`, appLogoHtml = () => "";
+        const d = {accounts:[{id:"ca_1", toolkit:"gmail", label:"work"}, {id:"ca_2", toolkit:"gmail", label:"home"}],
+          apps_meta:{gmail:{name:"Gmail"}}, access:{acme:{cos:{ca_1:"write", gone:"act"}, cmo:{ca_2:"read"}}},
+          workspaces:[{id:"acme", name:"Acme", bots:[{id:"cos", name:"Chief"}, {id:"social", name:"Social"}]},
+                      {id:"demo", name:"Demo", bots:[]}]};
+        const APP_LEVELS = ["read", "write", "act"];
+"""
+    FNS = ["levelLabel", "appUses", "appBotName", "levelOptions", "useRowHtml", "useAddHtml"]
+
+    def test_an_account_says_who_may_use_it(self):
+        out = _run(self.FNS, '[appUses(d, {account:"ca_1"}).map(u => [u.ws, u.bot, u.scope]), appUses(d, {ws:"acme", bot:"cmo"}).length,'
+                             ' appUses(d).length, useRowHtml(d, appUses(d, {account:"ca_1"})[0], "account"),'
+                             ' useRowHtml(d, appUses(d, {bot:"cmo"})[0], "account"), useRowHtml(d, appUses(d, {bot:"cmo"})[0], "bot")]',
+                   prelude=self.VIEW)
+        self.assertEqual(out[:3], [[["acme", "cos", "write"]], 1, 2])  # an account that is gone is not shown
+        self.assertIn("Acme · Chief", out[3])
+        self.assertIn('value="write" selected>Asks before sending', out[3])
+        self.assertNotIn("off there", out[3])
+        self.assertIn("off there", out[4])  # its bot is switched off in that project
+        self.assertIn("Gmail · home", out[5])
+
+    def test_let_a_bot_use_an_account_offers_only_what_is_new(self):
+        acct, bot, none = _run(self.FNS, '[useAddHtml(d, {account:"ca_1"}), useAddHtml(d, {ws:"acme", bot:"cos"}),'
+                                         ' useAddHtml({...d, access:{acme:{cos:{ca_1:"read", ca_2:"read"}}}}, {ws:"acme", bot:"cos"})]', prelude=self.VIEW)
+        self.assertIn('<option value="social"', acct)
+        self.assertNotIn('<option value="cos"', acct)  # already uses it
+        self.assertNotIn('value="demo"', acct)  # no bot to pick there
+        self.assertIn('value="write" selected', acct)  # the safe level comes first
+        self.assertIn('<option value="ca_2"', bot)
+        self.assertNotIn('<option value="ca_1"', bot)
+        self.assertEqual(none, "")
 
 
 class Guards(unittest.TestCase):
@@ -114,8 +141,7 @@ class Guards(unittest.TestCase):
         self.assertIn('answer("reject")', card)
         self.assertIn("/api/approvals/${encodeURIComponent(a.id)}/${verb}", card)
 
-    def test_integrations_route_and_rail(self):
-        self.assertIn("(engines|integrations)", APP_JS)
+    def test_settings_gear(self):
         self.assertIn('id="ws-settings"', APP_JS)
 
 

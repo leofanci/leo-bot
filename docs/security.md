@@ -35,20 +35,23 @@ click from the owner. Each piece is enforced in code at the moment a tool runs.
 - **Scheduled work keeps the mark.** A job set up or reworded after outside content starts every
   run as outside content, never above the owner's default mode, until the owner saves its text in
   Loops (`dashboard/job_cards.py`). A workflow that a job starts carries the mark of that run.
-- **New destinations wait.** "Sends without asking" and "Acts on its own" still hold a send for
+- **New destinations wait.** "Sends on its own", for an app or a browser, still holds a send for
   one click when the request read outside content and the send names an address, phone number,
   host, channel or recipient this workspace never used (`core/destinations.py`). A browser at
-  "Acts on its own" sends without a plan only on sites the owner listed or approved before.
+  "Sends on its own" sends without a plan only on sites the owner listed or approved before.
+- **Accounts are closed by default.** A connected app account can be used by no bot until the
+  owner names the bot, the project and the level in Settings, Apps. A bot is told that an app is
+  connected but not for it, never which account (`core/integrations.py`, `dashboard/apps_relay.py`).
 - **Some actions always ask.** Payments, ads, deletes, code and query runs, sharing and access
   changes wait for a click on every grant (`core/app_rules.py`).
 - **Sends are capped per account.** Each connected app account sends at most its daily limit
-  (50 unless the owner sets 1 to 500 in Apps), counted across every bot and workspace for 24
+  (50 unless the owner sets 1 to 500 in Settings, Apps), counted across every bot and workspace for 24
   hours, because the account is what an app flags for spam. Over the limit, a bot's own send is
   refused and an Approve click leaves the card waiting (`core/approvals.py` `start_app_run`,
   `claim`). A send is any write that sends, replies, forwards, publishes or posts
   (`core/app_rules.py` `is_send`).
 - **Browser sends are paced per site.** Two sends on one site, by any bot, are at least its gap
-  apart (LinkedIn 120 seconds, Instagram 180, others 30; 0 to 3600 in Settings, Browser). A send
+  apart (LinkedIn 120 seconds, Instagram 180, others 30; 0 to 3600 in Settings, General, Browser). A send
   due within two minutes waits its turn; a later one is refused with the time it may go
   (`dashboard/browser_relay.py` `_send`).
 - **Web fetches stay on typed hosts.** A fetch reaches only addresses the owner typed; a page
@@ -101,7 +104,7 @@ an invited person's thread cannot write the owner's private memory at all.
 ### 6. Runaway cost
 
 Daily caps per invited person (on by default), per workspace and for the owner's own turns, and
-an optional cap per scheduled job (Settings, General; `LEOBOT_*_DAILY_CAP`). A job also stops
+an optional cap per scheduled job (Settings, General, Spending; `LEOBOT_*_DAILY_CAP`). A job also stops
 after 10 idle minutes or 6 hours.
 
 ### 7. A lost or stolen computer
@@ -150,7 +153,7 @@ A bot cannot change the team by itself. The team files are owner-only. A bot can
 | What a bot reads and writes in a conversation | The model provider of the bot's engine (Claude Code, Codex, an API key) | The bot uses a local model (an Ollama or other local address in Engines) |
 | Connected-app calls and their results | Composio and the app | Never: apps are remote |
 | Web searches and pages | The search provider and the sites | Never |
-| Update checks | GitHub (`git ls-remote`: the machine's address only) | `leobot update --auto-check off` |
+| Update checks | GitHub (`git ls-remote`: the machine's address only), once a day and when you open Settings, at most every 10 minutes | `leobot update --auto-check off` |
 | Everything else (data folder, action log, memory) | Nowhere | Always |
 
 ## Known limits

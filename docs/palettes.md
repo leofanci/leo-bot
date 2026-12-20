@@ -1,6 +1,6 @@
 # Color palettes
 
-The dashboard's shapes, type and spacing are shared. Its colors come from a palette, which each person picks in Settings, General, under Appearance. The choice is saved per browser.
+The dashboard's shapes, type and spacing are shared. Its colors come from a palette, which each person picks in Settings, General, Preferences, under Appearance. The choice is saved per browser.
 
 | File | Role |
 |------|------|

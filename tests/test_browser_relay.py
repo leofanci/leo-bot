@@ -292,7 +292,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(text_of(self.handle(call(P + "click"))), "ok")
 
     def test_hold_sends_needs_a_plan_on_act_level(self):
-        # A job run or a workflow step: even "Acts on its own" sends only what the owner approved.
+        # A job run or a workflow step: even "Sends on its own" sends only what the owner approved.
         self.level("act")
         self.handle(call(P + "fill", text="Hi"), hold_sends=True)
         self.assertEqual(text_of(self.handle(call(P + "click"), hold_sends=True)), browser_relay.NO_PLAN)

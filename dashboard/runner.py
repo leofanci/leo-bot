@@ -16,7 +16,7 @@ here (dashboard/browser_lent.runner_check) before Chrome sees it. `--browser-onl
 Chrome and takes no turns (your turns then run on the server's engine).
 
 Moving a bot browser login to the server: the runner saves the server address and the token
-file's path (never the token) in its settings file when it connects. Settings, Browser, "Send
+file's path (never the token) in its settings file when it connects. Settings, General, Browser, "Send
 to server" on this computer's Leo Bot then sends that bot's saved login with send_login, on
 the runner's own token and the same https-only, no-redirect client.
 """
@@ -466,7 +466,7 @@ def main(argv=None):
     except OSError as e:
         sys.exit(f"Could not read the token file: {e}")
     client = Client(server, token)
-    set_connection(settings, server, token_file)  # Settings, Browser, "Send to server" uses it
+    set_connection(settings, server, token_file)  # Settings, General, Browser, "Send to server" uses it
     engine = None
     if not args.browser_only:
         engine = ClaudeCodeEngine(args.claude_bin)

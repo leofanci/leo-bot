@@ -64,7 +64,7 @@ def check_target(root, ws, bot, skill, projects):
         raise ValueError(str(e)) from None
     if not registry.metered(engine):
         raise ValueError(f"Jobs need an engine that reports cost; {engine.label} does not. "
-                         "Pick another engine for this bot in Settings, Engines.")
+                         "Pick another engine for this bot in Settings, General, Engines.")
 
 
 def _check_own(root, ws, check):

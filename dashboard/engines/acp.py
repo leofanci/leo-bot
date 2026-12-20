@@ -116,7 +116,7 @@ class AcpEngine(Engine):
         # Resolved before the spawn: a relative path would resolve inside the project folder.
         program = command if os.path.isabs(command) else (shutil.which(command) if "/" not in command else None)
         if not program:
-            raise EngineRefused(f"{self.label}: '{command}' was not found. Check Settings, Engines.")
+            raise EngineRefused(f"{self.label}: '{command}' was not found. Check Settings, General, Engines.")
         argv, extra = launch(self.agent, program)
         return subprocess.Popen(argv, cwd=session.repo_dir, env={**env, **extra},
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

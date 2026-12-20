@@ -60,6 +60,8 @@ class Client(unittest.TestCase):
 
     def pick(self, *rows):
         integrations.note_known([{"id": i, "toolkit": tk, "label": i} for i, tk in rows], self.root)
+        for i, _ in rows:
+            integrations.set_access("hq", "cos", i, "read", self.root)
 
     def saved(self, ws="hq"):
         pin = composio._pin(integrations.accounts_for(ws, self.root))
@@ -90,7 +92,7 @@ class Client(unittest.TestCase):
                          {"enable": True, "max_accounts_per_toolkit": 2, "require_explicit_selection": True})
 
     def test_workspace_without_accounts_gets_no_session(self):
-        self.pick(("ca_g1", "gmail"))  # joins HQ, never a project
+        self.pick(("ca_g1", "gmail"))
         with self.patched(), self.assertRaises(composio.ComposioError):
             composio.ensure_session("ceo", "acme", self.root)
         self.assertEqual(self.sent, [])
@@ -101,8 +103,8 @@ class Client(unittest.TestCase):
                         FakeResp({"session_id": "s2", "mcp": {"url": MCP}})]
         with self.patched():
             composio.ensure_session("ceo", "hq", self.root)
-            integrations.set_account("hq", "ca_g1", False, self.root)
-            self.pick(("ca_g1", "gmail"), ("ca_s1", "slack"))  # slack is new: joins HQ
+            self.pick(("ca_g1", "gmail"), ("ca_s1", "slack"))
+            integrations.set_access("hq", "cos", "ca_g1", None, self.root)
             self.assertEqual(composio.ensure_session("ceo", "hq", self.root)["session_id"], "s2")
         self.assertEqual(self.body(1)["connected_accounts"], {"slack": ["ca_s1"]})
 

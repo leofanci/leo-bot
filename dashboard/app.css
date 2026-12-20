@@ -641,6 +641,8 @@ summary.pf-head::-webkit-details-marker{display:none}
 .team-detail{flex-basis:100%;margin:var(--ui-space-2) 0 0 42px;padding-top:var(--ui-space-3);border-top:1px solid var(--ui-color-border-subtle);display:grid;gap:var(--ui-space-3)}
 .team-detail[hidden]{display:none}
 .td-sec h4{margin:0 0 var(--ui-space-1-5);font-size:var(--ui-type-caption);font-weight:var(--ui-weight-semibold);color:var(--ui-color-text-muted);text-transform:uppercase;letter-spacing:.04em}
+.td-sec h3{margin:0 0 var(--ui-space-2);font-size:var(--ui-type-body);font-weight:var(--ui-weight-semibold);color:var(--ui-color-text)}
+.td-sec>p{margin:0 0 var(--ui-space-2)}
 .td-sec>small{display:block;margin-top:var(--ui-space-1-5);color:var(--ui-color-text-muted);font-size:var(--ui-type-caption)}
 .td-sec .mem-box{margin-top:0}
 .team-sub{margin:var(--ui-space-5) 0 var(--ui-space-2);font-size:var(--ui-type-label);font-weight:var(--ui-weight-semibold);color:var(--ui-color-text-muted)}
@@ -802,7 +804,7 @@ summary.pf-head::-webkit-details-marker{display:none}
   *{transition:none!important;animation:none!important}
 }
 
-/* Connected apps: held app action cards, per-bot grants, Integrations panel */
+/* Connected apps: held app action cards, the Apps page */
 .approval-bar.app-card{flex-direction:column;align-items:stretch}
 /* In the thread a held card lines up with the message text above it, not the window edge. */
 .stream>.approval-bar.app-card{margin:var(--ui-space-2) var(--ui-space-5) var(--ui-space-3) calc(var(--ui-space-5) + var(--ui-avatar) + var(--ui-space-2-5))}
@@ -834,18 +836,44 @@ summary.pf-head::-webkit-details-marker{display:none}
 .integ-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:3px;background:var(--ui-color-logo-bg)}
 .app-grants .integ-logo{width:18px;height:18px;margin-right:var(--ui-space-1-5);vertical-align:middle;font-size:var(--ui-type-caption)}
 .app-grants .integ-logo img{padding:1px}
-.integ-acct{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-space-1-5) var(--ui-space-3);padding:0 0 var(--ui-space-1-5) calc(28px + var(--ui-space-2));font-size:var(--ui-type-label)}
-.integ-acct-name{min-width:120px;font-weight:600;cursor:text;border-bottom:1px dashed var(--ui-color-border-strong)}
+.integ-acct-name{min-width:0;max-width:100%;padding:4px 0;border:0;border-bottom:1px dashed var(--ui-color-border-strong);background:none;color:var(--ui-color-text-secondary);font:inherit;font-size:var(--ui-type-label);text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .integ-acct-name:hover,.integ-acct-name:focus-visible{color:var(--ui-color-accent);border-bottom-color:var(--ui-color-accent)}
 .integ-acct-input{min-width:120px;max-width:220px;font:inherit;font-weight:600}
-.integ-ws{display:flex;flex-wrap:wrap;gap:var(--ui-space-1-5) var(--ui-space-3);color:var(--ui-color-text-secondary)}
-.integ-ws label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
 .integ-disc{margin-left:auto}
 .integ-cap{display:inline-flex;align-items:center;gap:var(--ui-space-1-5);font-size:var(--ui-type-caption);color:var(--ui-color-text-muted)}
 .integ-cap input{width:64px;font:inherit}
 .integ-bad{color:var(--ui-color-danger)}
 .integ-key-hint{flex-basis:100%;color:var(--ui-color-text-muted);font-size:var(--ui-type-caption)}
-.integ-disc.danger{color:var(--ui-color-danger);border-color:var(--ui-color-danger)}
+button.danger[data-armed]{color:var(--ui-color-danger);border-color:var(--ui-color-danger)}
+/* One connected account, and the lines that say who may use it (Settings, Apps; a bot's page). */
+.app-acct{margin-bottom:var(--ui-space-3);padding:var(--ui-space-2) var(--ui-space-4) var(--ui-space-3);border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-card);background:var(--ui-color-surface)}
+.app-acct .integ-row .t{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--ui-space-2);min-width:0}
+.use-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-space-1-5) var(--ui-space-2);min-height:44px;padding-block:var(--ui-space-1-5);border-bottom:1px solid var(--ui-color-border-subtle)}
+.use-who{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.use-who .integ-logo{width:20px;height:20px;margin-right:var(--ui-space-2);vertical-align:middle;font-size:var(--ui-type-caption)}
+.use-who small{display:block;color:var(--ui-color-text-secondary)}
+.use-none{margin:var(--ui-space-2) 0;color:var(--ui-color-text-secondary)}
+.use-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--ui-space-2);margin-top:var(--ui-space-2)}
+.use-add{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--ui-space-2);flex:1 1 100%;margin-top:var(--ui-space-2);padding:var(--ui-space-3);border-radius:var(--ui-radius-small);background:var(--ui-color-neutral-soft)}
+.use-add[hidden],[data-use-open][hidden]{display:none}
+.use-add label{display:grid;gap:4px;flex:1 1 150px;min-width:0;font-size:var(--ui-type-label);color:var(--ui-color-text-secondary)}
+.use-add select,.use-row select{min-height:var(--ui-control-input);min-width:0;max-width:100%;padding:var(--ui-space-1) var(--ui-space-2-5);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-small);background:var(--ui-color-surface);color:var(--ui-color-text);font:inherit}
+.use-go{display:flex;gap:var(--ui-space-2)}
+.bot-apps>.btn{margin-top:var(--ui-space-2)}
+.bot-apps>small{display:block;margin-top:var(--ui-space-2);color:var(--ui-color-text-secondary)}
+.use-foot .integ-cap input{width:76px;min-height:32px;padding:var(--ui-space-1) var(--ui-space-2);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-small);background:var(--ui-color-surface);color:var(--ui-color-text);font:inherit}
+.where-row a.btn{text-decoration:none}
+@media (max-width:760px){.where-row .btn,.app-acct .btn,.bot-apps .btn,.integ-app .btn{min-height:36px}}
+.integ-pinned h4{margin:var(--ui-space-4) 0 0;font-size:var(--ui-type-label);color:var(--ui-color-text-secondary)}
+.integ-pinned[hidden]{display:none}
+/* A bot's page: the projects it works in. */
+.where-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-space-2);padding:var(--ui-space-2) 0;border-bottom:1px solid var(--ui-color-border-subtle)}
+.where-row .t{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+.where-row .eng-state{margin-left:var(--ui-space-1-5)}
+.where-row small{display:block;color:var(--ui-color-text-secondary)}
+.where-text{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.fpage-end{margin-top:var(--ui-space-6);padding-top:var(--ui-space-4);border-top:1px solid var(--ui-color-border-subtle)}
 
 /* ---------- workspace logo page ---------- */
 .logo-edit{display:flex;align-items:center;gap:var(--ui-space-4);margin-bottom:var(--ui-space-3)}
@@ -856,7 +884,7 @@ img.logo-preview[src="/logo.svg"]{border:0;background:transparent}
 .logo-actions{display:flex;flex-wrap:wrap;gap:var(--ui-space-2)}
 .logo-actions label.btn{cursor:pointer}
 
-/* Settings, Engines and Bots */
+/* Settings, General, Engines and Bots */
 .add-prov{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .eng-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .eng-form input,.eng-form select{min-width:0;flex:1 1 180px}
@@ -868,10 +896,6 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .eng-choice small{display:block;color:var(--ui-color-text-muted);margin-top:4px}
 /* Engines: warm, roomy cards. Warmth is mixed into the theme tokens, so dark mode follows. */
 .eng-page{--eng-warm:color-mix(in srgb,var(--ui-color-surface) 90%,#E9A86B);--eng-warm-line:color-mix(in srgb,var(--ui-color-border) 70%,#D9A066)}
-.eng-intro{margin:var(--ui-space-2) 0 var(--ui-space-5);padding:var(--ui-space-5);border-radius:18px;
-  background:linear-gradient(135deg,color-mix(in srgb,var(--ui-color-surface) 82%,#F4B183),color-mix(in srgb,var(--ui-color-surface) 88%,#C9B6F2));border:1px solid var(--eng-warm-line)}
-.eng-intro h2{margin:0 0 6px;font:var(--ui-weight-title) 24px/1.2 var(--ui-font-sans);letter-spacing:-.02em;color:var(--ui-color-text)}
-.eng-intro p{margin:0;color:var(--ui-color-text-secondary);max-width:52ch}
 .eng-page .integ-group h3{font:var(--ui-weight-semibold) 18px/1.3 var(--ui-font-sans);letter-spacing:-.01em}
 .eng-sub{margin-top:var(--ui-space-5)}
 .eng-list{display:grid;gap:12px}
@@ -896,14 +920,15 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
   color:var(--ui-color-text);font:inherit;font-size:13px;cursor:pointer;transition:background .15s,border-style .15s}
 .eng-add:hover{background:var(--eng-warm);border-style:solid}
 .eng-hint{margin:0 0 var(--ui-space-2);color:var(--ui-color-text-muted);font-size:13px}
-/* A bot's setup: engine, model, access, instructions (Team Details; Settings, Bots). */
+/* A bot's setup: engine, model, access, instructions (its page in Settings). */
 .bot-setup{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 12px;margin:6px 0}
 .eng-choice .bot-setup label,.bot-setup label{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;font-size:13px;color:var(--ui-color-text-muted);min-width:0}
 .bot-setup select{width:100%;min-width:0}
 .bot-instr{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--ui-color-text-muted)}
 .bot-instr button{align-self:flex-start}
+.bot-setup>small{grid-column:1/-1;color:var(--ui-color-text-secondary);font-size:var(--ui-type-label)}
 .bot-instr-base{white-space:pre-wrap}
-.bot-instr textarea,.gen-about textarea,.bot-edit textarea,#bot-new-role{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-card);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
+.bot-instr textarea,.gen-about textarea,.bot-edit textarea,#bot-new textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-card);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
 .bot-instr textarea:focus,.gen-about textarea:focus,.eng-choice input:not([type=checkbox]):focus{outline:none;border-color:var(--ui-color-accent);box-shadow:0 0 0 3px var(--ui-color-accent-soft)}
 .gen-about{display:flex;flex-direction:column;gap:6px}
 .gen-about button{align-self:flex-start}
@@ -947,29 +972,21 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .bot-page>.av{width:44px;height:44px;margin:0}
 .bot-page h2{margin:0;font-size:18px;line-height:1.3}
 .bot-page .bot-handle{font-size:var(--ui-type-label);font-weight:var(--ui-weight-medium)}
-.bot-project{display:grid;gap:4px;max-width:45%;font-size:var(--ui-type-label)}
-.bot-project select{min-width:0;max-width:100%;min-height:var(--ui-control-input);padding:6px 10px;border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-small);color:var(--ui-color-text);background:var(--ui-color-surface)}
-.bot-scopes{display:flex;flex-basis:100%;gap:var(--ui-space-4);border-bottom:1px solid var(--ui-color-border)}
-.bot-scopes a{display:flex;align-items:center;min-height:44px;color:var(--ui-color-text-secondary);text-decoration:none;border-bottom:2px solid transparent}
-.bot-scopes a:hover{text-decoration:underline}
-.bot-scopes a.on{font-weight:var(--ui-weight-semibold);border-color:var(--ui-color-accent);color:var(--ui-color-text)}
 .settings-open .bot-page .team-detail{margin-top:0;padding-top:0;border:0}
 .settings-open a.team-row{text-decoration:none}
 .settings-open a.team-row:hover b{text-decoration:underline}
 .settings-open .bot-page select{border-radius:var(--ui-radius-small)}
 .settings-open .bot-page .go{height:auto;min-height:var(--ui-control-input);max-width:100%;padding-block:6px;white-space:normal;line-height:1.3;text-align:left}
 .bot-page .td-sec .post+.post{margin-top:var(--ui-space-1)}
-.bot-scope-note{margin:0 0 var(--ui-space-2);color:var(--ui-color-text-secondary)}
 .bot-identity{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:var(--ui-space-3)}
 .bot-identity .eng-choice{margin:0;min-width:0}
 .bot-edit .eng-choice label{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:var(--ui-space-1)}
-.bot-save,.bot-resources{display:flex;align-items:center;gap:var(--ui-space-3);flex-wrap:wrap}
+.bot-save{display:flex;align-items:center;gap:var(--ui-space-3);flex-wrap:wrap}
 .bot-extra summary,.bot-picture summary{cursor:pointer;font-weight:var(--ui-weight-semibold);padding-block:10px}
 .bot-save{margin-top:var(--ui-space-2)}
 .bot-page .bot-instr>label{font-size:var(--ui-type-body);font-weight:var(--ui-weight-semibold);color:var(--ui-color-text)}
 .bot-page .bot-instr textarea{font-size:var(--ui-type-body);line-height:1.5}
-.bot-choice-help{grid-column:1/-1;font-size:var(--ui-type-label);color:var(--ui-color-text-secondary);padding-top:var(--ui-space-3);border-top:1px solid var(--ui-color-border-subtle)}
-.bot-page .edit-note,.bot-instr small{font-size:var(--ui-type-label);color:var(--ui-color-text-secondary)}
+.edit-note,.bot-instr small{font-size:var(--ui-type-label);color:var(--ui-color-text-secondary)}
 .bot-instr small:empty{display:none}
 .bot-page .team-skills .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .settings-open .eng-detail,.settings-open .bot-instr-base{overflow-wrap:anywhere}
@@ -992,11 +1009,8 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
   .settings-top .doc-tabs a,.settings-top input,.settings-top select,#settings-results a{min-height:44px}
   .settings-open .team-row .t{flex-basis:50%}
   .settings-open .bot-page{padding:var(--ui-space-3)}
-  .bot-project{max-width:100%;width:100%;display:flex;align-items:center;gap:var(--ui-space-2)}
-  .bot-project select{flex:1}
   .settings-open .bot-page :is(select,button,input,summary){min-height:var(--ui-control-touch)}
-  .bot-scopes a{flex:1;justify-content:center;text-align:center}
-  .settings-open #team-list>a,.bot-resources a{display:inline-flex;align-items:center;min-height:var(--ui-control-touch)}
+  .settings-open #team-list>a,.where-row .t>a{display:inline-flex;align-items:center;min-height:var(--ui-control-touch)}
   .settings-open #fold select,.settings-open .scroll :is(button,select,summary,input:not([type=checkbox],[type=radio],[type=file])){min-height:var(--ui-control-touch)}
   .settings-open .team-row .t>a{display:flex;align-items:center;flex-wrap:wrap;gap:0 4px;min-height:var(--ui-control-touch)}
   .settings-open #team-list .team-spend summary{padding-block:12px}
@@ -1047,7 +1061,7 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .sec-h{margin:var(--ui-space-4) 0 var(--ui-space-1-5)}
 .outside-text{white-space:pre-wrap;max-height:320px;overflow:auto;margin-top:var(--ui-space-1-5);padding:var(--ui-space-1-5);border-radius:var(--ui-radius-small);background:var(--ui-color-neutral-soft);font-size:var(--ui-type-label)}
 
-/* Settings, Browser: sites, the My Chrome check and per-bot logins */
+/* Settings, General, Browser: sites, the My Chrome check and per-bot logins */
 .brw-site,.brw-login,.brw-chrome{flex-wrap:wrap}
 .brw-site label,.brw-ws{display:inline-flex;align-items:center;gap:var(--ui-space-1-5);font-size:var(--ui-type-label);color:var(--ui-color-text-secondary)}
 .brw-site select,.brw-site input,.brw-login input,.brw-ws select{min-height:var(--ui-control-input);padding:var(--ui-space-1) var(--ui-space-2-5);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-control);background:var(--ui-color-surface);color:var(--ui-color-text);font:inherit}

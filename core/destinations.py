@@ -1,6 +1,6 @@
 """destinations.py: where bots of a workspace have sent things before (the new-destination rule).
 
-A bot set to "Sends without asking" runs app writes on its own, and a bot browser at "Acts on
+A bot set to "Sends on its own" runs app writes on its own, and a bot browser at "Sends on
 its own" sends from pages on its own. Text the bot read (an email, a page, app data) can name
 a recipient, so an injected line could pick where private data goes. The rule: once a request
 holds outside content (dashboard/taint.py), a send that names a destination this workspace has
@@ -10,7 +10,7 @@ on its own, as the owner chose.
 A destination becomes known when:
   - the owner approves a held action or a planned browser send that names it;
   - a bot sends to it from a request that holds no outside content (the owner's own words);
-  - the owner lists a site in Settings, Browser (browser sends only: core/browser.sites).
+  - the owner lists a site in Settings, General, Browser (browser sends only: core/browser.sites).
 
 What counts as a destination in an app call's arguments (fail-safe: a false match only asks):
   - every email address, international phone number (+...) and web host found in any argument value, except

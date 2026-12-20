@@ -39,6 +39,30 @@ class UpdateRoutes(sp.Base):
         self.assertEqual(out["data_dir"], str(paths.DATA))
         self.assertEqual(out["log"], str(paths.UPDATE_LOG))
 
+    def test_settings_asks_for_a_fresh_check_at_most_every_ten_minutes(self):
+        self.addCleanup(setattr, server, "_UPDATE_ASKED", None)
+        clock = mock.patch.object(server.time, "monotonic", side_effect=lambda: now[0])
+        now = [1000.0]
+        cfg = {**updater.settings(), "auto_check": True}
+        with mock.patch.object(updater, "check") as check, clock, \
+                mock.patch.object(updater, "settings", return_value=cfg):
+            server._UPDATE_ASKED = None
+            for _ in range(2):
+                code, out, _ = request("GET", "/api/update?check=1", owner=True)
+                self.assertEqual((code, set(out)), (200, KEYS))
+            self.assertEqual(check.call_count, 1)
+            now[0] += server.UPDATE_ASK_EVERY + 1
+            check.side_effect = OSError("offline")
+            self.assertEqual(request("GET", "/api/update?check=1", owner=True)[0], 200)  # never an error
+            self.assertEqual(check.call_count, 2)
+            now[0] += server.UPDATE_ASK_EVERY + 1
+            cfg["auto_check"] = False  # the owner turned checks off
+            request("GET", "/api/update?check=1", owner=True)
+            cfg["auto_check"] = True
+            with mock.patch.object(paths, "is_installed", return_value=False):
+                request("GET", "/api/update?check=1", owner=True)
+            self.assertEqual(check.call_count, 2)
+
     def test_not_available_when_current_is_latest(self):
         with mock.patch.object(updater, "settings", return_value={"channel": "stable", "latest": "v0.1.0"}):
             _, out, _ = request("GET", "/api/update", owner=True)

@@ -499,7 +499,7 @@ def _build_parser():
     def _propose_job(a):
         chat = (os.environ.get("LEOBOT_CHAT") or "").strip()
         if not chat:
-            raise fileops.ActionError("propose-job runs inside a chat turn; the owner manages jobs on the Team screen")
+            raise fileops.ActionError("propose-job runs inside a chat turn; the owner manages jobs on the Loops screen")
         thread_ws = _workspace() or bots.HQ
         if a.delete and not a.job:
             raise fileops.ActionError("--delete needs --job")
@@ -1523,7 +1523,7 @@ def main(argv=None):
                 raise fileops.ActionError("a shared thread runs inside one project workspace")
             if args.cmd in _SHARED_BLOCKED or args.cmd not in _SHARED_ALLOWED:
                 raise fileops.ActionError(f"{args.cmd} is not available in a thread invited people "
-                                          "can see; the owner adds what the team should remember in Team")
+                                          "can see; the owner adds what the team should remember on the bot's page in Settings")
         if ws:
             _guard(args, ws)
         result = args._run(args)

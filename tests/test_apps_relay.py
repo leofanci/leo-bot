@@ -55,9 +55,10 @@ class Gate(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        integrations.set_grant("hq", "cos", {"gmail": "write", "googledrive": "read"}, self.root)
         integrations.note_known([{"id": "ca_g1", "toolkit": "gmail", "label": "work"},
                                  {"id": "ca_d1", "toolkit": "googledrive", "label": "drive"}], self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "write", self.root)
+        integrations.set_access("hq", "cos", "ca_d1", "read", self.root)
         self.up = FakeUpstream()
         self.turn = taint.Turn()  # a clean conversation: only the owner's words so far
 
@@ -164,17 +165,20 @@ class Gate(unittest.TestCase):
     def test_ungranted_app_asks_the_owner_to_connect_it(self):
         reply = self.handle(multi({"tool_slug": "INSTAGRAM_GET_USER_INFO", "arguments": {}}))
         out = text_of(reply)
-        self.assertIn("Ask the owner to connect instagram in Apps", out)
+        self.assertIn("Ask the owner to connect instagram in Settings, Apps", out)
         self.assertIn("This call was not performed.", out)
         self.assertEqual(self.up.frames, [])
 
-    def test_missing_account_asks_the_owner_to_connect_it(self):
-        integrations.set_account("hq", "ca_g1", False, self.root)
-        reply = self.handle(multi({"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}}))
-        self.assertIn("Ask the owner to connect gmail in Apps", text_of(reply))
+    def test_connected_app_without_access_says_so(self):
+        # It is connected: telling the owner to connect it again would send them the wrong way.
+        integrations.set_access("hq", "cos", "ca_g1", None, self.root)
+        out = text_of(self.handle(multi({"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}})))
+        self.assertIn("gmail is connected, but you may not use it in this project", out)
+        self.assertIn("Settings, Apps", out)
+        self.assertNotIn("work", out)  # another project's account is not named
 
     def acts(self):
-        integrations.set_grant("hq", "cos", {"gmail": "act"}, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", "act", self.root)
 
     def test_act_grant_sends_without_a_card_and_keeps_a_record(self):
         self.acts()
@@ -320,7 +324,7 @@ class Gate(unittest.TestCase):
 
     def test_read_grant_refuses_write(self):
         reply = self.handle(multi({"tool_slug": "GOOGLEDRIVE_UPLOAD_FILE", "arguments": {}}))
-        self.assertIn("read-only access to googledrive", text_of(reply))
+        self.assertIn("you may only read googledrive", text_of(reply))
         self.assertIn("ask the owner", text_of(reply))
         self.assertEqual(approvals.pending(self.root), [])
 
@@ -336,20 +340,44 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.up.frames, [])
 
     def test_grant_reread_each_call(self):
-        integrations.set_grant("hq", "cos", {}, self.root)
+        integrations.set_access("hq", "cos", "ca_g1", None, self.root)
         reply = self.handle(multi({"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {}}))
-        self.assertIn("connect gmail in Apps", text_of(reply))
+        self.assertIn("you may not use it in this project", text_of(reply))
         self.assertEqual(self.up.frames, [])
 
-    def second_gmail(self):
+    def second_gmail(self, scope="write", ws="hq", bot="cos"):
         known = [{"id": a, **r} for a, r in integrations.known(self.root).items()]
         integrations.note_known(known + [{"id": "ca_g2", "toolkit": "gmail", "label": "personal"}], self.root)
+        integrations.set_access(ws, bot, "ca_g2", scope, self.root)
 
-    def test_no_account_picked_refused(self):
-        integrations.set_account("hq", "ca_g1", False, self.root)
+    def test_the_account_decides_the_level(self):
+        # Sends on its own from one mailbox, only reads the other.
+        self.acts()
+        self.second_gmail("read")
+        send = {"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {"recipient_email": "a@example.com"}}
+        out = text_of(self.handle(multi({**send, "account": "ca_g2"})))
+        self.assertIn("you may only read gmail", out)
+        self.assertEqual(self.up.frames, [])
+        self.handle(multi({**send, "account": "ca_g1"}))
+        self.assertEqual(self.up.frames[-1]["params"]["arguments"]["tools"], [{**send, "account": "ca_g1"}])
+        self.handle(multi({"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {}, "account": "ca_g2"}))
+        self.assertEqual(self.up.frames[-1]["params"]["arguments"]["tools"][0]["account"], "ca_g2")
+
+    def test_a_teammates_account_is_not_shared(self):
+        # The project's session carries both accounts, so the bot's own one is always named.
+        self.second_gmail(bot="social")
+        read = {"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {}}
+        out = text_of(self.handle(multi({**read, "account": "ca_g2"})))
+        self.assertIn('gmail accounts here: "ca_g1" (work). This call was not performed.', out)
+        self.assertEqual(self.up.frames, [])
+        self.handle(multi(read))
+        self.assertEqual(self.up.frames[-1]["params"]["arguments"]["tools"], [{**read, "account": "ca_g1"}])
+
+    def test_no_account_refused(self):
+        integrations.set_access("hq", "cos", "ca_g1", None, self.root)
         reply = self.handle(multi({"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {}},
                                   {"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}}))
-        self.assertIn("gmail has no account picked in this workspace", text_of(reply))
+        self.assertIn("you may not use it in this project", text_of(reply))
         self.assertEqual(self.up.frames, [])
         self.assertEqual(approvals.pending(self.root), [])
 
@@ -376,11 +404,9 @@ class Gate(unittest.TestCase):
         self.assertEqual(approvals.pending(self.root)[0]["action"]["account"], "ca_g2")
 
     def test_account_of_another_workspace_refused(self):
-        self.second_gmail()
-        integrations.set_account("hq", "ca_g2", False, self.root)
-        integrations.set_account("acme", "ca_g2", True, self.root)
+        self.second_gmail(ws="acme")
         reply = self.handle(multi({"tool_slug": "GMAIL_SEND_EMAIL", "arguments": {}, "account": "ca_g2"}))
-        self.assertIn('gmail accounts: "ca_g1" (work). This call was not performed.', text_of(reply))
+        self.assertIn('gmail accounts here: "ca_g1" (work). This call was not performed.', text_of(reply))
         self.assertEqual(approvals.pending(self.root), [])
 
     def test_non_string_account_unreadable(self):
@@ -416,9 +442,10 @@ class HoldSends(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        integrations.set_grant("hq", "cos", {"gmail": "act", "googlecalendar": "act"}, self.root)
         integrations.note_known([{"id": "ca_g1", "toolkit": "gmail", "label": "work"},
                                  {"id": "ca_c1", "toolkit": "googlecalendar", "label": "cal"}], self.root)
+        for account in ("ca_g1", "ca_c1"):
+            integrations.set_access("hq", "cos", account, "act", self.root)
         self.up = FakeUpstream()
 
     def tearDown(self):

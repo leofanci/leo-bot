@@ -42,7 +42,7 @@ the folder of sys.executable, its site-packages folders). Writes go only to the 
 command, and no folder above a walled one can be renamed (each ancestor up to the home folder
 or / is denied as itself: a rename otherwise moves the folder out from under its path rule).
 Before outside content the internet stays open. With no sandbox, a browser level that can send (write, act) refuses the command (and
-server.py refuses the turn up front); at Reads only the command runs as before.
+server.py refuses the turn up front); at Only reads the command runs as before.
 
 Every profile Leo Bot writes to a file also denies writes to that file's folder, and the
 rename of each folder above it, so no command it wraps can swap the profile of the next one.
@@ -89,13 +89,13 @@ _PUBLISH = {"npm", "pnpm", "yarn", "twine", "cargo", "gem", "poetry", "flit", "d
 
 NEVER = "This command could wreck the machine, so Leo Bot never runs it."
 UNREADABLE = "Leo Bot could not read this command (unbalanced quotes): write it plainly."
-BROWSER_SHELL_OFF = ("This did not run: {bot}'s browser is set to {browser} (Settings, Browser) and its shell "
+BROWSER_SHELL_OFF = ("This did not run: {bot}'s browser is set to {browser} (Settings, General, Browser) and its shell "
                      "to {shell} (Team), and on {engine} Leo Bot cannot keep that shell away from the browser, "
-                     "so a command could send past your approvals. Set the browser to Reads only or Off, or "
+                     "so a command could send past your approvals. Set the browser to Only reads or Off, or "
                      "the shell to a level without commands, then ask again.")
 NO_SANDBOX = ("This bot's browser can send, and this machine has no sandbox to keep shell commands away from "
               "the browser, so shell commands are off while it browses. Ask the owner to set the browser to "
-              "Reads only or Off, or the shell level lower.")
+              "Only reads or Off, or the shell level lower.")
 CODE_OFF = "Leo Bot's own code and the Python that runs it are never changed by a bot. Work in your edit folder."
 CANVAS_OFF = ("Canvases and lists are read only through osctl get-canvas and get-list, never by a shell "
               "command: they carry labels a file read would lose.")
