@@ -3285,11 +3285,21 @@ function updateCardHtml(d){
 function watchUpdate(d){
   const card = document.querySelector("[data-upd-card]"); if (!card) return;
   const started = Date.now();
+  let back = 0;  // when the new server first answered
   clearInterval(_UPD_TIMER);
   _UPD_TIMER = setInterval(async () => {
     try {
       const h = await (await fetch("/healthz", { cache: "no-store" })).json();
-      if ((h.version && h.version !== d.current) || (h.boot && _BOOT0 && h.boot !== _BOOT0)) { clearInterval(_UPD_TIMER); location.reload(); return; }
+      if ((h.version && h.version !== d.current) || (h.boot && _BOOT0 && h.boot !== _BOOT0)) {
+        // On a Mac every start has a new login: the app window logs in again by itself within
+        // seconds, so wait for it. A plain browser cannot, and its reload shows how to open Leo Bot.
+        back = back || Date.now();
+        const inside = (await fetch("/api/update", { cache: "no-store" })).ok;
+        if (inside || Date.now() - back > 15000) { clearInterval(_UPD_TIMER); location.reload(); return; }
+        const text = card.querySelector(".upd-text b");
+        if (text) text.textContent = "Updated. Signing you back in.";
+        return;
+      }
     } catch {}
     if (Date.now() - started > 120000) {
       clearInterval(_UPD_TIMER);

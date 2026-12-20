@@ -199,10 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             DispatchQueue.main.async { [weak self] in self?.showFailure() }
             return
         }
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.webView.load(URLRequest(url: self.loginURL(repo)))
-        }
+        openDashboard(repo)
         watch(repo)
     }
 
@@ -311,27 +308,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     // While the app is open: when the server stops answering (an update restarts it),
     // only poll; start it ourselves after startGrace of silence with no update running.
-    // Once it is back, reload the dashboard.
+    // Once it is back, reload the dashboard. A restart can fit between two pings: the server's
+    // new login token gives it away, and the window logs in again.
     private func watch(_ repo: String) {
         while true {
             Thread.sleep(forTimeInterval: retryInterval)
-            if ping(repo) { continue }
+            if ping(repo) {
+                if readToken(repo) != openedToken { openDashboard(repo) }
+                continue
+            }
             if !waitUp(repo, startAfter: startGrace) {
                 DispatchQueue.main.async { [weak self] in self?.showFailure() }
                 return
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.webView.load(URLRequest(url: self.loginURL(repo)))
-            }
+            openDashboard(repo)
         }
     }
 
-    // The server only admits a browser that presents its per-run token once
-    // (then a cookie). It writes the token to an owner-only file for this app.
-    private func loginURL(_ repo: String) -> URL {
+    // The token the window last logged in with. Only the background thread that runs
+    // startServerAndLoad and watch touches it.
+    private var openedToken = ""
+
+    // The server only admits a browser that presents its per-run token once (then a cookie).
+    // It writes the token to an owner-only file for this app.
+    private func openDashboard(_ repo: String) {
         let token = readToken(repo)
-        return URL(string: "http://127.0.0.1:\(port)/?token=\(token)") ?? url
+        openedToken = token
+        let login = URL(string: "http://127.0.0.1:\(port)/?token=\(token)") ?? url
+        DispatchQueue.main.async { [weak self] in self?.webView.load(URLRequest(url: login)) }
     }
 
     // Refuses a token file that is a symlink, not ours, or readable by group/other.

@@ -39,6 +39,26 @@ class Helpers(unittest.TestCase):
         self.assertTrue(out[1].startswith("Acme · @cmo /positioning · every 6h · $1.5 per 24h · runs at the next check · last "), out[1])
         self.assertTrue(out[1].endswith(": waiting"), out[1])
 
+    def test_update_waits_for_the_new_login_before_reloading(self):
+        # After an update the old login is dead: no reload while the server refuses this page.
+        prelude = """
+            let _UPD_TIMER = 1, _BOOT0 = "old", tick, now = 1000, ok = false, reloads = 0;
+            const title = { textContent: "" };
+            const card = { querySelector: () => title };
+            const document = { querySelector: () => card }, location = { reload: () => reloads++ };
+            const setInterval = fn => { tick = fn; return 1; }, clearInterval = () => {};
+            Date.now = () => now;
+            const fetch = async u => u === "/healthz" ? { json: async () => ({ version: "1", boot: "new" }) } : { ok };
+        """
+        run = """await (async () => {
+            watchUpdate({ current: "1" }); await tick(); const refused = reloads;
+            ok = true; await tick(); const inside = reloads;
+            ok = false; watchUpdate({ current: "1" }); await tick(); now += 16000; await tick();
+            return [refused, title.textContent, inside, reloads]; })()"""
+        script = prelude + _fn("watchUpdate") + f"(async () => process.stdout.write(JSON.stringify({run})))();"
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [0, "Updated. Signing you back in.", 1, 2])
+
     def test_grant_label(self):
         self.assertEqual(_run(["grantLabel"], '[grantLabel(undefined), grantLabel("read"), grantLabel("write"), grantLabel("act")]'),
                          ["Off", "Read", "Asks every time", "Sends without asking"])
