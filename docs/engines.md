@@ -14,7 +14,7 @@ Connect providers in Settings, General, Engines. The same page sets the default 
 
 - Your messages: your default engine. A workspace can have its own.
 - A bot: its engine on its page in the project, then the project's engine (*Engine and limits*), then its pick for
-  every project (Settings, Bots), then your default. A project model overrides the bot’s default:
+  every project (Settings, All bots), then your default. A project model overrides the bot’s default:
   Auto (the fast model for quick turns, the strong one for real work), Always fast or Always
   strong. On an API key, fast and strong are the two models you named for it. On Codex, name
   them under Settings, General, Engines, Models; one you leave empty uses your login's default.

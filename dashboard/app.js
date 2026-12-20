@@ -210,7 +210,7 @@ const ROUTES = [
   [/^\/settings\/folders$/,                     ()       => location.replace("#/folders")],
   [/^\/settings\/(?:integrations|projects\/[^/]+\/integrations)$/, () => location.replace("#/settings/apps")],
   [/^\/settings\/defaults$/,                    ()       => location.replace("#/settings/engines")],
-  [/^\/settings(?:\/(.+))?$/,                   ([t])    => { setState("settings",{tab:t||"general"}); renderSettings(STATE.tab); }],
+  [/^\/settings(?:\/(.+))?$/,                   ([t])    => { setState("settings",{tab:t||"general"}); trackSettings(`#/settings/${STATE.tab}`); renderSettings(STATE.tab); }],
   [/^\/engines$/,                               ()       => location.replace("#/settings/engines")],
   [/^\/integrations$/,                          ()       => location.replace("#/settings/apps")],
   [/^\/folders$/,                               ()       => location.replace(projectSettings(_WS, "folders"))],
@@ -222,8 +222,8 @@ const ROUTES = [
   [/^\/needs$/,                                 ()       => { setState("needs"); renderNeeds(); }],
   [/^\/workspace\/([^/]+)\/logo$/,               ([w])    => { let id = w; try { id = decodeURIComponent(w); } catch {} renderWsLogo(id); }],
   [/^\/avatar$/,                                 ()       => renderAvatar()],
-  [/^\/project\/new$/,                          ()       => renderNewProject()],
-  [/^\/project\/([^/]+)\/edit$/,                ([s])    => location.replace(projectSettings(s))],
+  [/^\/project\/new$/,                          ()       => location.replace("#/settings/new-project")],
+  [/^\/project\/([^/]+)\/edit$/,                ([s])    => location.replace(projectSettings(s, "overview"))],
   [/^\/project\/([^/]+)\/delete$/,              ([s])    => renderConfirmDeleteProject(s)],
   [/^\/project\/([^/]+)\/profile\/new$/,        ([s])    => renderNewProfile(s)],
   [/^\/project\/([^/]+)\/intake\/new$/,          ([s])    => renderNewIntake(s)],
@@ -270,7 +270,7 @@ function parseRoute(hash){
   stopCanvasBrowserWatch();
   let path = (hash||"#/calendar").replace(/^#/,"").replace(/\?.*$/,"");
   if (isPerson() && !PERSON_ROUTE.test(path)) path = "/team";
-  if (!/^\/settings\b/.test(path)) selectedSettingsProject = null;
+  if (!/^\/settings\b/.test(path)) { selectedSettingsProject = null; SETTINGS_TRAIL.length = 0; }
   ROUTE_SEQ += 1;
   $("#main")?.classList.toggle("form-view", /\/(?:new|edit|setup|add|log|generate|revise)$/.test(path));
   $("#app")?.classList.toggle("settings-open", /^\/settings\b/.test(path));
@@ -643,6 +643,7 @@ setInterval(loadHalt, 15000);  // a `leobot halt` from a terminal shows here too
 // and closing it returns to exactly where you were.
 let _BEFORE_SETTINGS = null;
 function openSettings(hash = "#/settings"){
+  if (STATE.view === "settings") return navigate(hash);
   _BEFORE_SETTINGS = { hash: location.hash, hidden: !!$("#app")?.classList.contains("canvas-hidden") };
   closeNav();
   window.ChatRooms?.showCanvas();
@@ -776,6 +777,7 @@ async function renderRail(){
   $("#rail-compose").onclick = () => { closeNav(); window.ChatRooms?.newThread(); };
   window.ChatRooms?.refresh();
   highlight();
+  if (STATE.view === "settings") loadSettingsTeams();
 }
 
 // Project the canvas is showing: the open view's project, else (unless
@@ -810,7 +812,7 @@ const delivChannels = d => (_TREE.flatMap(p => p.profiles).find(x => x.slug === 
 function canvasCrumbs(){
   const p = wsProject();
   const path = (location.hash || "").replace(/^#/, "").replace(/\?.*$/, "");
-  if (/^\/settings\b/.test(path)) return [];
+  if (/^\/settings\b/.test(path)) return settingsCrumbs(settingsPage(STATE.tab || "general"));
   const crumbs = [[p ? p.name : (wsById(_WS)?.name || "HQ"), defaultRoute()]];
   const prof = STATE.profile || CURRENT_PROFILE_SLUG;
   let m;
@@ -848,9 +850,12 @@ function renderCanvasNav(){
       ${pins.map(c => `<button type="button" class="cn-tab" data-cn-tab="${esc(c.id)}"${c.id === openCv ? ' aria-current="page"' : ""}>${icon("layers")}<span>${esc(c.title)}</span></button>`).join("")}
     </div>` : "";
   nav.hidden = false;
+  const inSettings = STATE.view === "settings";
   nav.innerHTML = `<div class="cn-row">
+      ${inSettings ? `<button class="term-btn cn-menu" data-cn-menu title="Settings menu" aria-label="Open the settings menu">${icon("menu")}</button>
+        <button class="term-btn" data-cn-back title="Back" aria-label="Back">${icon("arrow-left")}</button>` : ""}
       <span class="cn-crumb">${crumbs.map(([label, go], i) => i === crumbs.length - 1 || !go
-        ? `<b>${esc(label)}</b>` : `<a data-go="${esc(go)}">${esc(label)}</a>`).join(icon("chevron-right"))}</span>
+        ? `<b>${esc(label)}</b>` : `<a href="${esc(go)}" data-go="${esc(go)}">${esc(label)}</a>`).join(icon("chevron-right"))}</span>
       ${canNew ? `<div class="cn-more"><button class="term-btn" data-cn-new aria-haspopup="menu" aria-expanded="false" title="New canvas" aria-label="New canvas">${icon("plus")}</button>
         <div class="menu" role="menu">
           <button type="button" role="menuitem" data-cn-blank>Blank canvas</button>
@@ -869,9 +874,11 @@ function renderCanvasNav(){
           <hr><button data-cn-edit>Project settings</button>
         </div></div>` : ""}
       ${FOCUS_ID && STATE.view !== "content" ? `<button class="btn ghost sm" data-cn-all title="Show the rest of this section">Show all</button>` : ""}
-      <button class="term-btn cn-close" data-cn-close title="Close canvas" aria-label="Close canvas">${icon("x")}</button>
+      <button class="term-btn cn-close" data-cn-close title="${inSettings ? "Close settings" : "Close canvas"}" aria-label="${inSettings ? "Close settings" : "Close canvas"}">${icon("x")}</button>
     </div>${tabs}`;
   nav.querySelectorAll("[data-go]").forEach(a => a.onclick = () => navigate(a.dataset.go));
+  nav.querySelector("[data-cn-back]")?.addEventListener("click", settingsBack);
+  nav.querySelector("[data-cn-menu]")?.addEventListener("click", () => $("#app").classList.add("nav-open"));
   nav.querySelector("[data-cn-files]")?.addEventListener("click", () => navigate("#/files"));
   nav.querySelector("[data-cn-close]").onclick = () => STATE.view === "settings" ? closeSettings() : window.ChatRooms?.hideCanvas();
   nav.querySelector("[data-cn-more]")?.addEventListener("click", e => {
@@ -2037,7 +2044,7 @@ async function renderRoomForm(name){
   };
 }
 
-function openNewProject(){ navigate("#/project/new"); }
+function openNewProject(){ openSettings("#/settings/new-project"); }
 function openEditProject(slug){ openSettings(projectSettings(slug)); }
 function openNewProfile(projectSlug){ navigate(`#/project/${projectSlug}/profile/new`); }
 function openNewChannel(profileSlug){ navigate(`#/profile/${profileSlug}/channel/new`); }
@@ -2050,7 +2057,7 @@ function localFolderField(){
       ${finput("local_folder","",'placeholder="/Users/you/Projects/my-app"')}
       <button type="button" class="btn" data-pick-local-folder>Choose…</button>
     </div>
-    <p class="field-help">Bots can read and search it, and change files in it when you tag them. Add more folders, or make one read-only, on the workspace's Folders screen.</p>`;
+    <p class="field-help">Bots can read and search it, and change files in it when you tag them. Add more folders, or make one read-only, on the project's Folders page.</p>`;
 }
 
 function wireLocalFolderControls(root){
@@ -2152,6 +2159,7 @@ async function renderFolders(ws = _WS){
 
 function highlight(){
   renderCanvasNav();
+  if (STATE.view === "settings") paintSettingsNav();
   const mark=(a,on)=>{a.classList.toggle("active",on);if(on)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");};
   const canvasOpen = !document.getElementById("app")?.classList.contains("canvas-hidden");
   document.querySelectorAll("#rail [data-view]").forEach(a=>mark(a,canvasOpen&&STATE.view===a.dataset.view&&!STATE.project&&!STATE.profile&&!STATE.channelGuidelines));
@@ -2335,7 +2343,6 @@ async function renderTeam(){
   const page = person ? { section: "team" } : settingsPage(STATE.tab);
   const globalBots = page.group === "bots", ws = person ? _WS : page.ws || settingsWorkspace();
   const projectName = wsById(ws)?.name || ws;
-  const teamUrl = projectSettings(ws, "team");
   const botPage = !person && !!page.bot;
   let roster = [], warnings = [], pictures = [];  // skill clashes between custom bots (owner only)
   const findBot = id => roster.find(b => b.id === id);
@@ -2356,8 +2363,10 @@ async function renderTeam(){
     }, 3000);
   };
   let eng = null;  // /api/engines: each bot's engine, model, access and instructions (owner only)
+  let appsLoading = false, appsFailed = false;
   let pv = null, link = "";
   let chainLim = null;  // /api/chain: this workspace's own hops and cost per message (owner only)
+  let restOpen = false;  // "More" on a bot's page, kept across redraws
   const opened = new Set();  // bots whose details are open: kept across redraws
   // Where the spend went: top models, skills and engines, the last 7 days, cache reads.
   const tsLine = (v, unit = ["reply", "replies"]) => [fmtCost(v.cost), `${v.turns} ${v.turns === 1 ? unit[0] : unit[1]}`].filter(Boolean).join(" · ");
@@ -2379,11 +2388,29 @@ async function renderTeam(){
         `<div class="ts-row"><span>${esc(d)}</span><span>${tsLine(v)}</span></div>`).join("")}</div>` : ""}
       ${lines}</details>`;
   };
-  // A bot's page. Settings, Bots: who it is and where it works. A project's: what it does there.
-  const botHeader = b => `${botAvatar(b)}<div class="t"><h2>${esc(b.name)}${globalBots ? "" : ` in ${esc(projectName)}`}</h2>
-      <small>@${esc(b.handle)}${globalBots ? (b.title ? ` · ${esc(b.title)}` : "") : ` · <a href="${esc(botSettings(b.id))}">Settings for every project</a>`}</small></div>
+  // A bot's page. Settings, All bots: who it is and where it works. A project's: what it does there.
+  // From "Every project", the other choice is a project the bot works in: the one you were in if it does.
+  const scopeWs = b => {
+    const at = (eng?.bot_list || []).filter(g => g.bots.some(x => x.id === b.id)).map(g => g.ws);
+    return !globalBots || !at.length || at.includes(ws) ? ws : at[0];
+  };
+  const botHeader = b => `${botAvatar(b)}<div class="t"><h2>${esc(b.name)}</h2>
+      <small>@${esc(b.handle)}${b.title ? ` · ${esc(b.title)}` : ""}</small></div>
       ${globalBots ? "" : b.locked ? `<span class="team-fixed">Always on</span>`
-        : b.active ? `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off here</button>` : `<span class="eng-state">Off here</span>`}`;
+        : b.active ? `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off here</button>` : `<span class="eng-state">Off here</span>`}
+      <div class="scope"><nav aria-label="What you are editing">
+          <a href="${esc(projectSettings(scopeWs(b), "team", b.id))}"${globalBots ? "" : ' class="on" aria-current="page"'}>Only in ${esc(wsById(scopeWs(b))?.name || scopeWs(b))}</a>
+          <a href="${esc(botSettings(b.id))}"${globalBots ? ' class="on" aria-current="page"' : ""}>Every project</a></nav>
+        <small>${globalBots ? "Changes here apply in every project." : `Changes here apply only in ${esc(projectName)}.`}</small></div>`;
+  // What the bot can do here, in plain words, from the choices on this page.
+  const paintCan = () => {
+    const box = list.querySelector(".bot-can"), b = findBot(page.bot);
+    if (!box || !b) return;
+    const level = eng && (eng.access?.[`${ws}/${b.id}`] || eng.access?.[`*/${b.id}`] || "ask");
+    const can = botCan(appsLoading || appsFailed ? null : appUses(integ, { ws, bot: b.id }), brw?.bots?.[b.id], u => `${appName(integ, u.a.toolkit)} (${u.a.label || u.account})`);
+    if (level) can.push(FILES_CAN[level] || FILES_CAN.ask);
+    box.textContent = can.length ? can.join(". ") + "." : "";
+  };
   // Every project with this bot's state there: on or off, its instructions, the accounts it uses.
   const whereHtml = b => eng ? _WORKSPACES.map(w => {
     const on = !!eng.bot_list.find(g => g.ws === w.id)?.bots.some(x => x.id === b.id);
@@ -2405,24 +2432,26 @@ async function renderTeam(){
         const d = await jpost(`/api/bots/${b.id}/active`, { ws: to, active: on });
         const bots = d.bots.filter(x => x.active);
         eng = { ...eng, bot_list: [...eng.bot_list.filter(g => g.ws !== to), { ws: to, ws_name: wsById(to)?.name || to, bots }] };
+        showTeams(eng);
         toast(`${b.name} is ${on ? "on" : "off"} in ${wsById(to)?.name || to} ✓`);
         renderRail().catch(() => {});
       } catch (e) { btn.disabled = false; return toast("✗ " + e.message); }
       if (stillOn()) paintWhere();
     });
   };
-  // The accounts this bot may use here, the same lines as in Settings, Apps.
+  // The accounts this bot may use here: the same access as in Settings, Apps.
   const paintApps = () => {
     const box = list.querySelector(".bot-apps");
     if (!box) return;
-    const at = { ws, bot: page.bot }, rows = appUses(integ, at);
+    const at = { ws, bot: page.bot }, mine = integ.access?.[ws]?.[page.bot] || {};
+    // Every connected account, the ones it uses first: Off is a level like the others.
+    const rows = (integ.accounts || []).map(a => ({ ...at, account: a.id, scope: mine[a.id] || "", a })).sort((x, y) => !x.scope - !y.scope);
     keepFocus(box, () => {
-      box.innerHTML = (appsLoading ? `<p class="use-none" role="status">Loading accounts…</p>`
-        : rows.map(u => useRowHtml(integ, u, "bot")).join("") || `<p class="use-none">It cannot use any account here.</p>`)
-        + (appsLoading ? "" : useAddHtml(integ, at) || `<p class="use-none">${(integ.accounts || []).length ? "Every connected account is listed." : `No account is connected yet. <a href="#/settings/apps">Connect one in Apps</a>`}</p>`)
-        + (rows.length ? `<small>${esc(APP_LEVEL_HELP)}</small>` : "");
+      box.innerHTML = appsLoading ? `<p class="use-none" role="status">Loading accounts…</p>`
+        : rows.length ? `${rows.map(u => useRowHtml(integ, u, "bot")).join("")}<small>${esc(APP_LEVEL_HELP)} <a href="#/settings/apps">Connect another account</a></small>`
+        : `<p class="use-none">${appsFailed ? "Could not load the accounts. Reload to retry." : `No account is connected yet. <a href="#/settings/apps">Connect one in Apps</a>`}</p>`;
     });
-    wireUses(box, integ, paintApps, at);
+    wireUses(box, integ, paintApps, at, paintCan);
   };
   const botEditHtml = b => {
     const mine = new Set(b.skills);
@@ -2604,7 +2633,7 @@ async function renderTeam(){
     const form = $("#bot-new");
     if (form) {
       const saved = keepDraft("new-bot", form);
-      if (formDrafts.has("new-bot")) form.closest("details").open = true;
+      if (formDrafts.has("new-bot") && !page.add) form.closest("details").open = true;
       form.onsubmit = async e => {
         e.preventDefault();
         const name = form.name.value.trim(), body = form.role.value.trim(), at = form.ws.value;
@@ -2612,37 +2641,36 @@ async function renderTeam(){
         if (!name || !body) return toast("Give it a name and say what it does first");
         const go = form.querySelector("[type=submit]");
         go.disabled = true;
-        try { await jpost("/api/bots/new", { ws: at, id, name, body }); }
+        try { showTeam(at, (await jpost("/api/bots/new", { ws: at, id, name, body })).bots); }
         catch (err) { go.disabled = false; return toast("✗ " + err.message); }
         form.reset(); saved();
         formDrafts.delete("new-bot");
         renderRail().catch(() => {});
         toast(`${name} created, on in ${wsById(at)?.name || at} ✓`);
-        if (stillOn()) navigate(botSettings(id));
+        if (stillOn()) navigate(page.add ? projectSettings(at, "team", id) : botSettings(id));
       };
     }
   };
-  const newBotHtml = () => `<details class="team-spend"><summary>New bot</summary><form id="bot-new">
+  const newBotForm = () => `<form id="bot-new">
       <div class="eng-choice"><label><span>Name</span> <input name="name" maxlength="60" placeholder="Data Analyst" autocomplete="off"></label></div>
       <div class="eng-choice bot-new-role"><label><span>What it does</span> <textarea name="role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
-      <div class="eng-choice"><label><span>Switch it on in</span> <select name="ws">${workspaceOptions(ws)}</select></label></div>
+      ${page.add ? `<input type="hidden" name="ws" value="${esc(ws)}">` : `<div class="eng-choice"><label><span>Switch it on in</span> <select name="ws">${workspaceOptions(ws)}</select></label></div>`}
       <div class="eng-choice"><label><span>@handle (optional)</span> <input name="handle" maxlength="30" placeholder="from its name" autocomplete="off"></label></div>
-      <button class="btn primary" type="submit">Create bot</button></form></details>`;
+      <button class="btn primary" type="submit">Create bot</button></form>`;
   const globalPage = () => {
     const notes = warnings.map(w => `<div class="help">${esc(w)}</div>`).join("");
-    if (!page.bot) return `<p class="help">Your bots, shared by HQ and every project. Open one to change who it is, where it works and what it does in each project.</p>
-      ${notes}<div class="rowc">${roster.map(b => {
+    if (!page.bot) return `<p class="help">Who each bot is, the same in every project. To say what a bot does in one project, open it under that project in the menu.</p>
+      ${notes}<details class="team-spend"><summary>New bot</summary>${newBotForm()}</details><div class="rowc">${roster.map(b => {
         const at = (eng?.bot_list || []).filter(g => g.bots.some(x => x.id === b.id)).map(g => g.ws_name);
         return `<a class="post team-row" href="${esc(botSettings(b.id))}">
         ${botAvatar(b)}<div class="t"><b>${esc(b.name)}</b> <span class="bot-handle">@${esc(b.handle)}</span>
-        <small class="team-about">${esc(b.about)}</small>${eng ? `<small class="team-meta">${at.length ? `On in ${esc(at.join(", "))}` : "Off everywhere"}</small>` : ""}</div></a>`; }).join("") || "No bots yet."}</div>${newBotHtml()}`;
+        <small class="team-about">${esc(b.about)}</small>${eng ? `<small class="team-meta">${at.length ? `On in ${esc(at.join(", "))}` : "Off everywhere"}</small>` : ""}</div></a>`; }).join("") || "No bots yet."}</div>`;
     const b = findBot(page.bot);
-    const back = `<a class="bot-back" href="#/settings/bots">All bots</a>`;
-    if (!b) return `${back}<p class="empty">Bot not found.</p>`;
+    if (!b) return `<p class="empty">Bot not found.</p>`;
     const usage = costs.bots[b.id];
-    return `${back}${notes}<div class="post team-row bot-page" data-bot="${esc(b.id)}" data-edit="${esc(b.id)}">${botHeader(b)}
+    return `${notes}<div class="post team-row bot-page" data-bot="${esc(b.id)}" data-edit="${esc(b.id)}">${botHeader(b)}
       <div class="team-detail">
-        <section class="td-sec"><h3>Where it works</h3><p class="help">Customize gives it instructions and accounts for one project.</p><div class="where-list"></div></section>
+        <section class="td-sec"><h3>Where it works</h3><div class="where-list"></div></section>
         <section class="td-sec"><h3>How it works everywhere</h3>${botEditHtml(b)}</section>
         <section class="td-sec"><h3>Engine and file access</h3>${eng ? botSetupHtml(eng, "*", b.id) : `<p class="help">Could not load. Reload to retry.</p>`}</section>
         <section class="td-sec"><h3>Usage</h3><p>All projects, last ${costs.days} days: ${usage ? tsLine(usage) : "No replies"}</p></section>
@@ -2661,12 +2689,8 @@ async function renderTeam(){
     }
     const metaOf = b => {
       const boss = b.reports_to === "ceo" ? "You" : (findBot(b.reports_to)?.name || b.reports_to);
-      const c = costs.bots[b.id], web = brw?.bots?.[b.id];
-      const apps = [...new Set(appUses(integ, { ws, bot: b.id }).map(u => appName(integ, u.a.toolkit)))];
-      return [`Reports to ${esc(boss)}`,
-        !person && c?.turns ? `${c.turns} ${c.turns === 1 ? "reply" : "replies"}${c.cost ? `, ${fmtCost(c.cost)}` : ""}` : "",
-        apps.length ? esc(apps.join(", ")) : "",
-        web && web.level !== "off" ? `Browser: ${esc(levelLabel(web.level).toLowerCase())}` : ""].filter(Boolean).join(" · ");
+      const can = botCan(appsLoading || appsFailed ? null : appUses(integ, { ws, bot: b.id }), brw?.bots?.[b.id], u => appName(integ, u.a.toolkit));
+      return person ? `Reports to ${esc(boss)}` : esc(can.join(" · "));
     };
     const skillsHtml = b => {
       const own = new Set(b.skills), covered = b.effective_skills.filter(s => !own.has(s));
@@ -2677,7 +2701,7 @@ async function renderTeam(){
     const onRow = b => {
       const open = opened.has(b.id);
       if (!person) return `<div class="post team-row" data-bot="${esc(b.id)}">${botAvatar(b)}
-        <div class="t"><a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b> @${esc(b.handle)}</a>
+        <div class="t"><a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a>
         <small class="team-about">${esc(eng?.instructions?.[`${ws}/${b.id}`] || b.about)}</small><small class="team-meta">${metaOf(b)}</small></div>
         ${b.locked ? `<span class="team-fixed">Always on</span>` : `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off</button>`}</div>`;
       return `<div class="post team-row" data-bot="${esc(b.id)}">
@@ -2689,18 +2713,19 @@ async function renderTeam(){
     // One bot in one project, switched on: what to do there, with which accounts, then the rest.
     const onPage = b => {
       const c = costs.bots[b.id], web = brw?.bots?.[b.id];
-      return `<div class="post team-row bot-page" data-bot="${esc(b.id)}">${botHeader(b)}<div class="team-detail">
-        <section class="td-sec"><h3>Instructions here</h3>${eng ? botInstrHtml(eng, ws, b.id) : `<p class="help">Could not load. Reload to retry.</p>`}</section>
+      return `<div class="post team-row bot-page" data-bot="${esc(b.id)}">${botHeader(b)}<p class="bot-can" role="status"></p><div class="team-detail">
+        <section class="td-sec"><h3>What to do here</h3>${eng ? botInstrHtml(eng, ws, b.id) : `<p class="help">Could not load. Reload to retry.</p>`}</section>
         <section class="td-sec"><h3>Apps it may use here</h3><div class="bot-apps"></div></section>
         ${web ? `<section class="td-sec"><h3>Browser</h3><div class="app-grants">
             <label>It may <select data-brw-bot="${esc(b.id)}" data-brw-k="level">${browserOptionsHtml(brw.levels || ["off", "read", "write", "act"], levelLabel, web.level)}</select></label>
             ${web.level === "off" ? "" : `<label>Opens in <select data-brw-bot="${esc(b.id)}" data-brw-k="mode">${browserOptionsHtml(brw.modes || ["bot", "my_chrome"], browserModeLabel, web.mode)}</select></label>`}</div>
             ${web.level === "off" ? "" : `<small>${browserLevelHelp()}</small>`}${browserEngineNote(brw.engine, web)}</section>` : ""}
+        <details class="bot-extra bot-rest"${restOpen ? " open" : ""}><summary>More: engine, files, memory, skills, usage</summary>
         <section class="td-sec"><h3>Engine and file access</h3>${eng ? botSetupHtml(eng, ws, b.id) : `<p class="help">Could not load. Reload to retry.</p>`}
           <small><a href="${esc(projectSettings(ws, "folders"))}">Choose the folders it may open</a></small></section>
         <section class="td-sec"><h3>What it remembers here</h3><div class="mem-box" hidden></div></section>
         <section class="td-sec"><h3>Skills</h3>${skillsHtml(b)}</section>
-        <section class="td-sec"><h3>Usage</h3><p>${ws === "hq" ? "All projects, last" : "Last"} ${costs.days} days: ${c ? tsLine(c) : "No replies"}</p></section>
+        <section class="td-sec"><h3>Usage</h3><p>${ws === "hq" ? "All projects, last" : "Last"} ${costs.days} days: ${c ? tsLine(c) : "No replies"}</p></section></details>
       </div></div>`;
     };
     const offPage = b => `<div class="post team-row bot-page" data-bot="${esc(b.id)}">${botHeader(b)}<div class="team-detail">
@@ -2710,13 +2735,15 @@ async function renderTeam(){
         <button class="btn primary" data-switch-on="${esc(b.id)}">Switch on in ${esc(projectName)}</button></div></div>`;
     const offRow = b => `<div class="post team-row off">
         ${botAvatar(b)}
-        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b> @${esc(b.handle)}</a>`} <small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} does its work${b.recommended ? " · recommended here" : ""}</small></div>
+        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a>`} <small class="team-about">${esc(b.about)}</small><small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} covers for it${b.recommended ? " · recommended here" : ""}</small></div>
         ${person ? "" : `<button class="go" data-bot-toggle="${esc(b.id)}" data-on="0">Switch on</button>`}
       </div>`;
     const on = roster.filter(b => b.active), off = roster.filter(b => !b.active);
     const t = costs.total || {};
+    const addPage = () => `${off.length ? `<h4 class="team-sub">Ready to switch on</h4><div class="rowc">${off.map(offRow).join("")}</div>` : `<p class="help">Every bot is already on in ${esc(projectName)}.</p>`}
+      <h4 class="team-sub">Or make a new one</h4><div class="post bot-new-card">${newBotForm()}</div>`;
     const bots = () => `<div class="rowc">${on.map(onRow).join("")}</div>
-      ${off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}`;
+      ${person && off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}`;
     if (person) list.innerHTML = peopleSection(pv, link) + `<section class="team-sec"><h3>Bots</h3>${bots()}</section>`;
     else if (page.section === "people") list.innerHTML = peopleSection(pv, link) || "People unavailable.";
     else if (page.section === "defaults") list.innerHTML = workspaceEngine(eng, ws) + chainSection();
@@ -2726,10 +2753,15 @@ async function renderTeam(){
     else if (page.bot) {
       const b = findBot(page.bot);
       const memory = list.querySelector(".mem-box");
-      list.innerHTML = `<a class="bot-back" href="${esc(teamUrl)}">Bots in ${esc(projectName)}</a>
-        ${!b ? `<p class="empty">Bot not found.</p>` : b.active ? onPage(b) : offPage(b)}`;
+      list.innerHTML = !b ? `<p class="empty">Bot not found.</p>` : b.active ? onPage(b) : offPage(b);
       if (memory) list.querySelector(".mem-box")?.replaceWith(memory);
-    } else list.innerHTML = `<p class="help">Open a bot to give it instructions and accounts in ${esc(projectName)}. To change who a bot is everywhere, or make a new one, go to <a href="#/settings/bots">Bots</a>.</p>${bots()}`;
+      list.querySelector(".bot-rest")?.addEventListener("toggle", e => { restOpen = e.target.open; });
+    } else if (page.add) {
+      list.innerHTML = addPage();
+      wireBotEdit();
+    } else list.innerHTML = `<div class="team-add"><p class="help">Open a bot to say what it does in ${esc(projectName)} and which accounts it may use.</p>
+      <a class="btn primary" href="${esc(projectSettings(ws, "add"))}">${icon("plus")} Add a bot</a></div>${bots()}`;
+    paintCan();
     paintApps();
     wirePeople();
     wireChain();
@@ -2744,7 +2776,7 @@ async function renderTeam(){
     $("#team-list").querySelectorAll(".team-row[data-bot]").forEach(row => {
       if (row.querySelector(".mem-box[hidden]")) toggleMemory(row, row.dataset.bot, ws);
     });
-    wireBotSetup($("#team-list"), view => { eng = view; });
+    wireBotSetup($("#team-list"), view => { eng = view; paintCan(); });
     $("#team-list").querySelectorAll("[data-brw-bot]").forEach(sel => sel.onchange = async () => {
       const bot = sel.dataset.brwBot, cur = brw?.bots?.[bot] || { level: "off", mode: "bot" };
       try { brw = await jpost("/api/browser/settings", { ws, bot, ...cur, [sel.dataset.brwK]: sel.value }); toast("Saved ✓"); }
@@ -2755,6 +2787,7 @@ async function renderTeam(){
     const switchBot = async (id, on) => {
       const d = await jpost(`/api/bots/${id}/active`, { ws, active: on });
       roster = d.bots || roster;
+      showTeam(ws, d.bots);
       draw();
       renderRail().catch(() => {});
       toast(`${findBot(id)?.name || id} is ${on ? "on" : "off"} in ${projectName} ✓`);
@@ -2844,7 +2877,7 @@ async function renderTeam(){
   const failures = [];
   const load = (url, label) => api(url).catch(() => { failures.push(label); return null; });
   // Accounts are checked with Composio, which can take seconds: the page never waits for them.
-  let appsLoading = !person && (team || globalBots);
+  appsLoading = !person && (team || globalBots);
   const apps = appsLoading ? load("/api/integrations", "apps") : null;
   const [r, people, spend, browser, engines, chain] = await Promise.all([
     defaults || page.section === "people" ? null : load("/api/bots" + query, "bots"),
@@ -2862,6 +2895,7 @@ async function renderTeam(){
   costs = spend || costs;
   brw = browser;
   eng = engines;
+  if (!person) showTeams(eng);
   chainLim = chain;
   list.removeAttribute("aria-busy");
   const complain = () => {
@@ -2870,13 +2904,15 @@ async function renderTeam(){
   complain();
   draw(); watchInstall();
   if (!apps) return;
-  integ = await apps || integ;
+  const got = await apps;
+  appsFailed = !got || !!got.error;
+  integ = got || integ;
   appsLoading = false;
   if (!stillOn() || !list.isConnected) return;
   complain();
   if (globalBots) paintWhere();
-  else if (botPage) paintApps();
-  else draw();
+  else if (botPage) { paintApps(); paintCan(); }
+  else if (!page.add) draw();
 }
 
 // ── Loops: every scheduled job of this workspace (HQ: all), owner only. Mode (promote), cap,
@@ -3061,9 +3097,11 @@ const ACCESS_HELP = {
   approve: "Also runs shell commands in its Edit folders, each one approved by a reviewer first.",
   full: "Runs any shell command in its Edit folders, on this Mac only: build, test, commit. Commands that could wreck the machine never run."
 };
+const FILES_CAN = { ask: "Changes files only when you tag it", edits: "Changes files without being tagged",
+  approve: "Changes files, and runs commands a reviewer approves", full: "Changes files and runs any command" };
 const BOT_MODELS = [["auto", "Auto"], ["fast", "Always fast"], ["strong", "Always strong"]];
 // One bot's engine, model and file access for one scope, from /api/engines: ws "*" is every project
-// (Settings, Bots), any other ws is that project. In a project the first option of each pick
+// (Settings, All bots), any other ws is that project. In a project the first option of each pick
 // inherits and names what it inherits. Most specific wins: engine = this project's pick for the
 // bot, the project's own, the bot's everywhere pick, your default.
 function botSetupHtml(d, ws, bot){
@@ -3089,14 +3127,14 @@ function botSetupHtml(d, ws, bot){
     <small data-access-help role="status">${esc(ACCESS_HELP[level] || "")}</small>
   </div>`;
 }
-// What a bot is told in one project. `save` false: the page has its own button (switching it on).
+// What a bot is told in one project. It saves itself while you type (wireBotSetup). `save` false:
+// the page has its own button (switching it on).
 function botInstrHtml(d, ws, bot, { save = true } = {}){
   const scope = `${ws}/${bot}`, shared = d.instructions?.[`*/${bot}`] || "";
   return `<div class="bot-instr">
       <label class="sr-only" for="bot-instructions">What should this bot do here?</label>
-      <textarea id="bot-instructions" data-instr="${esc(scope)}" rows="3" maxlength="${d.instructions_max || 2000}" placeholder="What this bot should do here, like: answer customer mail, in Italian">${esc(d.instructions?.[scope] || "")}</textarea>
+      <textarea id="bot-instructions" data-instr="${esc(scope)}"${save ? " data-instr-auto" : ""} rows="3" maxlength="${d.instructions_max || 2000}" placeholder="What this bot should do here, like: answer customer mail, in Italian">${esc(d.instructions?.[scope] || "")}</textarea>
       ${shared ? `<details class="bot-extra"><summary>It also follows your instructions for every project</summary><div class="bot-instr-base">${esc(shared)}</div></details>` : ""}
-      ${save ? `<button class="btn primary" type="button" data-instr-save="${esc(scope)}">Save</button>` : ""}
       <small data-instr-note role="status"></small></div>`;
 }
 // Keep what is typed in an instruction box until it is saved, whatever page you open meanwhile.
@@ -3136,20 +3174,27 @@ function wireBotSetup(box, saved = () => {}){
       finally { sel.disabled = false; sel.focus({ preventScroll: true }); }
     };
   });
-  box.querySelectorAll("[data-instr-save]").forEach(btn => {
-    const area = btn.parentElement.querySelector("[data-instr]");
-    draftInstr(area);
-    area.oninput = () => draftInstr(area, true);
-    btn.onclick = async () => {
-      btn.disabled = true;
-      try {
-        saved(await saveInstr(area));
-        const note = btn.parentElement.querySelector("[data-instr-note]");
-        if (note && !note.textContent) note.textContent = "Saved";
-        toast("Saved ✓");
-      } catch (err) { toast("✗ " + err.message); }
-      finally { btn.disabled = false; }
+  box.querySelectorAll("[data-instr-auto]").forEach(area => {
+    const scope = area.dataset.instr, note = area.parentElement.querySelector("[data-instr-note]");
+    let timer = null, busy = false;
+    const soon = () => { clearTimeout(timer); timer = setTimeout(save, 800); };
+    const save = async () => {
+      clearTimeout(timer);
+      if (busy || !instructionDrafts.has(scope)) return;
+      // Redrawn meanwhile: the new box holds the same draft and saves it. Left the page: this one does.
+      if (!area.isConnected && document.querySelector(`[data-instr-auto][data-instr="${CSS.escape(scope)}"]`)) return;
+      busy = true; note.textContent = "Saving…";
+      let failed = "";
+      try { saved(await saveInstr(area)); } catch (err) { failed = err.message; }
+      busy = false;
+      if (failed) note.textContent = `Not saved: ${failed} Type again to retry.`;
+      else if (instructionDrafts.has(scope)) soon();
+      else note.textContent = "Saved ✓";
     };
+    draftInstr(area);
+    if (instructionDrafts.has(scope)) soon();
+    area.oninput = () => { draftInstr(area, true); soon(); };
+    area.onchange = save;
   });
 }
 function isHeld(a){
@@ -3180,41 +3225,50 @@ function appBotName(d, id){
   for (const w of d.workspaces || []) for (const b of w.bots || []) if (b.id === id) return b.name;
   return botById(id)?.name || id;
 }
+const listWords = words => words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+// What a bot can do right now, as short sentences: its accounts by level, then its browser.
+// `uses` null or `web` null: not known (still loading, or it failed), so nothing is claimed.
+function botCan(uses, web, nameOf){
+  const named = level => listWords([...new Set(uses.filter(u => u.scope === level).map(nameOf))]);
+  const out = [];
+  if (uses) {
+    const [read, write, act] = APP_LEVELS.map(named);
+    if (read) out.push(`Reads ${read}`);
+    if (write) out.push(`Uses ${write}, asks before sending`);
+    if (act) out.push(`Uses ${act}, sends on its own`);
+    if (!uses.length) out.push("Cannot use any account");
+  }
+  if (web) out.push({ read: "Reads web pages", write: "Works on websites, asks before sending", act: "Works on websites, sends on its own" }[web.level] || "Cannot open web pages");
+  return out;
+}
 function levelOptions(level){
   return APP_LEVELS.map(v => `<option value="${v}"${v === level ? " selected" : ""}>${levelLabel(v)}</option>`).join("");
 }
-// One line of access. On an account's card it names the project and bot; on a bot's page, the account.
+// One line of access. On an account's card it names the project and bot; on a bot's page, the
+// account, with Off for one the bot may not use.
 function useRowHtml(d, u, by){
   const project = wsById(u.ws)?.name || u.ws, bot = appBotName(d, u.bot), app = d.apps_meta?.[u.a.toolkit]?.name || u.a.toolkit;
   const label = u.a.label || u.account;
   const on = (d.workspaces || []).some(w => w.id === u.ws && (w.bots || []).some(b => b.id === u.bot));
-  const who = by === "account" ? `<a href="${esc(projectSettings(u.ws, "team", u.bot))}">${esc(project)} · ${esc(bot)}</a>${on ? "" : `<small>${esc(bot)} is off there</small>`}`
-    : `${appLogoHtml(u.a.toolkit, d.apps_meta?.[u.a.toolkit])}<span>${esc(app)} · ${esc(label)}</span>`;
   const at = `data-ws="${esc(u.ws)}" data-bot="${esc(u.bot)}" data-account="${esc(u.account)}"`;
-  const what = by === "account" ? `${bot} in ${project}` : `${app}, ${label}`;
-  return `<div class="use-row"><span class="use-who">${who}</span>
+  if (by === "bot") return `<div class="use-row${u.scope ? "" : " off"}"><span class="use-who">${appLogoHtml(u.a.toolkit, d.apps_meta?.[u.a.toolkit])}<span>${esc(app)} · ${esc(label)}</span></span>
+    <select data-use ${at} aria-label="Access for ${esc(`${app}, ${label}`)}"><option value="">Off</option>${levelOptions(u.scope)}</select></div>`;
+  const what = `${bot} in ${project}`;
+  return `<div class="use-row"><span class="use-who"><a href="${esc(projectSettings(u.ws, "team", u.bot))}">${esc(project)} · ${esc(bot)}</a>${on ? "" : `<small>${esc(bot)} is off there</small>`}</span>
     <select data-use ${at} aria-label="Access for ${esc(what)}">${levelOptions(u.scope)}</select>
     <button class="btn sm ghost" data-use-rm ${at} aria-label="Remove access for ${esc(what)}">Remove</button></div>`;
 }
-// "Let a bot use this": for an account, a project and one of its bots; for a bot, an account it lacks.
-// Empty when there is nothing left to add.
+// "Let a bot use this", on an account's card: a project (the one you were in first) and one of its
+// bots. Empty when there is nothing left to add.
 function useAddHtml(d, at){
-  let picks;
-  if (at.account) {
-    const has = new Set(appUses(d, { account: at.account }).map(u => `${u.ws}/${u.bot}`));
-    const spaces = (d.workspaces || []).map(w => ({ ...w, bots: (w.bots || []).filter(b => !has.has(`${w.id}/${b.id}`)) })).filter(w => w.bots.length);
-    if (!spaces.length) return "";
-    picks = `<label><span>Project</span><select name="ws">${spaces.map(w => `<option value="${esc(w.id)}">${esc(w.name)}</option>`).join("")}</select></label>
-      <label><span>Bot</span><select name="bot">${spaces.map((w, i) => w.bots.map(b => `<option value="${esc(b.id)}" data-of="${esc(w.id)}"${i ? " hidden disabled" : ""}>${esc(b.name)}</option>`).join("")).join("")}</select></label>`;
-  } else {
-    const has = new Set(appUses(d, at).map(u => u.account));
-    const free = (d.accounts || []).filter(a => !has.has(a.id));
-    if (!free.length) return "";
-    picks = `<label><span>Account</span><select name="account">${free.map(a => `<option value="${esc(a.id)}">${esc(d.apps_meta?.[a.toolkit]?.name || a.toolkit)} · ${esc(a.label || a.id)}</option>`).join("")}</select></label>`;
-  }
-  const open = at.account ? "Let a bot use this" : "Let it use an account";
-  return `<button class="btn sm" data-use-open>${icon("plus")} ${open}</button>
-    <form class="use-add" data-use-add hidden>${picks}
+  const has = new Set(appUses(d, { account: at.account }).map(u => `${u.ws}/${u.bot}`));
+  const spaces = (d.workspaces || []).map(w => ({ ...w, bots: (w.bots || []).filter(b => !has.has(`${w.id}/${b.id}`)) })).filter(w => w.bots.length);
+  if (!spaces.length) return "";
+  const first = (spaces.find(w => w.id === settingsWorkspace()) || spaces[0]).id;
+  return `<button class="btn sm" data-use-open>${icon("plus")} Let a bot use this</button>
+    <form class="use-add" data-use-add hidden>
+      <label><span>Project</span><select name="ws">${spaces.map(w => `<option value="${esc(w.id)}"${w.id === first ? " selected" : ""}>${esc(w.name)}</option>`).join("")}</select></label>
+      <label><span>Bot</span><select name="bot">${spaces.map(w => w.bots.map(b => `<option value="${esc(b.id)}" data-of="${esc(w.id)}"${w.id === first ? "" : " hidden disabled"}>${esc(b.name)}</option>`).join("")).join("")}</select></label>
       <label><span>It may</span><select name="scope">${levelOptions("write")}</select></label>
       <div class="use-go"><button class="btn sm primary" type="submit">Save</button><button class="btn sm ghost" type="button" data-use-cancel>Cancel</button></div></form>`;
 }
@@ -3223,14 +3277,14 @@ async function saveUse(d, u, scope){
   d.access = { ...d.access, [r.ws]: { ...d.access?.[r.ws], [r.bot]: r.access } };
 }
 // Wire the lines and the form inside `box`; `redraw` runs after a line appears or goes. `at` is
-// what the form leaves out: {account} or {ws, bot}.
-function wireUses(box, d, redraw, at){
+// the account the form is for. `changed` runs after a line's level changed.
+function wireUses(box, d, redraw, at, changed = () => {}){
   const rowOf = el => ({ ws: el.dataset.ws, bot: el.dataset.bot, account: el.dataset.account });
   box.querySelectorAll("[data-use]").forEach(sel => sel.onchange = async () => {
     const u = rowOf(sel), was = d.access?.[u.ws]?.[u.bot]?.[u.account];
     sel.disabled = true;
-    try { await saveUse(d, u, sel.value); toast("Saved ✓"); }
-    catch (e) { sel.value = was; toast("✗ " + e.message); }
+    try { await saveUse(d, u, sel.value || null); toast("Saved ✓"); changed(); }
+    catch (e) { sel.value = was || ""; toast("✗ " + e.message); }
     sel.disabled = false;
     sel.focus({ preventScroll: true });
   });
@@ -3248,9 +3302,9 @@ function wireUses(box, d, redraw, at){
   open.onclick = () => show(true);
   form.querySelector("[data-use-cancel]").onclick = () => show(false);
   const project = form.elements.ws, bot = form.elements.bot;
-  if (project) project.onchange = () => {
+  bot.selectedIndex = [...bot.options].findIndex(o => !o.disabled);
+  project.onchange = () => {
     [...bot.options].forEach(o => { o.hidden = o.disabled = o.dataset.of !== project.value; });
-    bot.value = [...bot.options].find(o => !o.disabled)?.value || "";
     bot.selectedIndex = [...bot.options].findIndex(o => !o.disabled);
   };
   form.onsubmit = async e => {
@@ -3258,7 +3312,7 @@ function wireUses(box, d, redraw, at){
     const go = form.querySelector("[type=submit]");
     go.disabled = true;
     try {
-      await saveUse(d, { ws: project?.value || at.ws, bot: bot?.value || at.bot, account: form.elements.account?.value || at.account }, form.elements.scope.value);
+      await saveUse(d, { ws: project.value, bot: bot.value, account: at.account }, form.elements.scope.value);
     } catch (err) { go.disabled = false; return toast("✗ " + err.message); }
     redraw();
     toast("Saved ✓");
@@ -3561,9 +3615,9 @@ function drawUpdateCard(scroll){
 }
 // ── end update notice
 
-// Settings has four parts, one question each. General: how Leo Bot works for you. Projects: one
-// project's people, bots and folders. Bots: who a bot is and where it works. Apps: which accounts
-// are connected and who may use them. The third value of a row is what the search finds it by.
+// Settings is one menu (paintSettingsNav). General: how Leo Bot works for you. Apps: which accounts
+// are connected and who may use them. All bots: who a bot is in every project. Then each project,
+// with its bots under it. The third value of a row is what the search finds it by.
 const GENERAL_TABS = [
   ["general", "Preferences", "appearance colors dark light theme palette about me your name replies reply language short time timezone clock"],
   ["engines", "Engines", "models providers api keys claude codex openai anthropic openrouter gemini ollama your messages invited people default engine web search terminal shell runner connect a mac"],
@@ -3573,14 +3627,14 @@ const GENERAL_TABS = [
   ["access", "Sharing", "sharing address invite link https tunnel server deploy move updates update version data folder"]
 ];
 const PROJECT_TABS = [
-  ["overview", "Details", "name rename logo picture status priority hours kind delete project"],
   ["team", "Bots", "bots team turn off bot turn on bot switch off bot switch on bot instructions memory permissions browser"],
   ["people", "People", "invites invited members guests roles remove"], ["folders", "Folders", "linked files folder access channels read edit"],
   ["loops", "Loops", "scheduled jobs schedule automation pause renew"], ["defaults", "Engine and limits", "project engine default chains hops cost"],
-  ["usage", "Usage", "costs spending replies tokens"]
+  ["usage", "Usage", "costs spending replies tokens"],
+  ["overview", "Details", "name rename logo picture status priority hours kind delete project"]
 ];
 const workspaceOptions = ws => _WORKSPACES.map(w => `<option value="${esc(w.id)}"${w.id === ws ? " selected" : ""}>${esc(w.name)}</option>`).join("");
-const projectSettings = (ws, section = "overview", bot = "") => `#/settings/projects/${encodeURIComponent(ws)}/${section}${bot ? "/" + encodeURIComponent(bot) : ""}`;
+const projectSettings = (ws, section = "team", bot = "") => `#/settings/projects/${encodeURIComponent(ws)}/${section}${bot ? "/" + encodeURIComponent(bot) : ""}`;
 const botSettings = id => `#/settings/bots/${encodeURIComponent(id)}`;
 let selectedSettingsProject = null;
 const instructionDrafts = new Map();
@@ -3592,55 +3646,131 @@ function rememberSettingsProject(page){
 function settingsPage(tab){
   let parts;
   try { parts = tab.split("/").map(decodeURIComponent); } catch { return null; }
-  const [group, id, section = "overview", bot] = parts;
+  const [group, id, section = "team", bot] = parts;
   if (GENERAL_TABS.some(([k]) => k === tab)) return { group: "general", section: tab };
   if (group === "bots" && parts.length <= 2) return { group, bot: id };
-  if (group === "apps" && parts.length === 1) return { group };
+  if (["apps", "new-project"].includes(group) && parts.length === 1) return { group };
   const ws = id ?? settingsWorkspace();
   if (group !== "projects" || !wsById(ws) || parts.length > 4 || (bot && section !== "team")) return null;
+  if (section === "add" && !bot) return { group, ws, section: "team", add: true };
   if (section === "logo") return { group, ws, section: "overview", logo: true };
   if (!PROJECT_TABS.some(([k]) => k === section) || (ws === "hq" && section === "people")) return null;
   return { group, ws, section, bot };
 }
-function settingsProjectLink(page, ws){
-  if (page.bot) return projectSettings(ws, "team", page.bot);
-  return projectSettings(ws, ws === "hq" && page.section === "people" ? "overview" : page.section);
+// [[label, address or null]] for the bar on top, from Settings down to the open page.
+function settingsCrumbs(page){
+  const out = [["Settings", "#/settings"]];
+  if (!page) return out;
+  if (page.group === "general") out.push(["General", "#/settings/general"], [GENERAL_TABS.find(([k]) => k === page.section)[1], null]);
+  else if (page.group === "apps") out.push(["Apps", null]);
+  else if (page.group === "new-project") out.push(["New project", null]);
+  else if (page.group === "bots") { out.push(["All bots", "#/settings/bots"]); if (page.bot) out.push([settingsBotName(page.bot), null]); }
+  else {
+    out.push([wsById(page.ws)?.name || page.ws, projectSettings(page.ws)]);
+    out.push([page.bot ? settingsBotName(page.bot) : page.add ? "Add a bot" : PROJECT_TABS.find(([k]) => k === page.section)[1], null]);
+  }
+  return out;
 }
+const settingsBotName = id => (_TEAMS || []).flatMap(t => t.bots).find(b => b.id === id)?.name || botById(id)?.name || id;
+
+// The settings pages opened since Settings was entered, this one last. Back goes to the one before;
+// from the first page it goes back to the chat. Going to the page just left counts as going back.
+const SETTINGS_TRAIL = [];
+function trackSettings(hash){
+  const n = SETTINGS_TRAIL.length;
+  if (SETTINGS_TRAIL[n - 1] === hash) return;
+  if (SETTINGS_TRAIL[n - 2] === hash) SETTINGS_TRAIL.pop();
+  else SETTINGS_TRAIL.push(hash);
+}
+function settingsBack(){
+  const before = SETTINGS_TRAIL[SETTINGS_TRAIL.length - 2];
+  before ? navigate(before) : closeSettings();
+}
+
+let _TEAMS = null;   // [{ws, bots: [{id, name, icon, avatar}]}]: the bots switched on in each project
+const PROJECTS_SHOWN = new Map();   // project -> its bots are shown in the menu, once you chose
+const loadSettingsTeams = async () => showTeams(await api("/api/engines").catch(() => null));
+// The menu's bots, from any fresh /api/engines answer.
+function showTeams(d){
+  if (!d?.bot_list) return;
+  _TEAMS = d.bot_list;
+  if (STATE.view === "settings") highlight();
+}
+// One project's bots just changed: the menu shows it at once, from the roster the save returned.
+function showTeam(ws, roster){
+  if (_TEAMS && roster) showTeams({ bot_list: [..._TEAMS.filter(t => t.ws !== ws), { ws, bots: roster.filter(b => b.active) }] });
+}
+function settingsTreeHtml(page){
+  const link = (href, on, inner, cls = "") => `<a href="${esc(href)}" class="${cls}${on ? " active" : ""}"${on ? ' aria-current="page"' : ""}>${inner}</a>`;
+  const name = text => `<span class="rail-name">${esc(text)}</span>`;
+  const here = page?.ws || settingsWorkspace();
+  const project = w => {
+    const open = PROJECTS_SHOWN.get(w.id) ?? w.id === here;
+    const bots = (_TEAMS || []).find(t => t.ws === w.id)?.bots || [];
+    const mine = page?.group === "projects" && page.ws === w.id;
+    return `<div class="set-proj"><button class="set-tg" type="button" data-set-tg="${esc(w.id)}" aria-expanded="${open}" aria-label="Bots in ${esc(w.name)}">${icon("chevron")}</button>
+      ${link(projectSettings(w.id), mine && !page.bot && !page.add, name(w.name))}</div>
+      ${open ? `<div class="set-kids">${bots.map(b => link(projectSettings(w.id, "team", b.id), mine && page.bot === b.id, botAvatar(b) + name(b.name))).join("")}
+        ${link(projectSettings(w.id, "add"), mine && !!page.add, icon("plus") + name("Add a bot"), "set-add")}</div>` : ""}`;
+  };
+  return `<h2>General</h2><nav class="nav" aria-label="General">${GENERAL_TABS.map(([k, label]) => link(`#/settings/${k}`, page?.group === "general" && page.section === k, name(label))).join("")}</nav>
+    <h2>Shared by every project</h2><nav class="nav" aria-label="Shared by every project">${link("#/settings/apps", page?.group === "apps", name("Apps"))}${link("#/settings/bots", page?.group === "bots", name("All bots"))}</nav>
+    <h2>Projects</h2><nav class="nav" aria-label="Projects">${_WORKSPACES.map(project).join("")}
+      ${link("#/settings/new-project", page?.group === "new-project", icon("plus") + name("New project"), "set-add")}</nav>`;
+}
+function paintSettingsNav(){
+  const nav = $("#settings-nav");
+  if (!nav || isPerson()) return;
+  if (!nav.firstElementChild) {
+    nav.innerHTML = `<div class="settings-heading"><b>Settings</b>
+        <input type="search" id="settings-find" placeholder="Search settings" aria-label="Search settings" autocomplete="off"></div>
+      <div id="settings-results" hidden></div><div class="rail-scroll" id="settings-tree"></div>`;
+    nav.addEventListener("click", e => {
+      const tg = e.target.closest("[data-set-tg]");
+      if (tg) { PROJECTS_SHOWN.set(tg.dataset.setTg, tg.getAttribute("aria-expanded") !== "true"); return paintSettingsNav(); }
+      if (e.target.closest("a")) closeNav();
+    });
+    loadSettingsTeams();
+  }
+  const tree = $("#settings-tree"), html = settingsTreeHtml(settingsPage(STATE.tab || "general"));
+  if (tree._html === html) return;
+  const at = document.activeElement, tg = tree.contains(at) && at.dataset.setTg, href = tree.contains(at) && at.getAttribute("href");
+  const top = tree.scrollTop, first = !tree._html;
+  tree.innerHTML = tree._html = html;
+  tree.scrollTop = top;
+  if (tg) tree.querySelector(`[data-set-tg="${CSS.escape(tg)}"]`)?.focus({ preventScroll: true });
+  else if (href) tree.querySelector(`a[href="${CSS.escape(href)}"]`)?.focus({ preventScroll: true });
+  if (!tg || first) tree.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+}
+// A page's title, and the sections of a project. A bot's page has its own header.
 function settingsTop(){
   const page = settingsPage(STATE.tab) || {};
-  const ws = page.ws || settingsWorkspace();
-  const groups = [["general", "General"], ["projects", "Projects"], ["bots", "Bots"], ["apps", "Apps"]];
-  const projectTabs = PROJECT_TABS.filter(([key]) => ws !== "hq" || key !== "people");
-  const general = key => `#/settings/${key}`;
-  const project = key => projectSettings(ws, key);
-  const tabs = (label, rows, current, href) => `<nav class="doc-tabs" aria-label="${label}">${rows.map(([key, text]) =>
-    `<a href="${esc(href(key))}"${key === current ? ' class="on" aria-current="page"' : ""}>${text}</a>`).join("")}</nav>`;
-  const sub = page.bot ? [] : page.ws ? projectTabs : page.group === "general" ? GENERAL_TABS : [];
-  return `<div class="topbar settings-top"><div>
-    <div class="settings-heading"><h1 class="title">Settings</h1>
-      <label>Find <input type="search" id="settings-find" placeholder="Search settings" autocomplete="off"></label>
-      <div id="settings-results" hidden></div></div>
-    ${tabs("Settings", groups, page.group, k => k === "projects" ? projectSettings(ws) : general(k))}
-    ${page.ws && !page.bot ? `<label class="settings-project">Project <select id="settings-project">${workspaceOptions(ws)}</select></label>` : ""}
-    ${sub.length ? `<label class="settings-sections">Section <select id="settings-section">${sub.map(([key, text]) => `<option value="${esc((page.ws ? project : general)(key))}"${key === page.section ? " selected" : ""}>${text}</option>`).join("")}</select></label>` : ""}
-    ${sub.length ? tabs("Sections", sub, page.section, page.ws ? project : general) : ""}
+  if (page.bot) return `<div class="topbar settings-top"><h1 class="sr-only">${esc(settingsBotName(page.bot))}</h1></div>`;
+  const ws = page.ws, rows = PROJECT_TABS.filter(([key]) => ws !== "hq" || key !== "people");
+  const title = ws ? (page.add ? `Add a bot to ${wsById(ws)?.name || ws}` : wsById(ws)?.name || ws)
+    : page.group ? settingsCrumbs(page).pop()[0] : "Settings";
+  return `<div class="topbar settings-top"><div><h1 class="title">${esc(title)}</h1>
+    ${ws && !page.add ? `<label class="settings-sections">Section <select id="settings-section">${rows.map(([key, text]) => `<option value="${esc(projectSettings(ws, key))}"${key === page.section ? " selected" : ""}>${text}</option>`).join("")}</select></label>
+    <nav class="doc-tabs" aria-label="Sections">${rows.map(([key, text]) =>
+      `<a href="${esc(projectSettings(ws, key))}"${key === page.section ? ' class="on" aria-current="page"' : ""}>${text}</a>`).join("")}</nav>` : ""}
   </div></div>`;
 }
 document.addEventListener("change", e => {
-  if (e.target.id === "settings-section") return navigate(e.target.value);
-  if (e.target.id !== "settings-project") return;
-  navigate(settingsProjectLink(settingsPage(STATE.tab), e.target.value));
+  if (e.target.id === "settings-section") navigate(e.target.value);
 });
 // Pages whose name or words hold every word typed, the ones named that way first: [title, href].
 function settingsFind(query){
   const ws = settingsWorkspace(), name = wsById(ws)?.name || ws;
   const rows = [
-    ["Bots", "new bot create duplicate copy delete bot reset who it is name picture avatar turn off bot turn on bot switch off bot switch on bot where it works history", "#/settings/bots"],
+    ["All bots", "new bot create duplicate copy delete bot reset who it is name picture avatar turn off bot turn on bot switch off bot switch on bot where it works history", "#/settings/bots"],
     ["Apps", "accounts connect account connected integrations composio key gmail email mail google calendar drive sheets slack notion linkedin instagram facebook youtube tiktok stripe permissions access sends per day send limit disconnect rename", "#/settings/apps"],
     ...GENERAL_TABS.map(([key, label, words]) => [`General, ${label}`, words, `#/settings/${key}`]),
     ...PROJECT_TABS.filter(([k]) => ws !== "hq" || k !== "people").map(([key, label, words]) => [`${name}, ${label}`, words, projectSettings(ws, key)]),
+    [`${name}, Add a bot`, "new bot create switch on bot turn on bot", projectSettings(ws, "add")],
+    ["New project", "create project add project", "#/settings/new-project"],
     ..._WORKSPACES.filter(w => w.id !== ws).map(w => [w.name, "project", projectSettings(w.id)]),
-    ..._BOTS.map(b => [b.name, `@${b.handle} bot picture skills model engine instructions`, botSettings(b.id)])
+    ...(_TEAMS || []).flatMap(t => t.bots.map(b => [`${b.name} in ${wsById(t.ws)?.name || t.ws}`, `@${b.id} bot instructions apps browser`, projectSettings(t.ws, "team", b.id)])),
+    ..._BOTS.map(b => [`${b.name}, every project`, `@${b.handle} bot picture skills model engine instructions`, botSettings(b.id)])
   ];
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const named = ([title]) => words.every(w => title.toLowerCase().includes(w));
@@ -3657,14 +3787,16 @@ document.addEventListener("input", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Enter" && e.target.id === "settings-find") {
     const first = e.target.value.trim() && $("#settings-results a");
-    if (first) { e.preventDefault(); $("#settings-results").hidden = true; navigate(first.getAttribute("href")); }
+    if (first) { e.preventDefault(); $("#settings-results").hidden = true; e.target.value = ""; closeNav(); navigate(first.getAttribute("href")); }
     return;
   }
-  if (e.key === "Escape" && e.target.closest?.(".settings-heading")) { $("#settings-find").focus(); $("#settings-results").hidden = true; }
+  if (e.key === "Escape" && e.target.closest?.(".settings-heading, #settings-results")) { $("#settings-find").focus(); $("#settings-results").hidden = true; }
 });
 document.addEventListener("click", e => {
   const results = $("#settings-results");
-  if (results && e.target.id !== "settings-find") results.hidden = true;
+  if (!results || e.target.id === "settings-find") return;
+  if (results.contains(e.target)) $("#settings-find").value = "";
+  results.hidden = true;
 });
 function renderSettings(tab){
   const page = settingsPage(tab);
@@ -3673,6 +3805,7 @@ function renderSettings(tab){
     return;
   }
   if (page.ws) rememberSettingsProject(page);
+  if (page.group === "new-project") return renderNewProject();
   if (page.logo) return renderWsLogo(page.ws);
   if (page.section === "overview") return renderEditProject(page.ws);
   if (page.section === "folders") return renderFolders(page.ws);
@@ -5877,25 +6010,73 @@ async function renderRevise(id){
 }
 
 // ── New / edit project ───────────────────────────────────────────────────────
-function renderNewProject(){
-  $("#main").innerHTML=`${pageHeader("New project","Projects",`<button class="btn primary" id="np-save">Create project</button>`)}
-    <div class="scroll"><div class="fpage">
-      ${flabel("Name")}${finput("name","",'placeholder="My Venture" required')}
-      ${flabel("Slug (auto-filled, editable)")}${finput("slug","",'placeholder="my-venture" required')}
-      ${flabel("Kind")}${fsel("kind",[["venture","Venture"],["brand","Brand"]],"venture")}
-      ${flabel("Priority")}${fsel("priority",[["primary","Primary"],["secondary","Secondary"],["experiment","Experiment"]],"primary")}
-      ${flabel("Status")}${fsel("status",[["idea","Idea"],["prototype","Prototype"],["live","Live"],["revenue","Revenue"]],"idea")}
+// One screen to a project ready to work: its name, its bots, the accounts they may use.
+async function renderNewProject(){
+  const stillOn = routeGuard();
+  $("#main").innerHTML = `${settingsTop()}<div class="scroll"><form class="fpage" id="np">Loading…</form></div>`;
+  const form = $("#np");
+  const [team, eng] = await Promise.all([api("/api/bots?ws=hq").catch(() => null), api("/api/engines").catch(() => null)]);
+  if (!stillOn()) return;
+  const bots = (team?.bots || []).filter(b => !b.locked), start = eng?.starting || {};
+  form.innerHTML = `
+      ${flabel("Name")}${finput("name", "", 'placeholder="My project" required autocomplete="off" aria-label="Name"')}
+      <h3>Bots</h3><p class="help">${bots.length ? "Chief of Staff is always on. You can change this later." : "Could not load the bots. You can add them once the project exists."}</p>
+      <div class="np-bots">${bots.map(b => `<label class="np-bot"><input type="checkbox" data-np-bot="${esc(b.id)}">${botAvatar(b)}<span><b>${esc(b.name)}</b><small>${esc(b.about)}</small></span></label>`).join("")}</div>
+      <h3>Accounts</h3><div id="np-apps"><p class="help" role="status">Loading accounts…</p></div>
+      <details class="bot-extra"><summary>More: folder, kind, status, short name</summary>
       ${localFolderField()}
-    </div></div>`;
-  wireLocalFolderControls($("#main"));
-  const n=$("#main input[name=name]"), s=$("#main input[name=slug]");
-  n.oninput=()=>{ if(!s.dataset.manual) s.value=slugify(n.value); };
-  s.oninput=()=>{ s.dataset.manual=s.value?"1":""; };
-  document.getElementById("np-save").onclick=async()=>{
-    const data=formVals($("#main"));
-    try{ const out=await jpost("/api/project/new",data); toast("Project created ✓ · new workspace"); await window.Workspaces.switchTo(out.slug||data.slug); }
-    catch(e){ toast("✗ "+e.message); }
+      ${flabel("Kind")}${fsel("kind", [["venture", "Venture"], ["brand", "Brand"]], "venture")}
+      ${flabel("Status")}${fsel("status", [["idea", "Idea"], ["prototype", "Prototype"], ["live", "Live"], ["revenue", "Revenue"]], "idea")}
+      ${flabel("Priority")}${fsel("priority", [["primary", "Primary"], ["secondary", "Secondary"], ["experiment", "Experiment"]], "primary")}
+      ${flabel("Short name, used in file names. It cannot change later")}${finput("slug", "", 'placeholder="my-project"')}</details>
+      <div class="bot-save"><button class="btn primary" type="submit">Create project</button></div>`;
+  form.querySelectorAll("details [name]").forEach(el => { const l = el.closest(".folder-link-control")?.previousElementSibling || el.previousElementSibling; if (l) el.setAttribute("aria-label", l.textContent.trim()); });
+  wireLocalFolderControls(form);
+  const { name, slug, kind } = form.elements, boxes = [...form.querySelectorAll("[data-np-bot]")];
+  const usual = id => (start[kind.value] || []).includes(id);
+  // The usual team of this kind, until you choose yourself.
+  const suggest = () => boxes.forEach(c => { if (!c.dataset.touched) c.checked = usual(c.dataset.npBot); });
+  suggest();
+  kind.onchange = suggest;
+  boxes.forEach(c => { c.onchange = () => { c.dataset.touched = "1"; }; });
+  name.oninput = () => { if (!slug.dataset.manual) slug.value = slugify(name.value); };
+  slug.oninput = () => { slug.dataset.manual = slug.value ? "1" : ""; };
+  name.focus({ preventScroll: true });
+  let apps = {};
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const go = form.querySelector("[type=submit]");
+    go.disabled = true;
+    let ws;
+    try { ws = (await jpost("/api/project/new", formVals(form))).slug || slug.value; }
+    catch (err) { go.disabled = false; return toast("✗ " + err.message); }
+    // The project exists from here on: what fails is named, and can be set on its page.
+    const missed = [];
+    for (const c of boxes) if (c.checked !== usual(c.dataset.npBot)) {
+      const id = c.dataset.npBot;
+      try { await jpost(`/api/bots/${id}/active`, { ws, active: c.checked }); } catch { missed.push(bots.find(b => b.id === id).name); }
+    }
+    for (const sel of form.querySelectorAll("[data-np-account]")) if (sel.value) {
+      try { await saveUse(apps, { ws, bot: sel.value, account: sel.dataset.npAccount }, "write"); } catch { missed.push(sel.dataset.label); }
+    }
+    await window.Workspaces.switchTo(ws);
+    toast(missed.length ? `Project created. Not set: ${missed.join(", ")}. Set it in the project's settings.` : "Project created ✓");
   };
+  apps = await api("/api/integrations").catch(() => ({ error: true }));
+  const box = $("#np-apps");
+  if (!stillOn() || !box) return;
+  const accounts = apps.accounts || [];
+  box.innerHTML = apps.error ? `<p class="help">Could not load the accounts. You can set them once the project exists.</p>`
+    : !accounts.length ? `<p class="help">No account is connected yet. You can connect one later in Apps.</p>`
+    : `<p class="help">Who may use each account here. The bot asks you before it sends anything.</p>${accounts.map(a => {
+      const label = `${appName(apps, a.toolkit)} · ${a.label || a.id}`;
+      return `<div class="use-row"><span class="use-who">${appLogoHtml(a.toolkit, apps.apps_meta?.[a.toolkit])}<span>${esc(label)}</span></span>
+        <select data-np-account="${esc(a.id)}" data-label="${esc(label)}" aria-label="Who may use ${esc(label)}"><option value="">Nobody</option>${(team?.bots || []).map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}</select></div>`; }).join("")}`;
+  // A bot given an account is switched on too.
+  box.querySelectorAll("[data-np-account]").forEach(sel => sel.onchange = () => {
+    const c = boxes.find(x => x.dataset.npBot === sel.value);
+    if (c && !c.checked) { c.checked = true; c.dataset.touched = "1"; toast(`${sel.selectedOptions[0].textContent} will be on too`); }
+  });
 }
 
 async function renderEditProject(slug){
@@ -5920,7 +6101,7 @@ async function renderEditProject(slug){
       ${flabel("Hours / week")}${finput("hours_per_week",String(e.hours_per_week??0),'type="number" min="0"')}
       ${flabel("Folders")}<p class="help"><a class="text-link" href="${esc(projectSettings(slug, "folders"))}">Linked folders and access</a></p>
       ${flabel("Logo")}<p class="help">${logo}</p>
-      <p class="help">Slug <b>${esc(slug)}</b> is fixed: files use it as the project's id.</p>
+      <p class="help">Short name: <b>${esc(slug)}</b>. Files use it, so it cannot change.</p>
       <div class="bot-save"><button class="btn primary" id="ep2-save">Save</button><span class="edit-note" id="ep2-note" aria-live="polite"></span></div>
       <div class="fpage-end"><button class="btn danger-btn" id="ep2-del">Delete project</button></div>`;
   // Each field is named by the label drawn above it.
@@ -5930,7 +6111,7 @@ async function renderEditProject(slug){
     const data=formVals(box);
     if (!data.name.trim()) { toast("✗ A project needs a name"); return box.querySelector("[name=name]").focus(); }
     try{ await jpost(`/api/project/${slug}/update`,data); saved(); toast("Project updated ✓"); await renderRail();
-      if (stillOn()) $("#settings-project").selectedOptions[0].textContent = wsById(slug)?.name || slug; }
+      if (stillOn()) $(".settings-top .title").textContent = wsById(slug)?.name || slug; }
     catch(e){ toast("✗ "+e.message); }
   };
   document.getElementById("ep2-del").onclick=()=>renderConfirmDeleteProject(slug);
@@ -5973,7 +6154,6 @@ async function renderWsLogo(id){
   const url = wsLogoUrl(w);
   $("#main").innerHTML = `${settings ? settingsTop() : pageHeader("Workspace logo", w.name)}
     <div class="scroll"><div class="fpage">
-      ${settings ? `<a class="text-link" href="${esc(projectSettings(id))}">Back to details</a>` : ""}
       <div class="logo-edit">
         ${url ? `<img class="logo-preview" src="${esc(url)}" alt="">` : `<span class="logo-preview t-${hueFor(w.id)}" aria-hidden="true">${esc(wsBadge(w))}</span>`}
         <div class="logo-actions">
@@ -6708,13 +6888,16 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   } catch {}
   activeRoomId = wsRooms[_WS] || `${_WS}/general`;
   const roomTitleEl = document.getElementById("room-title");
-  const roomEditBtn = document.getElementById("room-edit");
+  const roomEditBtn = document.getElementById("room-edit"), roomBotBtn = document.getElementById("room-bot");
 
   function paintRoomHeader(){
     const room = roomById(activeRoomId);
+    roomBotBtn.hidden = isPerson() || !room || room.kind === "self";
     if (!room) { roomTitleEl.textContent = "# general"; return; }
     const lead = botById(room.lead);
     const self = room.kind === "self";
+    roomBotBtn.title = room.kind === "dm" ? `Settings of ${room.name} here` : "Bots and settings of this project";
+    roomBotBtn.setAttribute("aria-label", roomBotBtn.title);
     roomTitleEl.textContent = self ? `${_ME.name || "You"} (you)` : room.kind === "dm" ? room.name : `# ${room.name}`;
     roomEditBtn.hidden = self ? false : room.kind !== "topic" || !["owner", "admin"].includes(myRole());
     roomEditBtn.title = self ? "Profile picture" : "Edit channel"; roomEditBtn.setAttribute("aria-label", roomEditBtn.title);
@@ -6722,6 +6905,8 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       ? `Message ${room.name}…`
       : `Message #${room.name} (@ to tag a teammate)`;
   }
+  // A bot's chat opens that bot's page for this project; a channel opens the project's bots.
+  roomBotBtn.onclick = () => { const r = roomById(activeRoomId); if (r) openSettings(projectSettings(_WS, "team", r.kind === "dm" ? r.lead : "")); };
   roomEditBtn.onclick = () => { const r = roomById(activeRoomId); if (r) { showCanvas(); navigate(r.kind === "self" ? "#/avatar" : `#/room/${r.name}/edit`); } };
 
   function selectRoom(id){

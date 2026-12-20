@@ -52,6 +52,7 @@
     <symbol id="i-reply" viewBox="0 0 24 24"><path d="m15 10 5 5-5 5"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/></symbol>
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
@@ -67,11 +68,13 @@
 <div class="app" id="app" data-os-id="panel:shell">
   <nav class="ws-bar" id="ws-bar" aria-label="Workspaces"></nav>
   <aside class="panel side" id="rail" data-os-id="panel:rail"></aside>
+  <aside class="panel side" id="settings-nav" aria-label="Settings menu"></aside>
   <aside class="panel chat-dock" id="chat-dock" data-os-id="panel:chat">
     <div class="dock-bar">
       <button class="term-btn" id="nav-toggle" title="Workspaces and channels" aria-label="Open navigation"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
       <div class="chat-head"><b id="room-title"># hq</b><span class="sm"><span id="chat-title">New thread</span> · <span id="chat-status">Ready</span></span></div>
       <div style="margin-left:auto;display:flex;gap:6px">
+        <button class="term-btn" id="room-bot" title="Bot settings" aria-label="Bot settings" hidden><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg></button>
         <button class="term-btn" id="room-edit" title="Edit channel" aria-label="Edit channel" hidden><svg class="i" aria-hidden="true"><use href="#i-compose"/></svg></button>
         <button class="term-btn" id="chat-list-btn" title="Threads in this channel" aria-label="Threads" data-os-id="btn:global:chat-list"><svg class="i" aria-hidden="true"><use href="#i-threads"/></svg></button>
         <button class="term-btn" id="chat-new" title="New thread (old one stays saved)" aria-label="New thread" data-os-id="btn:global:chat-new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>

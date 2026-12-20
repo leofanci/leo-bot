@@ -27,10 +27,10 @@ class Steps(unittest.TestCase):
         self.assertIn(page, owner_steps.browser("acme", "cos"))
         self.assertIn("(#/settings/apps)", owner_steps.connect_app())
         # The words are the ones on the screen: a renamed button must rename its step.
-        for text in ("Apps it may use here", "Let it use an account", "Let a bot use this"):
+        for text in ("Apps it may use here", "Let a bot use this", '<option value="">Off</option>'):
             self.assertIn(text, APP_JS)
         self.assertIn('"Apps it may use here"', owner_steps.allow_app("acme", "cos"))
-        self.assertIn('"Let it use an account"', owner_steps.allow_app("acme", "cos"))
+        self.assertIn('from "Off" to "Asks before sending"', owner_steps.allow_app("acme", "cos"))
         self.assertIn('"Let a bot use this"', owner_steps.connect_app())
         self.assertIn("<h3>Browser</h3>", APP_JS)
 

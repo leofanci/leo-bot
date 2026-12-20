@@ -1983,7 +1983,7 @@ engine_api.set_backends(osctl=os_relay.run_osctl, osctl_clean=os_relay.clean_arg
 
 
 def _bots_on(projects, spaces):
-    """[(workspace, its switched-on bots as {id, name, icon})], leaving out one whose team file is broken."""
+    """[(workspace, its switched-on bots as {id, name, icon, avatar})], leaving out one whose team file is broken."""
     out = []
     for w in spaces:
         project = next((p for p in projects if p.get("slug") == w["id"]), None)
@@ -1991,7 +1991,7 @@ def _bots_on(projects, spaces):
             roster = [b for b in bots.team(ROOT, w["id"], project).to_api() if b["active"]]
         except Exception:  # a broken team file must not hide the rest of the screen
             continue
-        out.append((w, [{"id": b["id"], "name": b["name"], "icon": b.get("icon")} for b in roster]))
+        out.append((w, [{"id": b["id"], "name": b["name"], "icon": b.get("icon"), "avatar": b.get("avatar")} for b in roster]))
     return out
 
 
@@ -2001,7 +2001,8 @@ def _engines_view():
     bot_list = [{"ws": w["id"], "ws_name": w["name"], "bots": on} for w, on in _bots_on(projects, spaces)]
     every = [{"id": b.id, "name": b.name, "icon": b.icon} for b in bots.team(ROOT).ordered()]
     return {**engine_config.public(ROOT), "engines": engine_registry.statuses(ROOT), "deployment": DEPLOYMENT,
-            "bot_list": bot_list, "every_bot": every, "instructions": bots.load_instructions(ROOT),
+            "bot_list": bot_list, "every_bot": every,
+            "starting": {k: sorted(bots.default_active({"kind": k})) for k in ("venture", "brand")}, "instructions": bots.load_instructions(ROOT),
             "instructions_max": bots.INSTRUCTIONS_MAX}
 
 
@@ -4814,7 +4815,7 @@ class Handler(BaseHTTPRequestHandler):
             # change files in its edit folders; an untagged one reads and searches only.
             # A job runs the owner's approved message: an Auto job edits like a tagged chat turn;
             # Approval and Report only save nothing, so they read only.
-            # The bot's permission level (Settings, Bots): "edits" and "full" change files on any
+            # The bot's permission level (Settings, All bots): "edits" and "full" change files on any
             # private turn; only the owner's own turns ever get more than "ask".
             level = "ask" if shared or person else engine_config.access(ws, bot_id, ROOT)
             may_edit = False if not edit_ok or wf_advice else (job_mode == "auto" if job or run_mode

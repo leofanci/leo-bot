@@ -126,7 +126,7 @@ class IntegrationsApi(Base):
         self.assertEqual(data["accounts"], ACCTS)
         # Each project with the bots switched on there: what "Let a bot use this" offers.
         self.assertEqual(data["workspaces"], [{"id": "hq", "name": "HQ", "bots": [
-            {"id": "cos", "name": "Chief of Staff", "icon": mock.ANY}]}])
+            {"id": "cos", "name": "Chief of Staff", "icon": mock.ANY, "avatar": mock.ANY}]}])
 
     def test_offline_view_keeps_last_accounts(self):
         integrations.set_key("ak_x", self.root)

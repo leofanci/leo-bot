@@ -81,7 +81,7 @@ reach the server until an address is set again.
 
 ## 3. Invite
 
-Owners open Settings, Projects, People. Invited admins open Team. Pick a role and how long the link
+Owners open Settings, pick the project, then People. Invited admins open Team. Pick a role and how long the link
 lives (1, 7 or 30 days), **Create invite link**, Copy, and send it to one
 person. A link works once. Pending invites can be revoked.
 

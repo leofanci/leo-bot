@@ -20,7 +20,7 @@ In this fictional workspace, the Fieldnotes team plans a beta for Trail Journal.
 
 ![The Fieldnotes launch channel with a beta plan from the Head of Product](docs/screenshots/project-channel.webp)
 
-**AI teammates.** **Settings, Bots** shows who each teammate is and where it works: switch it on in a project and give it instructions there. **Settings, Apps** says which bot may use which account.
+**AI teammates.** In **Settings**, each project lists its bots: open one to say what it does there and which accounts it may use. **Settings, Apps** says which bot may use which account.
 
 ![The launch conversation beside the Head of Product’s settings and skills](docs/screenshots/ai-team.webp)
 
