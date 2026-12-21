@@ -43,6 +43,7 @@ class Composer(unittest.TestCase):
         body = js[js.index("async function send(override, extra){"):]
         assert body.index("stopDictation(true);") < body.index('input.value = ""')
         assert "if (drop) rec.onresult = null;" in js
+        assert 'r.lang = navigator.language || "en-US";' in js
 
     def test_mac_app_grants_only_the_microphone_to_its_own_page(self):
         swift = (RES / "Resources" / "webview.swift").read_text(encoding="utf-8")

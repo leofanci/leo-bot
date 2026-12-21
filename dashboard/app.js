@@ -7312,7 +7312,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   function stopDictation(drop){ if (!rec) return; if (drop) rec.onresult = null; rec.stop(); }
   function startDictation(){
     const r = rec = new Speech();
-    r.lang = document.documentElement.lang || navigator.language || "en-US";
+    r.lang = navigator.language || "en-US";   // the language you speak, not the page's
     r.continuous = true; r.interimResults = true;
     const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
     const sep = before && !/\s$/.test(before) ? " " : "";
