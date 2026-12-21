@@ -143,3 +143,430 @@
   --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
   --ui-color-focus: #8B8CF8;
 }
+
+/* Grove: moss + cream. */
+:root[data-palette="grove"] {
+  --ui-color-canvas: #E4EADB;
+  --ui-color-surface: #FBF9F2;
+  --ui-color-surface-subtle: #F4F1E6;
+  --ui-color-surface-muted: #EAE5D5;
+  --ui-color-rail: #233A2C;
+  --ui-color-rail-deep: #1A2D21;
+  --ui-color-rail-text: rgba(251, 249, 242, .76);
+  --ui-color-rail-text-strong: #FBF9F2;
+  --ui-color-rail-muted: rgba(251, 249, 242, .62);
+  --ui-color-rail-hover: rgba(251, 249, 242, .08);
+  --ui-color-nav-active: rgba(251, 249, 242, .16);
+  --ui-color-signal: #C9DDB8;
+  --ui-color-signal-ink: #233A2C;
+  --ui-color-text: #1F3326;
+  --ui-color-text-secondary: #3E5446;
+  --ui-color-text-muted: #56685B;
+  --ui-color-accent: #2F5D3F;
+  --ui-color-accent-hover: #244A32;
+  --ui-color-accent-soft: rgba(47, 93, 63, .10);
+  --ui-color-accent-line: rgba(47, 93, 63, .38);
+  --ui-color-on-accent: #FBF9F2;
+  --ui-color-success: #2B7549;
+  --ui-color-success-soft: rgba(43, 117, 73, .10);
+  --ui-color-warning: #8A5A00;
+  --ui-color-warning-soft: rgba(148, 98, 0, .10);
+  --ui-color-danger: #B3372D;
+  --ui-color-danger-soft: rgba(179, 55, 45, .09);
+  --ui-color-danger-border: rgba(179, 55, 45, .30);
+  --ui-color-border-subtle: rgba(31, 51, 38, .08);
+  --ui-color-border: rgba(31, 51, 38, .15);
+  --ui-color-border-strong: rgba(31, 51, 38, .27);
+  --ui-color-neutral-soft: rgba(31, 51, 38, .06);
+  --ui-color-hover: rgba(31, 51, 38, .05);
+  --ui-color-scrim: rgba(12, 22, 15, .40);
+  --ui-color-terminal: #17281D;
+  --ui-color-terminal-text: #D8E2D9;
+  --ui-color-terminal-muted: #98AB9C;
+  --ui-color-terminal-surface: rgba(255, 255, 255, .06);
+  --ui-color-terminal-hover: rgba(255, 255, 255, .11);
+  --ui-color-terminal-control: rgba(255, 255, 255, .08);
+  --ui-color-toast: rgba(35, 58, 44, .94);
+  --ui-color-logo-bg: #FFFFFF;
+  --ui-color-focus: #3F7A52;
+  --ui-shadow-raise: 0 4px 14px rgba(31, 51, 38, .07);
+  --ui-shadow-sticky: 0 2px 8px rgba(31, 51, 38, .08);
+  --ui-shadow-menu: 0 10px 30px rgba(31, 51, 38, .16);
+  --ui-shadow-modal: 0 16px 48px rgba(31, 51, 38, .18);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="grove"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-color-canvas: #101A14;
+    --ui-color-surface: #16221A;
+    --ui-color-surface-subtle: #1B2A20;
+    --ui-color-surface-muted: #243429;
+    --ui-color-rail: #0C140F;
+    --ui-color-rail-deep: #070C09;
+    --ui-color-rail-text: #B3C2B6;
+    --ui-color-rail-text-strong: #EEF3EC;
+    --ui-color-rail-muted: #7E8F82;
+    --ui-color-nav-active: #22322A;
+    --ui-color-text: #E6ECE4;
+    --ui-color-text-secondary: #B6C3B8;
+    --ui-color-text-muted: #8E9E92;
+    --ui-color-accent: #8FC79F;
+    --ui-color-accent-hover: #A8D6B5;
+    --ui-color-accent-soft: rgba(143, 199, 159, .14);
+    --ui-color-accent-line: rgba(143, 199, 159, .40);
+    --ui-color-on-accent: #10231A;
+    --ui-color-success: #5CC28A;
+    --ui-color-success-soft: rgba(92, 194, 138, .13);
+    --ui-color-warning: #E0B04A;
+    --ui-color-warning-soft: rgba(224, 176, 74, .13);
+    --ui-color-danger: #F07A6E;
+    --ui-color-danger-soft: rgba(240, 122, 110, .12);
+    --ui-color-danger-border: rgba(240, 122, 110, .35);
+    --ui-color-border-subtle: rgba(255, 255, 255, .06);
+    --ui-color-border: rgba(255, 255, 255, .10);
+    --ui-color-border-strong: rgba(255, 255, 255, .20);
+    --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+    --ui-color-hover: rgba(255, 255, 255, .04);
+    --ui-color-scrim: rgba(0, 0, 0, .55);
+    --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+    --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+    --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+    --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+    --ui-color-focus: #8FC79F;
+  }
+}
+
+:root[data-palette="grove"][data-theme="dark"] {
+  color-scheme: dark;
+  --ui-color-canvas: #101A14;
+  --ui-color-surface: #16221A;
+  --ui-color-surface-subtle: #1B2A20;
+  --ui-color-surface-muted: #243429;
+  --ui-color-rail: #0C140F;
+  --ui-color-rail-deep: #070C09;
+  --ui-color-rail-text: #B3C2B6;
+  --ui-color-rail-text-strong: #EEF3EC;
+  --ui-color-rail-muted: #7E8F82;
+  --ui-color-nav-active: #22322A;
+  --ui-color-text: #E6ECE4;
+  --ui-color-text-secondary: #B6C3B8;
+  --ui-color-text-muted: #8E9E92;
+  --ui-color-accent: #8FC79F;
+  --ui-color-accent-hover: #A8D6B5;
+  --ui-color-accent-soft: rgba(143, 199, 159, .14);
+  --ui-color-accent-line: rgba(143, 199, 159, .40);
+  --ui-color-on-accent: #10231A;
+  --ui-color-success: #5CC28A;
+  --ui-color-success-soft: rgba(92, 194, 138, .13);
+  --ui-color-warning: #E0B04A;
+  --ui-color-warning-soft: rgba(224, 176, 74, .13);
+  --ui-color-danger: #F07A6E;
+  --ui-color-danger-soft: rgba(240, 122, 110, .12);
+  --ui-color-danger-border: rgba(240, 122, 110, .35);
+  --ui-color-border-subtle: rgba(255, 255, 255, .06);
+  --ui-color-border: rgba(255, 255, 255, .10);
+  --ui-color-border-strong: rgba(255, 255, 255, .20);
+  --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+  --ui-color-hover: rgba(255, 255, 255, .04);
+  --ui-color-scrim: rgba(0, 0, 0, .55);
+  --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+  --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+  --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+  --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+  --ui-color-focus: #8FC79F;
+}
+
+/* Clay: terracotta + stone. */
+:root[data-palette="clay"] {
+  --ui-color-canvas: #EFE6DD;
+  --ui-color-surface: #FFFCF8;
+  --ui-color-surface-subtle: #F8F2EB;
+  --ui-color-surface-muted: #EFE6DA;
+  --ui-color-rail: #3A2620;
+  --ui-color-rail-deep: #2C1C17;
+  --ui-color-rail-text: rgba(255, 248, 240, .76);
+  --ui-color-rail-text-strong: #FFF8F0;
+  --ui-color-rail-muted: rgba(255, 248, 240, .62);
+  --ui-color-rail-hover: rgba(255, 248, 240, .08);
+  --ui-color-nav-active: rgba(255, 248, 240, .16);
+  --ui-color-signal: #F2C7AE;
+  --ui-color-signal-ink: #3A2620;
+  --ui-color-text: #2E1F1A;
+  --ui-color-text-secondary: #5A4239;
+  --ui-color-text-muted: #6E564B;
+  --ui-color-accent: #A8462A;
+  --ui-color-accent-hover: #8E3A22;
+  --ui-color-accent-soft: rgba(168, 70, 42, .10);
+  --ui-color-accent-line: rgba(168, 70, 42, .38);
+  --ui-color-on-accent: #FFFCF8;
+  --ui-color-success: #2B7549;
+  --ui-color-success-soft: rgba(43, 117, 73, .10);
+  --ui-color-warning: #8A5A00;
+  --ui-color-warning-soft: rgba(148, 98, 0, .10);
+  --ui-color-danger: #B0203F;
+  --ui-color-danger-soft: rgba(176, 32, 63, .09);
+  --ui-color-danger-border: rgba(176, 32, 63, .30);
+  --ui-color-border-subtle: rgba(46, 31, 26, .08);
+  --ui-color-border: rgba(46, 31, 26, .15);
+  --ui-color-border-strong: rgba(46, 31, 26, .27);
+  --ui-color-neutral-soft: rgba(46, 31, 26, .06);
+  --ui-color-hover: rgba(46, 31, 26, .05);
+  --ui-color-scrim: rgba(24, 14, 10, .42);
+  --ui-color-terminal: #241814;
+  --ui-color-terminal-text: #E6DCD6;
+  --ui-color-terminal-muted: #AC9C93;
+  --ui-color-terminal-surface: rgba(255, 255, 255, .06);
+  --ui-color-terminal-hover: rgba(255, 255, 255, .11);
+  --ui-color-terminal-control: rgba(255, 255, 255, .08);
+  --ui-color-toast: rgba(58, 38, 32, .94);
+  --ui-color-logo-bg: #FFFFFF;
+  --ui-color-focus: #C0582F;
+  --ui-shadow-raise: 0 4px 14px rgba(46, 31, 26, .07);
+  --ui-shadow-sticky: 0 2px 8px rgba(46, 31, 26, .08);
+  --ui-shadow-menu: 0 10px 30px rgba(46, 31, 26, .16);
+  --ui-shadow-modal: 0 16px 48px rgba(46, 31, 26, .18);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="clay"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-color-canvas: #17110E;
+    --ui-color-surface: #1F1714;
+    --ui-color-surface-subtle: #251C18;
+    --ui-color-surface-muted: #30251F;
+    --ui-color-rail: #120D0B;
+    --ui-color-rail-deep: #0B0807;
+    --ui-color-rail-text: #C4B5AC;
+    --ui-color-rail-text-strong: #F6EEE8;
+    --ui-color-rail-muted: #8E7F76;
+    --ui-color-nav-active: #2E231E;
+    --ui-color-text: #EFE6E0;
+    --ui-color-text-secondary: #C7B8AE;
+    --ui-color-text-muted: #9E8E84;
+    --ui-color-accent: #F0936E;
+    --ui-color-accent-hover: #F5AB8C;
+    --ui-color-accent-soft: rgba(240, 147, 110, .14);
+    --ui-color-accent-line: rgba(240, 147, 110, .40);
+    --ui-color-on-accent: #2A140C;
+    --ui-color-success: #5CC28A;
+    --ui-color-success-soft: rgba(92, 194, 138, .13);
+    --ui-color-warning: #E0B04A;
+    --ui-color-warning-soft: rgba(224, 176, 74, .13);
+    --ui-color-danger: #F27A93;
+    --ui-color-danger-soft: rgba(242, 122, 147, .12);
+    --ui-color-danger-border: rgba(242, 122, 147, .35);
+    --ui-color-border-subtle: rgba(255, 255, 255, .06);
+    --ui-color-border: rgba(255, 255, 255, .10);
+    --ui-color-border-strong: rgba(255, 255, 255, .20);
+    --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+    --ui-color-hover: rgba(255, 255, 255, .04);
+    --ui-color-scrim: rgba(0, 0, 0, .55);
+    --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+    --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+    --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+    --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+    --ui-color-focus: #F0936E;
+  }
+}
+
+:root[data-palette="clay"][data-theme="dark"] {
+  color-scheme: dark;
+  --ui-color-canvas: #17110E;
+  --ui-color-surface: #1F1714;
+  --ui-color-surface-subtle: #251C18;
+  --ui-color-surface-muted: #30251F;
+  --ui-color-rail: #120D0B;
+  --ui-color-rail-deep: #0B0807;
+  --ui-color-rail-text: #C4B5AC;
+  --ui-color-rail-text-strong: #F6EEE8;
+  --ui-color-rail-muted: #8E7F76;
+  --ui-color-nav-active: #2E231E;
+  --ui-color-text: #EFE6E0;
+  --ui-color-text-secondary: #C7B8AE;
+  --ui-color-text-muted: #9E8E84;
+  --ui-color-accent: #F0936E;
+  --ui-color-accent-hover: #F5AB8C;
+  --ui-color-accent-soft: rgba(240, 147, 110, .14);
+  --ui-color-accent-line: rgba(240, 147, 110, .40);
+  --ui-color-on-accent: #2A140C;
+  --ui-color-success: #5CC28A;
+  --ui-color-success-soft: rgba(92, 194, 138, .13);
+  --ui-color-warning: #E0B04A;
+  --ui-color-warning-soft: rgba(224, 176, 74, .13);
+  --ui-color-danger: #F27A93;
+  --ui-color-danger-soft: rgba(242, 122, 147, .12);
+  --ui-color-danger-border: rgba(242, 122, 147, .35);
+  --ui-color-border-subtle: rgba(255, 255, 255, .06);
+  --ui-color-border: rgba(255, 255, 255, .10);
+  --ui-color-border-strong: rgba(255, 255, 255, .20);
+  --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+  --ui-color-hover: rgba(255, 255, 255, .04);
+  --ui-color-scrim: rgba(0, 0, 0, .55);
+  --ui-shadow-raise: 0 0 0 1px rgba(255, 255, 255, .04);
+  --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+  --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
+  --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
+  --ui-color-focus: #F0936E;
+}
+
+/* Glass: frosted panes in black and white, no accent color. */
+:root[data-palette="glass"] {
+  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #FFFFFF 0, transparent 70%),
+    radial-gradient(55% 60% at 88% 18%, #C2C4C7 0, transparent 70%),
+    radial-gradient(70% 60% at 55% 105%, #B4B6BA 0, transparent 70%), #E7E8EA;
+  --ui-color-canvas: rgba(255, 255, 255, .42);
+  --ui-color-surface: rgba(255, 255, 255, .62);
+  --ui-color-surface-subtle: rgba(255, 255, 255, .48);
+  --ui-color-surface-muted: rgba(255, 255, 255, .70);
+  --ui-color-rail: rgba(255, 255, 255, .30);
+  --ui-color-rail-deep: rgba(255, 255, 255, .16);
+  --ui-color-rail-text: rgba(17, 19, 23, .78);
+  --ui-color-rail-text-strong: #111317;
+  --ui-color-rail-muted: rgba(17, 19, 23, .62);
+  --ui-color-rail-hover: rgba(17, 19, 23, .06);
+  --ui-color-nav-active: rgba(255, 255, 255, .72);
+  --ui-color-signal: #111317;
+  --ui-color-signal-ink: #FFFFFF;
+  --ui-color-text: #111317;
+  --ui-color-text-secondary: #3D3F43;
+  --ui-color-text-muted: #585A5E;
+  --ui-color-accent: #111317;
+  --ui-color-accent-hover: #2C2D30;
+  --ui-color-accent-soft: rgba(17, 19, 23, .07);
+  --ui-color-accent-line: rgba(17, 19, 23, .30);
+  --ui-color-on-accent: #FFFFFF;
+  --ui-color-success: #2B7549;
+  --ui-color-success-soft: rgba(43, 117, 73, .10);
+  --ui-color-warning: #8A5A00;
+  --ui-color-warning-soft: rgba(148, 98, 0, .10);
+  --ui-color-danger: #B3372D;
+  --ui-color-danger-soft: rgba(179, 55, 45, .09);
+  --ui-color-danger-border: rgba(179, 55, 45, .30);
+  --ui-color-border-subtle: rgba(255, 255, 255, .55);
+  --ui-color-border: rgba(17, 19, 23, .10);
+  --ui-color-border-strong: rgba(17, 19, 23, .20);
+  --ui-color-neutral-soft: rgba(17, 19, 23, .06);
+  --ui-color-hover: rgba(17, 19, 23, .045);
+  --ui-color-scrim: rgba(231, 232, 234, .40);
+  --ui-color-terminal: rgba(17, 19, 23, .86);
+  --ui-color-terminal-text: #E9EAEC;
+  --ui-color-terminal-muted: #A6A8AC;
+  --ui-color-terminal-surface: rgba(255, 255, 255, .07);
+  --ui-color-terminal-hover: rgba(255, 255, 255, .12);
+  --ui-color-terminal-control: rgba(255, 255, 255, .09);
+  --ui-color-toast: rgba(255, 255, 255, .78);
+  --ui-color-logo-bg: #FFFFFF;
+  --ui-color-focus: #111317;
+  --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .7), 0 6px 20px rgba(17, 19, 23, .07);
+  --ui-shadow-sticky: inset 0 -1px 0 rgba(255, 255, 255, .5), 0 2px 10px rgba(17, 19, 23, .06);
+  --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .8), 0 14px 36px rgba(17, 19, 23, .16);
+  --ui-shadow-modal: inset 0 1px 0 rgba(255, 255, 255, .8), 0 20px 56px rgba(17, 19, 23, .20);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="glass"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #232427 0, transparent 70%),
+      radial-gradient(55% 60% at 88% 18%, #1C1D1F 0, transparent 70%),
+      radial-gradient(70% 60% at 55% 105%, #1F2022 0, transparent 70%), #0C0D0F;
+    --ui-color-canvas: rgba(255, 255, 255, .035);
+    --ui-color-surface: rgba(255, 255, 255, .065);
+    --ui-color-surface-subtle: rgba(255, 255, 255, .05);
+    --ui-color-surface-muted: rgba(255, 255, 255, .10);
+    --ui-color-rail: rgba(255, 255, 255, .03);
+    --ui-color-rail-deep: rgba(0, 0, 0, .22);
+    --ui-color-rail-text: rgba(255, 255, 255, .74);
+    --ui-color-rail-text-strong: #FFFFFF;
+    --ui-color-rail-muted: rgba(255, 255, 255, .56);
+    --ui-color-nav-active: rgba(255, 255, 255, .11);
+    --ui-color-signal: #F2F3F5;
+    --ui-color-signal-ink: #0C0D0F;
+    --ui-color-text: #F2F3F5;
+    --ui-color-text-secondary: #C4C5C8;
+    --ui-color-text-muted: #A6A8AC;
+    --ui-color-accent: #F2F3F5;
+    --ui-color-accent-hover: #FFFFFF;
+    --ui-color-accent-soft: rgba(255, 255, 255, .10);
+    --ui-color-accent-line: rgba(255, 255, 255, .35);
+    --ui-color-on-accent: #0C0D0F;
+    --ui-color-success: #5CC28A;
+    --ui-color-success-soft: rgba(92, 194, 138, .13);
+    --ui-color-warning: #E0B04A;
+    --ui-color-warning-soft: rgba(224, 176, 74, .13);
+    --ui-color-danger: #F07A6E;
+    --ui-color-danger-soft: rgba(240, 122, 110, .12);
+    --ui-color-danger-border: rgba(240, 122, 110, .35);
+    --ui-color-border-subtle: rgba(255, 255, 255, .07);
+    --ui-color-border: rgba(255, 255, 255, .12);
+    --ui-color-border-strong: rgba(255, 255, 255, .22);
+    --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+    --ui-color-hover: rgba(255, 255, 255, .05);
+    --ui-color-scrim: rgba(0, 0, 0, .40);
+    --ui-color-toast: rgba(30, 32, 36, .78);
+    --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .06), 0 0 0 1px rgba(255, 255, 255, .04);
+    --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+    --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .08), 0 14px 36px -6px rgba(0, 0, 0, .7);
+    --ui-shadow-modal: inset 0 1px 0 rgba(255, 255, 255, .08), 0 20px 56px rgba(0, 0, 0, .7);
+    --ui-color-focus: #F2F3F5;
+  }
+}
+
+:root[data-palette="glass"][data-theme="dark"] {
+  color-scheme: dark;
+  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #232427 0, transparent 70%),
+    radial-gradient(55% 60% at 88% 18%, #1C1D1F 0, transparent 70%),
+    radial-gradient(70% 60% at 55% 105%, #1F2022 0, transparent 70%), #0C0D0F;
+  --ui-color-canvas: rgba(255, 255, 255, .035);
+  --ui-color-surface: rgba(255, 255, 255, .065);
+  --ui-color-surface-subtle: rgba(255, 255, 255, .05);
+  --ui-color-surface-muted: rgba(255, 255, 255, .10);
+  --ui-color-rail: rgba(255, 255, 255, .03);
+  --ui-color-rail-deep: rgba(0, 0, 0, .22);
+  --ui-color-rail-text: rgba(255, 255, 255, .74);
+  --ui-color-rail-text-strong: #FFFFFF;
+  --ui-color-rail-muted: rgba(255, 255, 255, .56);
+  --ui-color-nav-active: rgba(255, 255, 255, .11);
+  --ui-color-signal: #F2F3F5;
+  --ui-color-signal-ink: #0C0D0F;
+  --ui-color-text: #F2F3F5;
+  --ui-color-text-secondary: #C4C5C8;
+  --ui-color-text-muted: #A6A8AC;
+  --ui-color-accent: #F2F3F5;
+  --ui-color-accent-hover: #FFFFFF;
+  --ui-color-accent-soft: rgba(255, 255, 255, .10);
+  --ui-color-accent-line: rgba(255, 255, 255, .35);
+  --ui-color-on-accent: #0C0D0F;
+  --ui-color-success: #5CC28A;
+  --ui-color-success-soft: rgba(92, 194, 138, .13);
+  --ui-color-warning: #E0B04A;
+  --ui-color-warning-soft: rgba(224, 176, 74, .13);
+  --ui-color-danger: #F07A6E;
+  --ui-color-danger-soft: rgba(240, 122, 110, .12);
+  --ui-color-danger-border: rgba(240, 122, 110, .35);
+  --ui-color-border-subtle: rgba(255, 255, 255, .07);
+  --ui-color-border: rgba(255, 255, 255, .12);
+  --ui-color-border-strong: rgba(255, 255, 255, .22);
+  --ui-color-neutral-soft: rgba(255, 255, 255, .07);
+  --ui-color-hover: rgba(255, 255, 255, .05);
+  --ui-color-scrim: rgba(0, 0, 0, .40);
+  --ui-color-toast: rgba(30, 32, 36, .78);
+  --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .06), 0 0 0 1px rgba(255, 255, 255, .04);
+  --ui-shadow-sticky: 0 1px 2px rgba(0, 0, 0, .4);
+  --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .08), 0 14px 36px -6px rgba(0, 0, 0, .7);
+  --ui-shadow-modal: inset 0 1px 0 rgba(255, 255, 255, .08), 0 20px 56px rgba(0, 0, 0, .7);
+  --ui-color-focus: #F2F3F5;
+}
+
+/* Glass only: panes are see-through, so the page gets a soft grey backdrop and every pane, menu,
+   dialog, sticky bar and toast blurs what is behind it. Shapes, type and spacing stay shared. */
+:root[data-palette="glass"] body { background: var(--ui-glass-backdrop); background-attachment: fixed; }
+:root[data-palette="glass"] :is(.titlebar, .ws-bar, .side, .main, .right-col, .menu, .brand-menu, .chat-list,
+  .react-picker, .mention-menu, .profile-more-menu, .pf-head, .modal, .popup, #toast, #settings-nav, #np .bot-save) {
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: blur(22px) saturate(140%);
+}
+:root[data-palette="glass"] :is(.popup-bg, .scrim) {
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
