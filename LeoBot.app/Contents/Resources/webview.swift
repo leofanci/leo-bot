@@ -120,6 +120,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
+    // Dictation in the chat (the composer's mic button) asks here for the microphone.
+    // Only Leo Bot's own page, in the main frame, ever gets it; camera and screen never do.
+    func webView(_ webView: WKWebView,
+                 requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let own = origin.protocol == "http" && origin.host == url.host && origin.port == (url.port ?? 80)
+        decisionHandler(own && frame.isMainFrame && type == .microphone ? .grant : .deny)
+    }
+
     // WKWebView routes window.alert/confirm/prompt to these delegate methods.
     // Without them the calls are no-ops: alert() does nothing, and crucially
     // confirm() returns FALSE — so every `if(!confirm(...)) return;` guard in the
