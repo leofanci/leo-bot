@@ -4,6 +4,9 @@
 var LEOBOT_PALETTES = [
   ["harbor", "Harbor (navy and sand)"],
   ["graphite", "Graphite (graphite and indigo)"],
+  ["grove", "Grove (moss and cream)"],
+  ["clay", "Clay (terracotta and stone)"],
+  ["glass", "Glass (frosted, black and white)"],
 ];
 
 function leobotPalette() {

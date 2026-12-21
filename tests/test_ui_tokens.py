@@ -239,6 +239,37 @@ class UiTokens(unittest.TestCase):
             for dark in (f'{sel}:not([data-theme="light"])', f'{sel}[data-theme="dark"]'):
                 assert not dark_needed - colors(body(css, dark)), (pid, dark, sorted(dark_needed - colors(body(css, dark))))
 
+    def _palette_block(self, selector):
+        css = re.sub(r"/\*.*?\*/", "", _palettes(), flags=re.S)
+        start = css.index(selector + " {") + len(selector) + 2
+        block = css[start:css.index("}", start)]
+        return dict(re.findall(r"(--ui-color-[\w-]+)\s*:\s*([^;]+);", block))
+
+    def test_new_palettes_text_meets_wcag_aa(self):
+        for pid in ("grove", "clay"):
+            for sel in (f':root[data-palette="{pid}"]', f':root[data-palette="{pid}"][data-theme="dark"]'):
+                c = self._palette_block(sel)
+                for text in ("text", "text-secondary", "text-muted", "accent"):
+                    for ground in ("canvas", "surface", "surface-subtle"):
+                        fg, bg = c[f"--ui-color-{text}"], c[f"--ui-color-{ground}"]
+                        assert _contrast_ratio(fg, bg) >= 4.5, (sel, text, ground)
+
+    def test_glass_palette_has_no_accent_hue(self):
+        def gray(value):
+            nums = re.findall(r"[0-9A-Fa-f]{2}", value[1:]) if value.startswith("#") else None
+            rgb = [int(n, 16) for n in nums] if nums else [int(n) for n in re.findall(r"\d+", value)[:3]]
+            return max(rgb) - min(rgb) <= 8
+        for sel in (':root[data-palette="glass"]', ':root[data-palette="glass"][data-theme="dark"]'):
+            c = self._palette_block(sel)
+            assert c["--ui-color-accent"] == c["--ui-color-text"], sel
+            for name in ("accent-hover", "accent-soft", "accent-line", "on-accent", "focus", "signal"):
+                assert gray(c[f"--ui-color-{name}"]), (sel, name)
+
+    def test_glass_palette_frosts_panes(self):
+        css = _palettes().replace(" ", "")
+        assert ':root[data-palette="glass"]body{' in css
+        assert "backdrop-filter:blur(" in css and "-webkit-backdrop-filter:blur(" in css
+
     def test_compact_type_and_radius_scale(self):
         t = _tokens().replace(" ", "")
         for decl in ("--ui-type-body:14px", "--ui-radius-card:18px", "--ui-radius-control:999px",
