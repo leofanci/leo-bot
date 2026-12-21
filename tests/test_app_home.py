@@ -27,6 +27,16 @@ class WebviewSwift(unittest.TestCase):
         self.assertNotIn("dashboard/.auth-token", self.src)
         self.assertNotIn("dashboard/server.log", self.src)
 
+    def test_window_is_frosted_glass_behind_a_clear_page(self):
+        # The desktop blurs through wherever the page paints nothing (the Glass palette).
+        self.assertIn("NSVisualEffectView()", self.src)
+        self.assertIn("blendingMode = .behindWindow", self.src)
+        self.assertIn('setValue(false, forKey: "drawsBackground")', self.src)
+        # The page learns it runs in the app, before first paint, so Glass can drop its backdrop.
+        self.assertIn("WKUserScript(", self.src)
+        self.assertIn("injectionTime: .atDocumentStart", self.src)
+        self.assertIn("document.documentElement.dataset.shell = 'mac'", self.src)
+
     def test_dev_clone_check(self):
         self.assertIn("dashboard/server.py", self.src)
 

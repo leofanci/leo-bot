@@ -270,6 +270,17 @@ class UiTokens(unittest.TestCase):
         assert ':root[data-palette="glass"]body{' in css
         assert "backdrop-filter:blur(" in css and "-webkit-backdrop-filter:blur(" in css
 
+    def test_glass_shows_the_desktop_in_the_mac_app(self):
+        css = _palettes().replace(" ", "").replace("\n", "")
+        assert ':root[data-palette="glass"][data-shell="mac"]body{background:transparent;}' in css
+        assert ':root[data-palette="glass"][data-shell="mac"].titlebar{background:transparent;}' in css
+
+    def test_glass_light_panes_are_mostly_see_through(self):
+        c = self._palette_block(':root[data-palette="glass"]')
+        for name, most in (("canvas", .25), ("surface", .5), ("rail", .2)):
+            alpha = float(re.findall(r"[\d.]+", c[f"--ui-color-{name}"])[3])
+            assert alpha <= most, (name, alpha)
+
     def test_compact_type_and_radius_scale(self):
         t = _tokens().replace(" ", "")
         for decl in ("--ui-type-body:14px", "--ui-radius-card:18px", "--ui-radius-control:999px",
