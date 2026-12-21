@@ -24,5 +24,9 @@
   <false/>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Leo Bot listens only while you dictate a message with the mic button.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Leo Bot turns what you dictate into text in the message box.</string>
 </dict>
 </plist>

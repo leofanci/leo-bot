@@ -6992,7 +6992,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   }
   let paintedBlind = false;   // the open thread was drawn before the bot roster loaded
   function showChat(msgs){
-    closePicker();
+    closeReactPicker();
     paintedBlind = !_BOTS.length;
     history.length = 0; stream.innerHTML = "";
     if (!msgs || !msgs.length) return showWelcome();
@@ -7302,6 +7302,52 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     e.preventDefault(); composeEl.classList.remove("drag");
     if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
   });
+
+  // ── voice: dictate into the composer (the browser's speech recognition) ───
+  // The words land in the message box; nothing is sent until you press Send.
+  const micBtn = document.getElementById("mic-btn");
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null;
+  // drop: a send took the text, so late results must not write it back into the box.
+  function stopDictation(drop){ if (!rec) return; if (drop) rec.onresult = null; rec.stop(); }
+  function startDictation(){
+    const r = rec = new Speech();
+    r.lang = document.documentElement.lang || navigator.language || "en-US";
+    r.continuous = true; r.interimResults = true;
+    const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
+    const sep = before && !/\s$/.test(before) ? " " : "";
+    let finalText = "";
+    r.onresult = e => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        else interim += e.results[i][0].transcript;
+      }
+      const said = (finalText + interim).trim();
+      input.value = before + (said ? sep + said : "") + after;
+      const caret = (before + (said ? sep + said : "")).length;
+      input.setSelectionRange(caret, caret);
+      input.dispatchEvent(new Event("input"));   // keep textarea autosize in sync
+    };
+    r.onerror = e => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed")
+        toast("✗ Microphone blocked: allow it for Leo Bot, then try again");
+      else if (e.error !== "no-speech" && e.error !== "aborted") toast("✗ Dictation stopped: " + e.error);
+    };
+    r.onend = () => {
+      if (rec === r) rec = null;
+      micBtn.classList.remove("rec"); micBtn.setAttribute("aria-pressed", "false");
+      micBtn.title = "Dictate (speak, then click again to stop)";
+      input.focus();
+    };
+    try { r.start(); } catch { rec = null; return; }
+    micBtn.classList.add("rec"); micBtn.setAttribute("aria-pressed", "true");
+    micBtn.title = "Stop dictation";
+  }
+  if (Speech) {
+    micBtn.hidden = false;
+    micBtn.onclick = () => rec ? stopDictation() : startDictation();
+  }
 
   function renderAttachments(){
     attachEl.innerHTML = attachedFiles.map((f, i) =>
@@ -7762,12 +7808,12 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     el.addEventListener("click", e => {
       const b = e.target.closest("[data-emoji]");
       if (b && reactPicker.row) toggleReaction(reactPicker.row, b.dataset.emoji);
-      closePicker(!!b);
+      closeReactPicker(!!b);
     });
     document.body.appendChild(el);
     return el;
   }
-  function openPicker(row, anchor){
+  function openReactPicker(row, anchor){
     const el = reactPicker();
     reactPicker.row = row; reactPicker.anchor = anchor;
     el.hidden = false;
@@ -7776,9 +7822,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     el.style.top = `${a.bottom + 4 + h > innerHeight ? Math.max(8, a.top - h - 4) : a.bottom + 4}px`;
     el.querySelector("button")?.focus();
   }
-  function pickerOpen(){ return !!reactPicker.el && !reactPicker.el.hidden; }
-  function closePicker(refocus){
-    if (!pickerOpen()) return;
+  function reactPickerShown(){ return !!reactPicker.el && !reactPicker.el.hidden; }
+  function closeReactPicker(refocus){
+    if (!reactPickerShown()) return;
     if (refocus && reactPicker.anchor?.isConnected) reactPicker.anchor.focus();
     reactPicker.el.hidden = true; reactPicker.row = reactPicker.anchor = null;
   }
@@ -7799,12 +7845,12 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const row = (add || pill)?.closest(".msg");
     if (!row?.dataset.i) return;
     e.stopPropagation();
-    if (add) return pickerOpen() && reactPicker.row === row ? closePicker() : openPicker(row, add);
+    if (add) return reactPickerShown() && reactPicker.row === row ? closeReactPicker() : openReactPicker(row, add);
     toggleReaction(row, pill.dataset.emoji);
   });
-  document.addEventListener("click", e => { if (pickerOpen() && !reactPicker.el.contains(e.target)) closePicker(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && pickerOpen()) { e.stopPropagation(); closePicker(true); } }, true);
-  stream.addEventListener("scroll", () => closePicker());
+  document.addEventListener("click", e => { if (reactPickerShown() && !reactPicker.el.contains(e.target)) closeReactPicker(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && reactPickerShown()) { e.stopPropagation(); closeReactPicker(true); } }, true);
+  stream.addEventListener("scroll", () => closeReactPicker());
 
   // While a reply streams, one quiet "working… N steps" line sits under the
   // bot's name; it goes away when the reply is complete.
@@ -8104,6 +8150,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   async function send(override, extra){
     const text = (typeof override === "string" ? override : input.value).trim();
     if (!text || busy) return;
+    stopDictation(true);
     if (roomById(activeRoomId)?.kind === "self") return sendNote(text);
     busy = true;
     if (typeof override !== "string") input.value = "";
