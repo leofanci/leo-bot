@@ -22,5 +22,5 @@ The dashboard's shapes, type and spacing are shared. Its colors come from a pale
 - Set every `--ui-color-*` token the default sets for that theme. The test lists any you missed.
 - Set the shadow tints too, so shadows match the palette.
 - Leave shapes, type and spacing alone. Those are shared by every palette.
-- Glass is the one exception: its panes are see-through, so it also sets a page backdrop (`--ui-glass-backdrop`) and a blur on panes, menus, dialogs, sticky bars and the toast. A new floating or sticky element that sits on `--ui-color-surface` or `--ui-color-canvas` goes in that list in `palettes.css`, or Glass shows the content behind it unblurred.
+- Glass is the one exception: its panes are see-through, so it also sets a page backdrop (`--ui-glass-backdrop`) and a blur on panes, menus, dialogs, sticky bars and the toast. A new floating or sticky element that sits on `--ui-color-surface` or `--ui-color-canvas` goes in that list in `palettes.css`, or Glass shows the content behind it unblurred. In the Mac app the window itself is frosted glass (the page gets `data-shell="mac"`), so Glass leaves the page clear there and the desktop shows through.
 - Text tokens (`--ui-color-text`, `-secondary`, `-muted`) need 4.5:1 contrast on the canvas and surface colors (WCAG AA).

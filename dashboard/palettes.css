@@ -412,25 +412,25 @@
 
 /* Glass: frosted panes in black and white, no accent color. */
 :root[data-palette="glass"] {
-  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #FFFFFF 0, transparent 70%),
-    radial-gradient(55% 60% at 88% 18%, #C2C4C7 0, transparent 70%),
-    radial-gradient(70% 60% at 55% 105%, #B4B6BA 0, transparent 70%), #E7E8EA;
-  --ui-color-canvas: rgba(255, 255, 255, .42);
-  --ui-color-surface: rgba(255, 255, 255, .62);
-  --ui-color-surface-subtle: rgba(255, 255, 255, .48);
-  --ui-color-surface-muted: rgba(255, 255, 255, .70);
-  --ui-color-rail: rgba(255, 255, 255, .30);
-  --ui-color-rail-deep: rgba(255, 255, 255, .16);
-  --ui-color-rail-text: rgba(17, 19, 23, .78);
+  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #EDEEF0 0, transparent 70%),
+    radial-gradient(55% 60% at 88% 18%, #B7BABF 0, transparent 70%),
+    radial-gradient(70% 60% at 55% 105%, #A4A7AC 0, transparent 70%), #C4C6CA;
+  --ui-color-canvas: rgba(255, 255, 255, .18);
+  --ui-color-surface: rgba(255, 255, 255, .40);
+  --ui-color-surface-subtle: rgba(255, 255, 255, .28);
+  --ui-color-surface-muted: rgba(255, 255, 255, .50);
+  --ui-color-rail: rgba(255, 255, 255, .12);
+  --ui-color-rail-deep: rgba(255, 255, 255, .06);
+  --ui-color-rail-text: rgba(17, 19, 23, .84);
   --ui-color-rail-text-strong: #111317;
-  --ui-color-rail-muted: rgba(17, 19, 23, .62);
+  --ui-color-rail-muted: rgba(17, 19, 23, .72);
   --ui-color-rail-hover: rgba(17, 19, 23, .06);
-  --ui-color-nav-active: rgba(255, 255, 255, .72);
+  --ui-color-nav-active: rgba(255, 255, 255, .55);
   --ui-color-signal: #111317;
   --ui-color-signal-ink: #FFFFFF;
   --ui-color-text: #111317;
-  --ui-color-text-secondary: #3D3F43;
-  --ui-color-text-muted: #585A5E;
+  --ui-color-text-secondary: #2F3134;
+  --ui-color-text-muted: #434549;
   --ui-color-accent: #111317;
   --ui-color-accent-hover: #2C2D30;
   --ui-color-accent-soft: rgba(17, 19, 23, .07);
@@ -443,9 +443,9 @@
   --ui-color-danger: #B3372D;
   --ui-color-danger-soft: rgba(179, 55, 45, .09);
   --ui-color-danger-border: rgba(179, 55, 45, .30);
-  --ui-color-border-subtle: rgba(255, 255, 255, .55);
-  --ui-color-border: rgba(17, 19, 23, .10);
-  --ui-color-border-strong: rgba(17, 19, 23, .20);
+  --ui-color-border-subtle: rgba(255, 255, 255, .45);
+  --ui-color-border: rgba(255, 255, 255, .55);
+  --ui-color-border-strong: rgba(17, 19, 23, .22);
   --ui-color-neutral-soft: rgba(17, 19, 23, .06);
   --ui-color-hover: rgba(17, 19, 23, .045);
   --ui-color-scrim: rgba(231, 232, 234, .40);
@@ -455,7 +455,7 @@
   --ui-color-terminal-surface: rgba(255, 255, 255, .07);
   --ui-color-terminal-hover: rgba(255, 255, 255, .12);
   --ui-color-terminal-control: rgba(255, 255, 255, .09);
-  --ui-color-toast: rgba(255, 255, 255, .78);
+  --ui-color-toast: rgba(255, 255, 255, .60);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #111317;
   --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .7), 0 6px 20px rgba(17, 19, 23, .07);
@@ -569,4 +569,12 @@
 :root[data-palette="glass"] :is(.popup-bg, .scrim) {
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+}
+/* In the Mac app the window itself is frosted glass over the desktop: the page stays clear there. */
+:root[data-palette="glass"][data-shell="mac"] body { background: transparent; }
+:root[data-palette="glass"][data-shell="mac"] .titlebar { background: transparent; }
+:root[data-palette="glass"][data-shell="mac"] {
+  --ui-color-canvas: transparent;
+  --ui-color-rail: transparent;
+  --ui-color-rail-deep: transparent;
 }
