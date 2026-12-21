@@ -67,10 +67,11 @@ class SettingsScreen(unittest.TestCase):
         ''' + helpers + html + f'''
         _TEAMS = [{{ws:'hq',bots:[{{id:'cos',name:'Chief of Staff'}}]}},{{ws:'demo',bots:[{{id:'cmo',name:'CMO'}}]}}];
         const page = settingsPage({json.dumps(hash_)});
-        console.log(JSON.stringify([settingsTreeHtml(page), settingsCrumbs(page).map(c => c[0])]));'''
+        console.log(JSON.stringify([settingsTreeHtml(page), settingsCrumbs(page)]));'''
         html, crumbs = json.loads(subprocess.check_output(['node', '-e', script], text=True))
         links = re.findall(r'<a href="([^"]+)"[^>]*?( aria-current="page")?>.*?<span class="rail-name">([^<]*)</span>', html)
-        return [(h, bool(c), t) for h, c, t in links], crumbs
+        self.crumb_links = crumbs
+        return [(h, bool(c), t) for h, c, t in links], [c[0] for c in crumbs]
 
     def test_one_menu_holds_every_page_and_marks_the_open_one(self):
         links, crumbs = self.tree("projects/demo/team/cmo")
@@ -81,6 +82,15 @@ class SettingsScreen(unittest.TestCase):
         for page, current in (("engines", "Engines"), ("apps", "Apps"), ("bots/cmo", "All bots"), ("projects/demo/people", "Demo"),
                               ("projects/demo/add", "Add a bot"), ("new-project", "New project")):
             self.assertEqual([t for _, on, t in self.tree(page)[0] if on], [current], page)
+
+    def test_every_link_in_the_path_opens_a_page_of_its_own(self):
+        # "General" has no page of its own: a link there would only reopen Preferences.
+        self.tree("engines")
+        self.assertEqual(self.crumb_links, [["Settings", "#/settings"], ["General", None], ["Engines", None]])
+
+    def test_an_account_given_a_level_on_a_bot_page_stops_looking_off(self):
+        body = APP_JS[APP_JS.index('function wireUses('):APP_JS.index('function wireUses(') + 900]
+        self.assertIn('sel.closest(".use-row")?.classList.toggle("off", !sel.value)', body)
 
     def test_back_goes_through_the_pages_opened_then_to_the_chat(self):
         back = APP_JS[APP_JS.index('const SETTINGS_TRAIL ='):APP_JS.index('let _TEAMS =')]
