@@ -3283,7 +3283,7 @@ function wireUses(box, d, redraw, at, changed = () => {}){
   box.querySelectorAll("[data-use]").forEach(sel => sel.onchange = async () => {
     const u = rowOf(sel), was = d.access?.[u.ws]?.[u.bot]?.[u.account];
     sel.disabled = true;
-    try { await saveUse(d, u, sel.value || null); toast("Saved ✓"); changed(); }
+    try { await saveUse(d, u, sel.value || null); toast("Saved ✓"); sel.closest(".use-row")?.classList.toggle("off", !sel.value); changed(); }
     catch (e) { sel.value = was || ""; toast("✗ " + e.message); }
     sel.disabled = false;
     sel.focus({ preventScroll: true });
@@ -3661,7 +3661,7 @@ function settingsPage(tab){
 function settingsCrumbs(page){
   const out = [["Settings", "#/settings"]];
   if (!page) return out;
-  if (page.group === "general") out.push(["General", "#/settings/general"], [GENERAL_TABS.find(([k]) => k === page.section)[1], null]);
+  if (page.group === "general") out.push(["General", null], [GENERAL_TABS.find(([k]) => k === page.section)[1], null]);
   else if (page.group === "apps") out.push(["Apps", null]);
   else if (page.group === "new-project") out.push(["New project", null]);
   else if (page.group === "bots") { out.push(["All bots", "#/settings/bots"]); if (page.bot) out.push([settingsBotName(page.bot), null]); }
