@@ -7525,8 +7525,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   // askedBy: a teammate pulled this bot in ("asked by @cmo"); "user" = co-tagged.
   // handoffFrom: a teammate passed the work to this bot (HANDOFF line, or a tag it does not own).
   function botLabel(div, bot, handoffFrom, askedBy, hop){
-    const b = typeof bot === "string" ? botById(bot) : bot;
-    if (!b) return;
+    // A streamed bot record is short (no picture): complete it from the bot the page knows.
+    const b = typeof bot === "string" ? botById(bot) : { ...bot, ...botById(bot?.id) };
+    if (!b?.id && !b?.name) return;
     const from = handoffFrom ? botById(handoffFrom) : null;
     const asker = askedBy && askedBy !== "user" ? botById(askedBy) : null;
     const via = from ? `from @${from.handle}` + (hop > 1 ? ` · hop ${hop}` : "") : "";   // a chain's later links
