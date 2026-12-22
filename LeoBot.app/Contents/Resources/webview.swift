@@ -39,14 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if ProcessInfo.processInfo.environment["LEOBOT_DEVTOOLS"] == "1" {
             cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         }
-        // Tells the page it runs in this window, before first paint. The Glass palette then leaves
-        // the page clear, so the frosted window below shows the desktop through it.
-        cfg.userContentController.addUserScript(WKUserScript(
-            source: "document.documentElement.dataset.shell = 'mac';",
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: cfg)
-        // Clear where the page paints nothing. Every palette but Glass paints the whole page.
-        webView.setValue(false, forKey: "drawsBackground")
         // Without a uiDelegate, WKWebView silently ignores <input type=file>
         // clicks — the chat's attach button looks dead. See runOpenPanel below.
         webView.uiDelegate = self
@@ -64,32 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden          // hide "Leo Bot" text from title bar
         window.isMovableByWindowBackground = true  // drag anywhere on the window
-        // Glass behind the page. A neutral grey tint keeps colored windows behind from tinting
-        // the whole app (a cream window behind would otherwise turn it yellow).
-        webView.autoresizingMask = [.width, .height]
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = 0
-            glass.tintColor = NSColor(name: nil) { look in
-                look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                    ? NSColor(white: 0.10, alpha: 0.72)
-                    : NSColor(white: 0.86, alpha: 0.78)
-            }
-            glass.contentView = webView
-            // A clear window, or the glass only sees the window's own grey fill.
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.contentView = glass
-        } else {
-            let glass = NSVisualEffectView()
-            glass.material = .fullScreenUI
-            glass.blendingMode = .behindWindow
-            glass.state = .active
-            glass.addSubview(webView)
-            window.contentView = glass
-            webView.frame = glass.bounds
-        }
+        window.contentView = webView
         window.setFrameAutosaveName("LeoBotWindow")
         window.center()
         window.makeKeyAndOrderFront(nil)
