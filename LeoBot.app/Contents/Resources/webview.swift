@@ -64,15 +64,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden          // hide "Leo Bot" text from title bar
         window.isMovableByWindowBackground = true  // drag anywhere on the window
-        // Frosted glass behind the page: the desktop, blurred by macOS, in light or dark to match.
-        let glass = NSVisualEffectView()
-        glass.material = .fullScreenUI
-        glass.blendingMode = .behindWindow
-        glass.state = .active
+        // Glass behind the page. A neutral grey tint keeps colored windows behind from tinting
+        // the whole app (a cream window behind would otherwise turn it yellow).
         webView.autoresizingMask = [.width, .height]
-        glass.addSubview(webView)
-        window.contentView = glass
-        webView.frame = glass.bounds
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = 0
+            glass.tintColor = NSColor(name: nil) { look in
+                look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    ? NSColor(white: 0.10, alpha: 0.72)
+                    : NSColor(white: 0.86, alpha: 0.78)
+            }
+            glass.contentView = webView
+            // A clear window, or the glass only sees the window's own grey fill.
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.contentView = glass
+        } else {
+            let glass = NSVisualEffectView()
+            glass.material = .fullScreenUI
+            glass.blendingMode = .behindWindow
+            glass.state = .active
+            glass.addSubview(webView)
+            window.contentView = glass
+            webView.frame = glass.bounds
+        }
         window.setFrameAutosaveName("LeoBotWindow")
         window.center()
         window.makeKeyAndOrderFront(nil)
