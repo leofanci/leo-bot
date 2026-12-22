@@ -32,7 +32,7 @@ class WebviewSwift(unittest.TestCase):
         self.assertIn("NSGlassEffectView()", self.src)
         self.assertIn("if #available(macOS 26.0, *)", self.src)
         self.assertNotIn("tintColor", self.src)
-        self.assertIn("glass.style = .clear", self.src)
+        self.assertIn("glass.style = .regular", self.src)
         self.assertIn("NSVisualEffectView()", self.src)
         self.assertIn("window.isOpaque = false", self.src)
         self.assertIn("window.backgroundColor = .clear", self.src)
