@@ -69,7 +69,7 @@ from dashboard import deployment as deployment_settings  # noqa: E402
 from dashboard import taint  # noqa: E402
 from dashboard import workflow_turns  # noqa: E402
 from dashboard import shell_rules  # noqa: E402
-from dashboard import browser_relay, browser_upstream  # noqa: E402  (one gate module: its locks are global)
+from dashboard import browser_access, browser_relay, browser_upstream  # noqa: E402  (one gate module: its locks are global)
 from core import provenance  # noqa: E402  (one registry: the API engine imports it by this name)
 from dashboard.engines import api as engine_api, config as engine_config, prices, registry as engine_registry  # noqa: E402
 from dashboard.engines.base import EngineRefused  # noqa: E402
@@ -1750,12 +1750,14 @@ def _start_browser_install():
 
 
 def _chrome_view():
-    """The My Chrome check. `chrome_blocked`: the system refuses to let Leo Bot look for Chrome."""
+    """The My Chrome check. `chrome_blocked`: the system refuses to let Leo Bot look for Chrome.
+    `chrome_helper`: LeoBot.app has the helper the owner can allow (dashboard/browser_access.py)."""
     # On a server, My Chrome is the owner's own Chrome lent by their runner (browser_lent).
     if DEPLOYMENT == "server":
         return {"chrome": bool(runners.HUB.lenders("owner")), "chrome_blocked": False}
     on = browser_upstream.find_chrome_debug_url() is not None
-    return {"chrome": on, "chrome_blocked": not on and browser_upstream.chrome_blocked()}
+    blocked = not on and browser_upstream.chrome_blocked()
+    return {"chrome": on, "chrome_blocked": blocked, "chrome_helper": blocked and browser_access.helper() is not None}
 
 
 def _browser_view(ws=None):
@@ -4006,6 +4008,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/browser/install":
             _start_browser_install()
             return self._send(202, _browser_view())
+        if path == "/api/browser/chrome/steps":  # opens System Settings and Finder on this Mac's screen
+            if not self._local_request() or DEPLOYMENT == "server":
+                return self._send(403, {"error": "Do this on the Mac Leo Bot runs on."})
+            if not browser_access.show_steps():
+                return self._send(409, {"error": "Could not open System Settings. Open Privacy & Security, "
+                                                 "Full Disk Access yourself."})
+            return self._send(200, {"ok": True})
         if path == "/api/browser/login/send":
             # The login of this computer's bot browser, to the server: from this machine only.
             if not self._local_request() or DEPLOYMENT == "server":

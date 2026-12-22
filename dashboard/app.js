@@ -3356,7 +3356,7 @@ function browserSiteListed(sites, value){
   return !!host && (sites || []).some(s => s.site === host);
 }
 // Settings, General, Browser: is Chrome reachable for My Chrome bots, and how to turn remote debugging on.
-function chromeCheckHtml(on, server, blocked){
+function chromeCheckHtml(on, server, blocked, helper){
   if (server) {
     const lent = on
       ? `<span class="eng-state on">Your computer lends its Chrome</span>`
@@ -3366,6 +3366,11 @@ function chromeCheckHtml(on, server, blocked){
     <small>With --browser-only the runner lends Chrome and takes no turns, so your chats keep running here and can use it.</small></div>
     <button class="btn sm" data-chrome-check>Check again</button></div>`;
   }
+  if (!on && blocked && helper) return `<div class="post brw-chrome"><div class="t"><span class="eng-state">macOS does not let Leo Bot look for your browser yet</span>
+    <small>1. Press Show me. System Settings opens on Full Disk Access, and Finder shows an app named Leo Bot Browser Access.</small>
+    <small>2. Drag that app into the list and turn it on. Then press Check again.</small>
+    <small>Only that small app gets the access, not Python and not your bots. It reads the address of your open Chrome or Brave, and nothing else.</small></div>
+    <button class="btn sm primary" data-chrome-steps>Show me</button><button class="btn sm" data-chrome-check>Check again</button></div>`;
   if (!on && blocked) return `<div class="post brw-chrome"><div class="t"><span class="eng-state">macOS does not let Leo Bot look for your Chrome</span>
     <small>Turning remote debugging on is not enough here. Open System Settings, Privacy &amp; Security, Full Disk Access, allow Python (it runs Leo Bot), then restart Leo Bot.</small>
     <small>This lets every program run by that Python read your files. Allow it only on a machine you trust.</small></div>
@@ -3375,7 +3380,7 @@ function chromeCheckHtml(on, server, blocked){
     : `<span class="eng-state">Chrome is not open with remote debugging on</span>`;
   return `<div class="post brw-chrome"><div class="t">${state}
     <small>My Chrome bots work in their own tab of your everyday Chrome, with your logins. Chrome must be open with remote debugging on.</small>
-    <small>Chrome 136 and later ignore the --remote-debugging-port flag on your everyday profile. Turn it on inside Chrome instead: open chrome://inspect, then switch on Remote debugging. Or start a separate Chrome profile with the flag, for example: --user-data-dir=/path/to/folder --remote-debugging-port=9222.</small>
+    <small>Chrome 136 and later ignore the --remote-debugging-port flag on your everyday profile. Turn it on inside Chrome instead: open chrome://inspect, then switch on Remote debugging (in Brave: brave://inspect). Or start a separate Chrome profile with the flag, for example: --user-data-dir=/path/to/folder --remote-debugging-port=9222.</small>
     <small>While it is on, any program on this Mac can control that Chrome. Turn it on only on a machine you trust.</small></div>
     <button class="btn sm" data-chrome-check>Check again</button></div>`;
 }
@@ -3874,7 +3879,7 @@ async function renderBrowserSettings(){
       <div class="help">A listed site can set where it opens for every bot, and a daily limit on sends there across all bots. Bot's choice: each bot's own setting. A proxy sends that site's traffic from the bot browser through it (not My Chrome). Its password is never shown again.</div>
       <div class="rowc">${(d.sites || []).map(s => browserSiteRowHtml(s, d.max_daily)).join("") || `<div class="empty">No sites listed.</div>`}</div>
       <form class="share-form brw-add"><input name="site" placeholder="site, like example.com" aria-label="Site to add" autocomplete="off"><button class="btn" type="submit">Add site</button></form></section>`;
-    const chrome = `<section class="integ-group"><h3>My Chrome</h3>${chromeCheckHtml(d.chrome, d.deployment === "server", d.chrome_blocked)}</section>`;
+    const chrome = `<section class="integ-group"><h3>My Chrome</h3>${chromeCheckHtml(d.chrome, d.deployment === "server", d.chrome_blocked, d.chrome_helper)}</section>`;
     const open = new Set((d.logins || []).filter(l => l.ws === loginWs).map(l => l.bot));
     const botRow = b => {
       const set = d.bots?.[b.id] || { level: "off", mode: "bot" };
@@ -3926,6 +3931,9 @@ async function renderBrowserSettings(){
       saveSite(site, { mode: null, daily: null, add: true });
     };
     box.querySelector("[data-chrome-check]").onclick = () => draw();
+    box.querySelector("[data-chrome-steps]")?.addEventListener("click", async () => {
+      try { await jpost("/api/browser/chrome/steps", {}); } catch (err) { toast("✗ " + err.message); }
+    });
     const wsSel = box.querySelector("[data-login-ws]");
     if (wsSel) wsSel.onchange = () => { loginWs = wsSel.value; draw(); };
     box.querySelectorAll("[data-login]").forEach(b => b.onclick = async () => {

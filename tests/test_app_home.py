@@ -215,7 +215,7 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("-nt", s)
         b = read(ROOT / "scripts" / "build-app.sh")
         self.assertIn('source_hash > "$APP/Contents/Resources/source-hash"', b)
-        self.assertLess(b.index("source_hash >"), b.index("codesign"))  # the signature covers it
+        self.assertLess(b.index("source_hash >"), b.index('sh scripts/sign-app.sh "$HELPER"'))  # the signature covers it
         self.assertIn("LeoBot.app/Contents/Resources/source-hash", read(ROOT / ".gitignore"))
 
     def test_build_records_absolute_home(self):
@@ -236,16 +236,16 @@ class EnsureAppRun(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.repo = self.tmp / "repo"
         (self.repo / "scripts").mkdir(parents=True)
-        for f in ("build-app.sh", "ensure-app.sh"):
+        for f in ("build-app.sh", "ensure-app.sh", "sign-app.sh"):
             shutil.copy2(ROOT / "scripts" / f, self.repo / "scripts" / f)
         shutil.copytree(ROOT / "LeoBot.app", self.repo / "LeoBot.app",
-                        ignore=shutil.ignore_patterns("MacOS", "_CodeSignature", "source-hash"))
+                        ignore=shutil.ignore_patterns("MacOS", "Helpers", "_CodeSignature", "source-hash"))
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         self.builds = self.tmp / "builds.log"
         (self.bin / "swiftc").write_text(
             '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
-            f'printf "#!/bin/sh\\n" > "$out"; chmod 755 "$out"; echo build >> "{self.builds}"\n')
+            f'printf "#!/bin/sh\\n" > "$out"; chmod 755 "$out"; case "$out" in */LeoBot) echo build >> "{self.builds}";; esac\n')
         (self.bin / "codesign").write_text("#!/bin/sh\nexit 0\n")
         for f in self.bin.iterdir():
             f.chmod(0o755)
@@ -269,6 +269,12 @@ class EnsureAppRun(unittest.TestCase):
         swift.write_text(swift.read_text() + "\n// changed\n")
         self.assertEqual(self.ensure(), 2)
         self.assertEqual(self.ensure(), 2)
+        helper = self.repo / "LeoBot.app" / "Contents" / "Helpers" / "Leo Bot Browser Access.app" / "Contents"
+        self.assertTrue((helper / "MacOS" / "BrowserAccess").is_file())
+        self.assertTrue((helper / "Info.plist").is_file())
+        source = self.repo / "LeoBot.app" / "Contents" / "Resources" / "browser-access.swift"
+        source.write_text(source.read_text() + "\n// changed\n")
+        self.assertEqual(self.ensure(), 3)
 
 
 if __name__ == "__main__":
