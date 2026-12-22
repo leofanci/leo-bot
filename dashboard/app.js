@@ -7027,7 +7027,11 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       stream.appendChild(el);
     });
   }
-  function busyNote(){ statusEl.textContent = "Reply in progress · Esc to stop"; }
+  // A new thread, another thread or room waits for the running reply: say so where it is seen.
+  function busyNote(){
+    statusEl.textContent = "Reply in progress · Esc to stop";
+    toast("A reply is still running. Wait for it, or press Esc to stop it.");
+  }
 
   // ── workflow run bar: the open thread's run (dashboard/workflow_turns.py) ──
   // The server keeps the run and runs each next step itself, tab open or not; this bar shows
@@ -8164,7 +8168,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (!text || busy) return;
     stopDictation(true);
     if (roomById(activeRoomId)?.kind === "self") return sendNote(text);
-    busy = true;
+    busy = true; document.documentElement.classList.toggle("chat-busy", true);   // new-thread buttons dim
     if (typeof override !== "string") input.value = "";
     const hadPending = _APPROVALS.some(a => a.chat === activeChatId);
     let heldThisTurn = false;
@@ -8315,7 +8319,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     } finally {
       chatAbort = null;
       finalizeSteps();                // the reply is complete: the steps line goes
-      busy = false; sendBtn.disabled = false; input.focus();
+      busy = false; document.documentElement.classList.toggle("chat-busy", false); sendBtn.disabled = false; input.focus();
       refreshViews().catch(()=>{});   // act directly → show result
       replies.forEach(r => { const row = r.bubble.closest(".msg"); row.classList.remove("streaming"); decorateReply(row, r.meta); });
       // You approved and the teammate saved it: show you the result.
