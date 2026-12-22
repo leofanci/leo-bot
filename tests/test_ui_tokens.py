@@ -270,11 +270,19 @@ class UiTokens(unittest.TestCase):
         assert ':root[data-palette="glass"]body{' in css
         assert "backdrop-filter:blur(" in css and "-webkit-backdrop-filter:blur(" in css
 
-    def test_glass_paints_its_own_backdrop_everywhere(self):
-        # Never the desktop: windows behind the app would tint it.
+    def test_glass_is_clear_over_the_desktop_in_the_mac_app(self):
         css = _palettes().replace(" ", "").replace("\n", "")
-        assert "data-shell" not in css
         assert ':root[data-palette="glass"]body{background:var(--ui-glass-backdrop);' in css
+        assert ':root[data-palette="glass"][data-shell="mac"]body{background:transparent;}' in css
+
+    def test_glass_panes_have_no_white_fill(self):
+        css = _palettes().replace(" ", "").replace("\n", "")
+        rule = css.split(':root[data-palette="glass"].app>:is(.panel,.right-col){', 1)[1].split("}", 1)[0]
+        assert "background:transparent;" in rule
+        for sel in (':root[data-palette="glass"]', ':root[data-palette="glass"][data-theme="dark"]'):
+            c = self._palette_block(sel)
+            for name in ("canvas", "rail", "rail-deep"):
+                assert c[f"--ui-color-{name}"].replace(" ", "").endswith(",0)"), (sel, name)
 
     def test_glass_panes_float_with_an_edge(self):
         css = _palettes().replace(" ", "").replace("\n", "")

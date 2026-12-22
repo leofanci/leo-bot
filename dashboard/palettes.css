@@ -410,22 +410,24 @@
   --ui-color-focus: #F0936E;
 }
 
-/* Glass: frosted panes in black and white, no accent color. */
+/* Glass: clear panes over a colored backdrop (the desktop itself in the Mac app); black and white
+   controls, no accent color. */
 :root[data-palette="glass"] {
-  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #EDEEF0 0, transparent 70%),
-    radial-gradient(55% 60% at 88% 18%, #B7BABF 0, transparent 70%),
-    radial-gradient(70% 60% at 55% 105%, #A4A7AC 0, transparent 70%), #C4C6CA;
-  --ui-color-canvas: rgba(255, 255, 255, .18);
-  --ui-color-surface: rgba(255, 255, 255, .40);
-  --ui-color-surface-subtle: rgba(255, 255, 255, .28);
-  --ui-color-surface-muted: rgba(255, 255, 255, .50);
-  --ui-color-rail: rgba(255, 255, 255, .12);
-  --ui-color-rail-deep: rgba(255, 255, 255, .06);
+  --ui-glass-backdrop: radial-gradient(40% 50% at 15% 20%, #A9C6FF 0, transparent 70%),
+    radial-gradient(38% 45% at 85% 15%, #FFBEDF 0, transparent 70%),
+    radial-gradient(45% 50% at 70% 90%, #C9B5FF 0, transparent 70%),
+    radial-gradient(40% 45% at 25% 85%, #A8F0E0 0, transparent 70%), #D5DDF3;
+  --ui-color-canvas: rgba(255, 255, 255, 0);
+  --ui-color-surface: rgba(17, 19, 23, .045);
+  --ui-color-surface-subtle: rgba(17, 19, 23, .03);
+  --ui-color-surface-muted: rgba(17, 19, 23, .07);
+  --ui-color-rail: rgba(255, 255, 255, 0);
+  --ui-color-rail-deep: rgba(255, 255, 255, 0);
   --ui-color-rail-text: rgba(17, 19, 23, .84);
   --ui-color-rail-text-strong: #111317;
   --ui-color-rail-muted: rgba(17, 19, 23, .72);
   --ui-color-rail-hover: rgba(17, 19, 23, .06);
-  --ui-color-nav-active: rgba(255, 255, 255, .55);
+  --ui-color-nav-active: rgba(17, 19, 23, .08);
   --ui-color-signal: #111317;
   --ui-color-signal-ink: #FFFFFF;
   --ui-color-text: #111317;
@@ -455,7 +457,7 @@
   --ui-color-terminal-surface: rgba(255, 255, 255, .07);
   --ui-color-terminal-hover: rgba(255, 255, 255, .12);
   --ui-color-terminal-control: rgba(255, 255, 255, .09);
-  --ui-color-toast: rgba(255, 255, 255, .60);
+  --ui-color-toast: rgba(17, 19, 23, .06);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #111317;
   --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .7), 0 6px 20px rgba(17, 19, 23, .07);
@@ -467,24 +469,25 @@
 @media (prefers-color-scheme: dark) {
   :root[data-palette="glass"]:not([data-theme="light"]) {
     color-scheme: dark;
-    --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #232427 0, transparent 70%),
-      radial-gradient(55% 60% at 88% 18%, #1C1D1F 0, transparent 70%),
-      radial-gradient(70% 60% at 55% 105%, #1F2022 0, transparent 70%), #0C0D0F;
-    --ui-color-canvas: rgba(255, 255, 255, .035);
+    --ui-glass-backdrop: radial-gradient(38% 45% at 18% 22%, rgba(255, 140, 60, .42) 0, transparent 70%),
+      radial-gradient(30% 35% at 82% 12%, rgba(255, 190, 110, .32) 0, transparent 70%),
+      radial-gradient(45% 50% at 78% 92%, rgba(70, 100, 255, .38) 0, transparent 70%),
+      radial-gradient(40% 40% at 35% 85%, rgba(255, 90, 60, .28) 0, transparent 70%), #0B0D12;
+    --ui-color-canvas: rgba(255, 255, 255, 0);
     --ui-color-surface: rgba(255, 255, 255, .065);
     --ui-color-surface-subtle: rgba(255, 255, 255, .05);
     --ui-color-surface-muted: rgba(255, 255, 255, .10);
-    --ui-color-rail: rgba(255, 255, 255, .03);
-    --ui-color-rail-deep: rgba(0, 0, 0, .22);
-    --ui-color-rail-text: rgba(255, 255, 255, .74);
+    --ui-color-rail: rgba(255, 255, 255, 0);
+    --ui-color-rail-deep: rgba(255, 255, 255, 0);
+    --ui-color-rail-text: rgba(255, 255, 255, .88);
     --ui-color-rail-text-strong: #FFFFFF;
-    --ui-color-rail-muted: rgba(255, 255, 255, .56);
+    --ui-color-rail-muted: rgba(255, 255, 255, .80);
     --ui-color-nav-active: rgba(255, 255, 255, .11);
     --ui-color-signal: #F2F3F5;
     --ui-color-signal-ink: #0C0D0F;
     --ui-color-text: #F2F3F5;
-    --ui-color-text-secondary: #C4C5C8;
-    --ui-color-text-muted: #A6A8AC;
+    --ui-color-text-secondary: #DDDEE1;
+    --ui-color-text-muted: #CDCFD3;
     --ui-color-accent: #F2F3F5;
     --ui-color-accent-hover: #FFFFFF;
     --ui-color-accent-soft: rgba(255, 255, 255, .10);
@@ -514,24 +517,25 @@
 
 :root[data-palette="glass"][data-theme="dark"] {
   color-scheme: dark;
-  --ui-glass-backdrop: radial-gradient(60% 55% at 12% 8%, #232427 0, transparent 70%),
-    radial-gradient(55% 60% at 88% 18%, #1C1D1F 0, transparent 70%),
-    radial-gradient(70% 60% at 55% 105%, #1F2022 0, transparent 70%), #0C0D0F;
-  --ui-color-canvas: rgba(255, 255, 255, .035);
+  --ui-glass-backdrop: radial-gradient(38% 45% at 18% 22%, rgba(255, 140, 60, .42) 0, transparent 70%),
+      radial-gradient(30% 35% at 82% 12%, rgba(255, 190, 110, .32) 0, transparent 70%),
+      radial-gradient(45% 50% at 78% 92%, rgba(70, 100, 255, .38) 0, transparent 70%),
+      radial-gradient(40% 40% at 35% 85%, rgba(255, 90, 60, .28) 0, transparent 70%), #0B0D12;
+  --ui-color-canvas: rgba(255, 255, 255, 0);
   --ui-color-surface: rgba(255, 255, 255, .065);
   --ui-color-surface-subtle: rgba(255, 255, 255, .05);
   --ui-color-surface-muted: rgba(255, 255, 255, .10);
-  --ui-color-rail: rgba(255, 255, 255, .03);
-  --ui-color-rail-deep: rgba(0, 0, 0, .22);
-  --ui-color-rail-text: rgba(255, 255, 255, .74);
+  --ui-color-rail: rgba(255, 255, 255, 0);
+  --ui-color-rail-deep: rgba(255, 255, 255, 0);
+  --ui-color-rail-text: rgba(255, 255, 255, .88);
   --ui-color-rail-text-strong: #FFFFFF;
-  --ui-color-rail-muted: rgba(255, 255, 255, .56);
+  --ui-color-rail-muted: rgba(255, 255, 255, .80);
   --ui-color-nav-active: rgba(255, 255, 255, .11);
   --ui-color-signal: #F2F3F5;
   --ui-color-signal-ink: #0C0D0F;
   --ui-color-text: #F2F3F5;
-  --ui-color-text-secondary: #C4C5C8;
-  --ui-color-text-muted: #A6A8AC;
+  --ui-color-text-secondary: #DDDEE1;
+  --ui-color-text-muted: #CDCFD3;
   --ui-color-accent: #F2F3F5;
   --ui-color-accent-hover: #FFFFFF;
   --ui-color-accent-soft: rgba(255, 255, 255, .10);
@@ -573,20 +577,35 @@
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
-/* Panes float as glass sheets over the backdrop, in the browser and in the Mac app alike: the app
-   paints its own neutral backdrop rather than showing the desktop, so colored windows behind it
-   never tint it. A bright rim and a soft drop shadow give every sheet an edge. */
+/* Panes float as clear glass sheets: no fill, a bright rim and a soft shadow give each its edge.
+   In the browser they sit over the colored backdrop. In the Mac app the window itself is Liquid
+   Glass over the desktop (the page gets data-shell="mac"), so the page paints no backdrop there. */
 :root[data-palette="glass"] body { --gl-gap: 8px; }
+:root[data-palette="glass"][data-shell="mac"] body { background: transparent; }
 :root[data-palette="glass"] .titlebar { background: transparent; }
 :root[data-palette="glass"] .app { padding: 0 var(--gl-gap) var(--gl-gap) 0; gap: var(--gl-gap); }
 :root[data-palette="glass"] .app > :is(.panel, .right-col) {
   border-radius: var(--ui-radius-panel);
+  background: transparent;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), inset 0 0 0 1px rgba(255, 255, 255, .38),
     0 10px 30px rgba(17, 19, 23, .12);
 }
+/* Menus, dialogs, the toast and a side pane floating over the chat sit on other text: they keep a
+   tinted frost (pastel in light, smoke in dark, never white) so their own text stays readable. */
+:root[data-palette="glass"] { --gl-float: rgba(214, 222, 244, .74); }
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="glass"]:not([data-theme="light"]) { --gl-float: rgba(18, 20, 26, .74); }
+}
+:root[data-palette="glass"][data-theme="dark"] { --gl-float: rgba(18, 20, 26, .74); }
+:root[data-palette="glass"] :is(.menu, .brand-menu, .chat-list, .react-picker, .mention-menu, .profile-more-menu,
+  .modal, .popup, #toast) { background: var(--gl-float); }
+/* The calendar's grid lines came from its own fill showing between cells: draw them as thin lines
+   instead, so the grid stays clear glass too. */
+:root[data-palette="glass"] .cal { background: transparent; }
+:root[data-palette="glass"] :is(.cal .day, .cal .dow) { outline: 1px solid var(--ui-color-border-subtle); }
 /* Where the side pane floats over the rest (narrower windows), it keeps the same gap from the edges. */
 @media (max-width: 1280px) {
-  :root[data-palette="glass"] .app:not(.settings-open) > .right-col { right: var(--gl-gap); bottom: var(--gl-gap); }
+  :root[data-palette="glass"] .app:not(.settings-open) > .right-col { right: var(--gl-gap); bottom: var(--gl-gap); background: var(--gl-float); }
 }
 @media (max-width: 860px) {
   :root[data-palette="glass"] .app { padding-left: var(--gl-gap); }
