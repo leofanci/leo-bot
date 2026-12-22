@@ -83,6 +83,7 @@ class Base(unittest.TestCase):
                   mock.patch.object(server.db, "tree", return_value=PROJECTS),
                   mock.patch.object(server.browser_upstream, "POOL", self.pool),
                   mock.patch.object(server.browser_upstream, "find_chrome_debug_url", return_value=None),
+                  mock.patch.object(server.browser_upstream, "chrome_blocked", return_value=False),
                   mock.patch.object(server, "DEPLOYMENT", "local"),
                   mock.patch.object(bu, "SOCKET_MAX", 1000),  # temp homes are long
                   mock.patch.dict(os.environ, {"HOME": str(self.home), "LEOBOT_AGENT_BROWSER": str(FAKE)}),
@@ -213,6 +214,9 @@ class Settings(Base):
                          (200, {"level": "write", "mode": "bot"}, {"level": "off", "mode": "bot"}))
         self.assertEqual((data["levels"], data["modes"]), (list(browser.LEVELS), list(browser.MODES)))
         self.assertFalse(data["chrome"])
+        self.assertFalse(data["chrome_blocked"])
+        with mock.patch.object(server.browser_upstream, "chrome_blocked", return_value=True):
+            self.assertTrue(server._browser_view()["chrome_blocked"])
         self.assertEqual(request("GET", "/api/browser/settings?ws=gone")[0], 400)
 
     def _wait_install(self):
@@ -659,6 +663,9 @@ class Screens(unittest.TestCase):
             self.assertIn(text, off)
         self.assertIn("not open with remote debugging on", off)
         self.assertIn('class="eng-state on"', on)
+        blocked = _run(["chromeCheckHtml"], "chromeCheckHtml(false, false, true)")
+        self.assertIn("Full Disk Access", blocked)
+        self.assertNotIn("not open with remote debugging on", blocked)
 
     def test_site_listed_check_before_add(self):
         self.assertEqual(_run(["browserSiteListed"],
