@@ -218,6 +218,14 @@ class Scripts(unittest.TestCase):
         self.assertLess(b.index("source_hash >"), b.index('sh scripts/sign-app.sh "$APP"'))  # the signature covers it
         self.assertIn("LeoBot.app/Contents/Resources/source-hash", read(ROOT / ".gitignore"))
 
+    def test_no_built_file_is_tracked(self):
+        r = subprocess.run(["git", "ls-files", "LeoBot.app"], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout:
+            self.skipTest("not a git checkout")
+        for f in r.stdout.splitlines():
+            self.assertRegex(f, r"\ALeoBot\.app/Contents/(Info\.plist|Resources/[^/]+)\Z")
+            self.assertNotIn(f, ("LeoBot.app/Contents/Resources/source-hash", "LeoBot.app/Contents/Resources/leobot-home"))
+
     def test_build_records_absolute_home(self):
         b = read(ROOT / "scripts" / "build-app.sh")
         self.assertIn('HOME_REC="$(absolute "$LEOBOT_HOME")"', b)
