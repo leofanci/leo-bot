@@ -42,8 +42,15 @@ class Composer(unittest.TestCase):
         js = APP_JS.read_text(encoding="utf-8")
         body = js[js.index("async function send(override, extra){"):]
         assert body.index("stopDictation(true);") < body.index('input.value = ""')
-        assert "if (drop) rec.onresult = null;" in js
+        assert "if (drop) r.onresult = null;" in js
         assert 'r.lang = navigator.language || "en-US";' in js
+        # Typing or opening another thread ends dictation without writing over the box.
+        assert 'input.addEventListener("keydown", e => { if (lastRec && !e.isComposing) stopDictation(true); });' in js
+        # An error ends dictation without an "end" event in WebKit: the button resets there too.
+        err = js[js.index("r.onerror = e => {"):]
+        assert err.index("micOff(r);") < err.index("};")
+        show = js[js.index("function showChat(msgs){"):]
+        assert show.index("stopDictation(true);") < show.index("stream.innerHTML")
 
     def test_mac_app_grants_only_the_microphone_to_its_own_page(self):
         swift = (RES / "Resources" / "webview.swift").read_text(encoding="utf-8")
