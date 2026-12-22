@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.backgroundColor = .clear
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.style = .clear  // the most see-through Liquid Glass; .regular reads milky white
+            glass.style = .regular  // blurs what is behind; .clear left other windows sharp under the text
             glass.cornerRadius = 0
             glass.contentView = webView
             window.contentView = glass
