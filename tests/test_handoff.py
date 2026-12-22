@@ -161,7 +161,12 @@ class HandoffTurn(unittest.TestCase):
         self.assertEqual(len(self.runs), 1)
         self.assertEqual({m.get("bot") for m in rec["messages"] if m.get("role") != "user"}, {"cos"})
         self.assertEqual(rec["messages"][-1]["content"], "That's research's area.")
-        self.assertIn("private chat", out)
+        # The user gets the ask instead: a button that asks that teammate in their own chat.
+        self.assertEqual(rec["messages"][-1]["suggest"], {"bot": "research", "task": "size the market"})
+        self.assertIn('"suggest"', out)
+        # The bot knows its teammates and that only it answers in this chat.
+        self.assertIn("@research", self.runs[0]["text"])
+        self.assertIn("private chat", self.runs[0]["text"])
         # A teammate tagged in a DM does not answer there either.
         self.runs.clear()
         _, rec = self.ask("@research what do you think?", ["Mine.", "Research here."], room="acme/dm-cos")

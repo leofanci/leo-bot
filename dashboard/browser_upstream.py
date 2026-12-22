@@ -106,8 +106,9 @@ CHROME_DIRS = {
     "linux": (".config/google-chrome", ".config/chromium"),
 }
 
-CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Open Chrome and "
-              "turn on remote debugging (Settings, General, Browser shows how), then ask again.")
+CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Tell the owner: "
+              "open Chrome, go to chrome://inspect/#remote-debugging, turn remote debugging on, then ask again "
+              "(Settings, General, Browser shows the same steps).")
 NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, General, Browser, then stop."
 NO_KEY = ("The browser's saved-login key could not be read, so the browser did not start. Ask the owner to "
           "check the run folder in the data folder.")
@@ -544,7 +545,7 @@ class BrowserUpstream(browser_relay.Upstream):
             self._cdp = None
         return cdp
 
-    def _cached_tools(self):
+    def _cached_tools(self, probe=False):
         binary = self._binary or browser_engine.resolve()
         if not binary:
             return None
@@ -557,7 +558,46 @@ class BrowserUpstream(browser_relay.Upstream):
             if isinstance(saved, dict) and saved.get("binary") == str(binary) and isinstance(saved.get("tools"), list):
                 tools = [t for t in saved["tools"] if isinstance(t, dict) and isinstance(t.get("name"), str)]
                 listed = {"tools": tools} if tools else None  # nothing valid: as if no file
+        if listed is None and probe:
+            listed = self._probe_tools(binary)
         return copy.deepcopy(listed) if listed else None
+
+    def _probe_tools(self, binary):
+        """The engine's tools/list from a run that attaches to nothing: no browser, session or
+        Chrome settings reach it, and listing opens no browser. A browser that never started
+        (Chrome off from the first call) still gets its tools listed, so a bot's call answers
+        why instead of the bot seeing no browser at all."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_BROWSER_")}
+        try:
+            cwd = str(engine_dirs(self.root)[1])
+            proc = subprocess.Popen(browser_engine.mcp_argv(binary), stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd)
+        except OSError:
+            return None
+        child = _Child(proc)
+        try:
+            child.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
+                                         "clientInfo": {"name": "leobot", "version": "1"}}, CALL_SECONDS)
+            child.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            reply = child.request("tools/list", {}, CALL_SECONDS)
+        except (_Failed, OSError, ValueError):
+            return None
+        finally:
+            child.kill()
+            child.stop()
+        result = reply.get("result") if isinstance(reply, dict) else None
+        tools = [t for t in (result.get("tools") or []) if isinstance(t, dict) and isinstance(t.get("name"), str)] \
+            if isinstance(result, dict) else []
+        if not tools:
+            return None
+        _TOOLS[str(binary)] = {"tools": tools}
+        try:
+            bots._atomic_write(Path(self.root) / "run" / TOOLS_NAME,
+                               json.dumps({"binary": str(binary), "tools": tools}) + "\n")
+        except OSError:
+            pass
+        browser_relay.learn_schemas(self, tools)
+        return {"tools": tools}
 
     # -- the Upstream interface ---------------------------------------------------------------
 
@@ -589,7 +629,7 @@ class BrowserUpstream(browser_relay.Upstream):
                 try:
                     child = self._start(self._chrome() if self.mode == "my_chrome" else None)
                 except _Failed as e:
-                    listed = self._cached_tools() if method == "tools/list" else None
+                    listed = self._cached_tools(probe=True) if method == "tools/list" else None
                     if listed is not None:  # the tools are known: the call then says what is wrong
                         return {"jsonrpc": "2.0", "id": rid, "result": listed}, mcp_session_id
                     raise e
