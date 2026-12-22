@@ -39,14 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if ProcessInfo.processInfo.environment["LEOBOT_DEVTOOLS"] == "1" {
             cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
         }
-        // Tells the page it runs in this window, before first paint. The Glass palette then paints
-        // no backdrop, so the glass window below shows the desktop through it.
-        cfg.userContentController.addUserScript(WKUserScript(
-            source: "document.documentElement.dataset.shell = 'mac';",
-            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WKWebView(frame: .zero, configuration: cfg)
-        // Clear where the page paints nothing. Every palette but Glass paints the whole page.
-        webView.setValue(false, forKey: "drawsBackground")
         // Without a uiDelegate, WKWebView silently ignores <input type=file>
         // clicks — the chat's attach button looks dead. See runOpenPanel below.
         webView.uiDelegate = self
@@ -64,26 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden          // hide "Leo Bot" text from title bar
         window.isMovableByWindowBackground = true  // drag anywhere on the window
-        // Liquid Glass behind the page, untinted: the desktop shows through, blurred, wherever the
-        // page paints nothing (the Glass palette). Older macOS gets the classic frost.
-        webView.autoresizingMask = [.width, .height]
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular  // blurs what is behind; .clear left other windows sharp under the text
-            glass.cornerRadius = 0
-            glass.contentView = webView
-            window.contentView = glass
-        } else {
-            let glass = NSVisualEffectView()
-            glass.material = .fullScreenUI
-            glass.blendingMode = .behindWindow
-            glass.state = .active
-            glass.addSubview(webView)
-            webView.frame = glass.bounds
-            window.contentView = glass
-        }
+        window.contentView = webView
         window.setFrameAutosaveName("LeoBotWindow")
         window.center()
         window.makeKeyAndOrderFront(nil)
