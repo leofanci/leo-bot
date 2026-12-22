@@ -6924,6 +6924,13 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     highlight();
     return opened;
   }
+  // Opens a new thread in a teammate's private chat and sends it the task: its answer comes there.
+  async function askPeer(botId, task){
+    if (busy) return busyNote();
+    await selectRoom(`${_WS}/dm-${botId}`);
+    newThread();
+    send(task);
+  }
   // Jump to an approval's thread (any workspace); optionally answer it.
   async function openThread(a, answer){
     if (!a || busy) return busyNote();
@@ -7587,6 +7594,16 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       bar.innerHTML = `<span class="ap-sum">${m.job ? "This loop suggests a workflow" : "Suggested workflow"}: /${esc(m.workflow_offer.name)}</span>
         <button class="btn sm primary" data-wf-offer>Start /${esc(m.workflow_offer.name)}</button>`;
       bar.querySelector("[data-wf-offer]").onclick = () => startWorkflow(m.workflow_offer);
+      main.appendChild(bar);
+    }
+    // A private chat's handoff: only its bot answers here, so the user asks the teammate in theirs.
+    const peer = m.suggest?.bot && botById(m.suggest.bot);
+    if (peer) {
+      const bar = document.createElement("div");
+      bar.className = "approval-bar";
+      bar.innerHTML = `<span class="ap-sum">Suggests asking @${esc(peer.handle)}: ${esc(m.suggest.task)}</span>
+        <button class="btn sm primary" data-ask-peer>Ask @${esc(peer.handle)}</button>`;
+      bar.querySelector("[data-ask-peer]").onclick = () => askPeer(peer.id, m.suggest.task);
       main.appendChild(bar);
     }
     if (m.plan?.title) main.appendChild(planCard(div, m));
@@ -8255,6 +8272,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
             }
             if (obj.bot) { botLabel(bubble.closest(".msg"), obj.bot, obj.bot.handoff_from, null); turnMeta.bot = obj.bot.id; }
             if (obj.msg_start) { startReply(obj.msg_start); pendingBreak = false; }
+            if (obj.suggest) replyAt(obj.msg).meta.suggest = obj.suggest;
             if (obj.deliverables) { const r = replyAt(obj.msg); r.meta.deliverables = obj.deliverables; r.bubble.closest(".msg").hidden = false; }
             if (obj.usage) {
               turnMeta.tokens = obj.usage.tokens; turnMeta.cost = obj.usage.cost;

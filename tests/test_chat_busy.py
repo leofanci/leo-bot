@@ -25,5 +25,15 @@ class TestBusyNewThread(unittest.TestCase):
         self.assertIn(".chat-busy:is(#rail-compose,#chat-new)", css)
 
 
+class TestAskTeammateButton(unittest.TestCase):
+    def test_a_dm_handoff_becomes_a_button_that_asks_the_teammate(self):
+        js = (DASH / "app.js").read_text(encoding="utf-8")
+        body = js[js.index("function decorateReply(div, m)"):]
+        body = body[:body.index("\n  function ", 10)]
+        self.assertIn("m.suggest", body)
+        self.assertIn("Ask @", body)
+        self.assertIn("if (obj.suggest)", js)
+
+
 if __name__ == "__main__":
     unittest.main()

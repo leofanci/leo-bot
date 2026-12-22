@@ -376,15 +376,22 @@ class Children(Base):
         self.assertEqual(reply["id"], 3)
         self.assertTrue(reply["result"]["isError"])
         self.assertEqual(text(reply), bu.CHROME_OFF)
-        self.assertIn("error", listed)
-        self.assertEqual(self.log(), [])
+        # The tools are still listed (learned from the engine alone, no browser attached), so a
+        # bot's first call gets the line above and can tell the owner how to turn Chrome on.
+        self.assertTrue(listed["result"]["tools"])
+        starts = self.log("start")
+        self.assertEqual(len(starts), 1)
+        self.assertFalse([k for k in starts[0]["env"] if k.startswith("AGENT_BROWSER_")])
+        listed, _ = up.forward({"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, None)
+        self.assertTrue(listed["result"]["tools"])
+        self.assertEqual(len(self.log("start")), 1)  # learned once, then kept
         self.assertIsNone(up.current_url())
         # once the engine's tools are known, Chrome off still lists them; the call says how
         self.pool.get("acme", "b2", "bot", self.root).forward(call(1, P + "click", selector="@e1"), None)
         listed, _ = up.forward({"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, None)
         self.assertEqual(listed["id"], 5)
         self.assertIn(P + "open", [t["name"] for t in listed["result"]["tools"]])
-        self.assertEqual(len(self.log("start")), 1)
+        self.assertEqual(len(self.log("start")), 2)  # the listing run, then b2's own browser
 
     def test_child_crash_reported_once(self):
         up = self.pool.get("acme", "b1", "bot", self.root)

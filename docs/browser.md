@@ -277,7 +277,7 @@ The bot uses its own pinned tab in the owner's everyday Chrome, with the owner's
 1. In Chrome, open `chrome://inspect/#remote-debugging` and turn on remote debugging. (Chrome 136 and later ignore `--remote-debugging-port` on the default profile. A Chrome started with that flag and a separate `--user-data-dir` is found only when that dir is one of the standard ones under the home folder.)
 2. Settings, General, Browser shows "Chrome: found" when Leo Bot can reach it.
 3. Set the bot to My Chrome on its page in the project. Each bot keeps to its own tab. Tab tools and `newTab` clicks are refused, so other tabs stay private.
-4. When Chrome is closed or debugging is off, every call answers: "Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Open Chrome and turn on remote debugging (Settings, General, Browser shows how), then ask again."
+4. When Chrome is closed or debugging is off, every call answers: "Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Tell the owner: open Chrome, go to chrome://inspect/#remote-debugging, turn remote debugging on, then ask again (Settings, General, Browser shows the same steps)." The tools stay listed even when Chrome was never reachable: the engine's tool list is then learned from a run that attaches to nothing, so the bot's first call gets this line instead of the bot seeing no browser.
 
 Remote debugging gives any local program full control of that Chrome. Turn it on only on a machine you trust.
 

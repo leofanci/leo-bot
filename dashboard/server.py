@@ -1066,7 +1066,7 @@ def _skill_menu(team, bot_id):
 
 def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fresh=False,
                members=None, readonly=False, shared=False, query="", code_index=False, apps_on=False,
-               handed_by_bot=False):
+               handed_by_bot=False, dm=False):
     """Persona for the speaking bot. Full card (job, team, memory) when the
     session is fresh or the speaker changed; a one-line marker otherwise.
     `query`: the message that opened the card, to pick the memory it carries. `code_index`:
@@ -1124,7 +1124,12 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
             lines.append(f"Also covering for (switched off): {names}.")
         peers = [o for o in team.ordered() if o.active and o.id != bot_id
                  and (members is None or o.id in members)]
-        if peers:
+        if peers and dm:
+            lines.append("This is the user's private chat with you: only you answer here. When a teammate "
+                         "below is better placed, say so and end with `HANDOFF @handle: <task>`; the user "
+                         "gets a button that asks them in their own chat.\nTeammates:\n"
+                         + "\n".join(team.roster_line(o.id) for o in peers))
+        elif peers:
             lines.append("In this channel (teammates; hand off when one of them is better placed):\n"
                          + "\n".join(team.roster_line(o.id) + (f" · apps: {a}" if (a := apps_of(o.id)) else "")
                                      for o in peers))
@@ -4769,8 +4774,6 @@ class Handler(BaseHTTPRequestHandler):
         # A DM is the user and its one bot: no teammate is offered, handed the work, or asked there.
         # A scheduled job's own thread may still pass work on (its mode and caps hold the hop).
         dm_room = bool(room and room.get("kind") == "dm" and not job)
-        if dm_room:
-            members = [room.get("lead")]
         route = _route_bot(
             team, user_msg, sess,
             default_bot=(room or {}).get("lead") or bots.ROOT_BOT,
@@ -5055,7 +5058,8 @@ class Handler(BaseHTTPRequestHandler):
             bot=_bot_block(team, bot_id, sess, project_slug if project_record else None,
                            handoff_from, fresh=sess.is_fresh(), shared=shared, query=user_msg, readonly=wf_advice,
                            code_index=bool(graph_folder), apps_on=bool(mount),
-                           members=(room["members"] if room and room["kind"] == "topic" else None)),
+                           members=(room["members"] if room and room["kind"] == "topic" else None),
+                           dm=dm_room),
             only_project=(project_slug or None),
         )
         if held_ran:  # the owner's Approve already ran them: the bot must not ask or do them again
@@ -5461,9 +5465,7 @@ class Handler(BaseHTTPRequestHandler):
             if named_handoff and not handoff:
                 # The line is stripped from the reply: without this the user reads "passing it on" and
                 # nothing follows (teammate off, or not in this room).
-                notice("This is a private chat with one bot, so nothing was passed on. Tag that teammate in a channel."
-                       if dm_room else
-                       "Could not pass this on: that teammate is not available here. Tag them yourself.")
+                notice("Could not pass this on: that teammate is not available here. Tag them yourself.")
             answers = []
             # A lookup turn gets its own planner: the same bot may take several questions and the
             # lead may be its own helper, so _plan_teammates' dedup and lead exclusion do not apply.
@@ -5614,6 +5616,12 @@ class Handler(BaseHTTPRequestHandler):
                     return None
                 return nxt
 
+            # A DM's handoff is asked of the user instead: a button on the reply asks that teammate
+            # in its own chat, so no other bot ever speaks here.
+            if dm_room and handoff:
+                msgs[-1]["suggest"] = {"bot": handoff[0], "task": handoff[1]}
+                emit({"suggest": msgs[-1]["suggest"], "msg": len(msgs) - 1})
+                handoff = None
             # A chain: each target may pass the work on again, within the owner's limits (Settings,
             # General; none by default), the daily caps, Stop, and a pause when two bots ping-pong.
             max_hops, max_cost = chain.limits(ws, ROOT)
