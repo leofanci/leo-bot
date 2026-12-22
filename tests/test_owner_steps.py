@@ -34,6 +34,18 @@ class Steps(unittest.TestCase):
         self.assertIn('"Let a bot use this"', owner_steps.connect_app())
         self.assertIn("<h3>Browser</h3>", APP_JS)
 
+    def test_log_in_says_where_the_login_is_made(self):
+        here, chrome, server = (owner_steps.log_in(), owner_steps.log_in("my_chrome"),
+                                owner_steps.log_in("bot", server=True))
+        self.assertIn(f"({owner_steps.BROWSER_SETTINGS})", here)
+        for words in ('"Logins"', '"Log in"', '"Done"'):
+            self.assertIn(words, here)
+        self.assertNotIn('"Log in"', chrome)  # the bot has no login of its own there
+        self.assertIn("your Chrome", chrome)
+        self.assertIn('"Send to server"', server)
+        for text in ("<h3>Logins</h3>", ">Log in</button>", ">Done</button>", ">Send to server</button>"):
+            self.assertIn(text, APP_JS)
+
 
 class ChatLinks(unittest.TestCase):
     def test_a_settings_link_opens(self):

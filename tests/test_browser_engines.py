@@ -480,6 +480,15 @@ class Turn(Root):
         self.assertNotIn("only reports", server._browser_note({"level": "read", "mode": "bot"}))
         self.assertIn("click a link by its @ref", server._browser_note({"level": "read", "mode": "bot"}))
 
+    def test_note_says_how_to_read_text_and_who_logs_in(self):
+        for mode in ("bot", "my_chrome"):
+            note = server._browser_note({"level": "read", "mode": mode})
+            self.assertIn("agent_browser_read without a url", note)
+            self.assertIn("never ask for a password", note)
+            self.assertIn(server.owner_steps.log_in(mode), note)
+        with mock.patch.object(server, "DEPLOYMENT", "server"):
+            self.assertIn("Send to server", server._browser_note({"level": "read", "mode": "bot"}))
+
 
 if __name__ == "__main__":
     unittest.main()
