@@ -489,6 +489,12 @@ class TestNoUsageData(unittest.TestCase):
                         hits.append(f"{label}: machine-specific home path")
         self.assertEqual(hits, [], "Personal identifiers are reachable from Git:\n" + "\n".join(hits))
 
+    def test_build_plans_are_not_tracked(self):
+        # Current tree only: older history still holds them.
+        hits = [path for path, _oid in staged_entries()
+                if path.lower().startswith("docs/superpowers/")]
+        self.assertEqual(hits, [], "Build plans and specs are tracked:\n" + "\n".join(hits))
+
     def test_design_docs_carry_no_personal_reasoning(self):
         hits = []
         for records in (working_tree_records(), staged_records()):

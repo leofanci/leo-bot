@@ -19,7 +19,7 @@ baseline in its lever and in nothing else:
 - rail: one turn, the single arm's own message, answered with the shipped answer section
   (`ai_rules.ANSWER`) in the system prompt. This one does measure product behavior: it is the
   criteria arm's wording where it ships, so the harness pins the section off for every other arm and
-  this arm alone turns it on. See docs/superpowers/specs/2026-12-11-answer-rail-design.md.
+  this arm alone turns it on.
 
 The criteria and rail arms are the ones that do not start from the single arm's draft: each is a
 first message of its own, so each runs on its own.
@@ -27,8 +27,6 @@ first message of its own, so each runs on its own.
 An arm whose lever did not fire (the picker took the first draft, the check passed, no revision came
 back) hands back the baseline's own text. `compare.judge_pair` records that as a tie and spends no
 judge call.
-
-See docs/superpowers/specs/2026-12-05-accuracy-arms-design.md.
 """
 import contextlib
 import os
