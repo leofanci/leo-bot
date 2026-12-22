@@ -3367,9 +3367,10 @@ function chromeCheckHtml(on, server, blocked, helper){
     <button class="btn sm" data-chrome-check>Check again</button></div>`;
   }
   if (!on && blocked && helper) return `<div class="post brw-chrome"><div class="t"><span class="eng-state">macOS does not let Leo Bot look for your browser yet</span>
-    <small>1. Press Show me. System Settings opens on Full Disk Access, and Finder shows an app named Leo Bot Browser Access.</small>
-    <small>2. Drag that app into the list and turn it on. Then press Check again.</small>
-    <small>Only that small app gets the access, not Python and not your bots. It reads the address of your open Chrome or Brave, and nothing else.</small></div>
+    <small>1. Press Show me. System Settings opens on Files &amp; Folders.</small>
+    <small>2. Find Leo Bot Browser Access in the list and turn on the switch under it. Then press Check again.</small>
+    <small>Only that small app gets the access, not Python and not your bots. It reads the address of your open Chrome or Brave, and nothing else.</small>
+    <small>Not in the list, or still blocked? <button class="link-btn" type="button" data-chrome-steps="full">Use Full Disk Access</button> System Settings opens there and Finder shows the app. Drag it into the list and turn it on.</small></div>
     <button class="btn sm primary" data-chrome-steps>Show me</button><button class="btn sm" data-chrome-check>Check again</button></div>`;
   if (!on && blocked) return `<div class="post brw-chrome"><div class="t"><span class="eng-state">macOS does not let Leo Bot look for your Chrome</span>
     <small>Turning remote debugging on is not enough here. Open System Settings, Privacy &amp; Security, Full Disk Access, allow Python (it runs Leo Bot), then restart Leo Bot.</small>
@@ -3931,8 +3932,8 @@ async function renderBrowserSettings(){
       saveSite(site, { mode: null, daily: null, add: true });
     };
     box.querySelector("[data-chrome-check]").onclick = () => draw();
-    box.querySelector("[data-chrome-steps]")?.addEventListener("click", async () => {
-      try { await jpost("/api/browser/chrome/steps", {}); } catch (err) { toast("✗ " + err.message); }
+    box.querySelectorAll("[data-chrome-steps]").forEach(b => b.onclick = async () => {
+      try { await jpost("/api/browser/chrome/steps", { full: b.dataset.chromeSteps === "full" }); } catch (err) { toast("✗ " + err.message); }
     });
     const wsSel = box.querySelector("[data-login-ws]");
     if (wsSel) wsSel.onchange = () => { loginWs = wsSel.value; draw(); };

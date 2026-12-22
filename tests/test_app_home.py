@@ -215,7 +215,7 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("-nt", s)
         b = read(ROOT / "scripts" / "build-app.sh")
         self.assertIn('source_hash > "$APP/Contents/Resources/source-hash"', b)
-        self.assertLess(b.index("source_hash >"), b.index('sh scripts/sign-app.sh "$HELPER"'))  # the signature covers it
+        self.assertLess(b.index("source_hash >"), b.index('sh scripts/sign-app.sh "$APP"'))  # the signature covers it
         self.assertIn("LeoBot.app/Contents/Resources/source-hash", read(ROOT / ".gitignore"))
 
     def test_build_records_absolute_home(self):
@@ -269,12 +269,26 @@ class EnsureAppRun(unittest.TestCase):
         swift.write_text(swift.read_text() + "\n// changed\n")
         self.assertEqual(self.ensure(), 2)
         self.assertEqual(self.ensure(), 2)
-        helper = self.repo / "LeoBot.app" / "Contents" / "Helpers" / "Leo Bot Browser Access.app" / "Contents"
-        self.assertTrue((helper / "MacOS" / "BrowserAccess").is_file())
-        self.assertTrue((helper / "Info.plist").is_file())
         source = self.repo / "LeoBot.app" / "Contents" / "Resources" / "browser-access.swift"
         source.write_text(source.read_text() + "\n// changed\n")
         self.assertEqual(self.ensure(), 3)
+
+    def test_the_installed_app_gets_its_helper_next_to_it(self):
+        apps = self.home / "Applications"
+        old = apps / "LeoBot.app" / "Contents" / "Helpers" / "Leo Bot Browser Access.app"
+        old.mkdir(parents=True)  # where the first builds put it
+        (self.home / ".leobot").mkdir()
+        (self.home / ".leobot" / "app").symlink_to(self.repo)
+        self.assertEqual(self.ensure(), 2)  # the checkout's and the installed one
+        self.assertFalse(old.parent.exists())
+        self.assertFalse((self.repo / "LeoBot.app" / "Contents" / "Helpers").exists())
+        helper = apps / "Leo Bot Browser Access.app"
+        self.assertTrue((helper / "Contents" / "MacOS" / "BrowserAccess").is_file())
+        self.assertTrue((helper / "Contents" / "Info.plist").is_file())
+        self.assertEqual(self.ensure(), 2)
+        shutil.rmtree(helper)
+        self.assertEqual(self.ensure(), 3)
+        self.assertTrue(helper.is_dir())
 
 
 if __name__ == "__main__":
