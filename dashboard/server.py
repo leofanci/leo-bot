@@ -4766,6 +4766,11 @@ class Handler(BaseHTTPRequestHandler):
         shared = bool(person) or _shared_room(ws, room)
         sess.shared = shared
         members = list(room.get("members") or ()) if room and room.get("kind") == "topic" else None
+        # A DM is the user and its one bot: no teammate is offered, handed the work, or asked there.
+        # A scheduled job's own thread may still pass work on (its mode and caps hold the hop).
+        dm_room = bool(room and room.get("kind") == "dm" and not job)
+        if dm_room:
+            members = [room.get("lead")]
         route = _route_bot(
             team, user_msg, sess,
             default_bot=(room or {}).get("lead") or bots.ROOT_BOT,
@@ -5186,6 +5191,7 @@ class Handler(BaseHTTPRequestHandler):
                 events = (s_.ask_fresh(*fresh, model=model_) if fresh else
                           s_.ask(prompt_, with_web=web_, model=model_, web_domains=web_domains,
                                  **kw, **gate_kw, **canvas_kw))
+                after_tool = False
                 for kind, payload in events:
                     if live.get("stopped") or halt.halted(ROOT):
                         break
@@ -5195,10 +5201,16 @@ class Handler(BaseHTTPRequestHandler):
                             so_far = prices.estimate(model_, payload.get("usage"), unknown_ok=priced_any)
                         job_live(msg, so_far)
                     elif kind == "delta":
+                        # Text after a tool call is a new block the engine streams with no break.
+                        if (after_tool and parts and payload and not payload[:1].isspace()
+                                and not parts[-1][-1:].isspace()):
+                            payload = "\n\n" + payload
+                        after_tool = False
                         parts.append(payload)
                         msg["content"] = "".join(parts)
                         emit({"delta": payload})
                     elif kind == "tool":
+                        after_tool = True
                         emit({"tool": payload})
                     elif kind == "error":
                         emit({"error": payload})
@@ -5449,7 +5461,9 @@ class Handler(BaseHTTPRequestHandler):
             if named_handoff and not handoff:
                 # The line is stripped from the reply: without this the user reads "passing it on" and
                 # nothing follows (teammate off, or not in this room).
-                notice("Could not pass this on: that teammate is not available here. Tag them yourself.")
+                notice("This is a private chat with one bot, so nothing was passed on. Tag that teammate in a channel."
+                       if dm_room else
+                       "Could not pass this on: that teammate is not available here. Tag them yourself.")
             answers = []
             # A lookup turn gets its own planner: the same bot may take several questions and the
             # lead may be its own helper, so _plan_teammates' dedup and lead exclusion do not apply.
@@ -5457,6 +5471,8 @@ class Handler(BaseHTTPRequestHandler):
                        if helper_turn else
                        _plan_teammates(team, bot_id, handoff_from, user_msg, asks,
                                        limit=workflows.MAX_CONSULTS if wf_team else MAX_TEAMMATES))
+            if dm_room:  # a DM's replies all come from its bot: no co-tagged, consulted or helper teammate
+                planned = [p for p in planned if p[0] == bot_id]
             i = 0
             while i < len(planned):
                 b2, question, asked_by = planned[i]

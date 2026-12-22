@@ -104,7 +104,7 @@ class HandoffTurn(unittest.TestCase):
                 yield ("done", {"tokens": 100, "cost": 0.01})
         return S()
 
-    def ask(self, msg, replies, approval=None, **patches):
+    def ask(self, msg, replies, approval=None, room="acme/general", **patches):
         self.replies = list(replies)
         sink = io.BytesIO()
         h = server.Handler.__new__(server.Handler)
@@ -122,7 +122,7 @@ class HandoffTurn(unittest.TestCase):
             c.start()
         try:
             h._handle_ask({"messages": [{"role": "user", "content": msg}],
-                           "room_id": "acme/general", "chat_id": CHAT,
+                           "room_id": room, "chat_id": CHAT,
                            **({"approval": approval} if approval else {})})
         finally:
             for c in reversed(ctx):
@@ -152,6 +152,31 @@ class HandoffTurn(unittest.TestCase):
         out, _ = self.ask("and in Europe?", ["Half of that."])
         bot = next(e["bot"] for e in events(out) if "bot" in e)
         self.assertEqual(bot["id"], "research")
+
+    def test_a_private_chat_never_passes_to_another_bot(self):
+        # A DM is the user and one bot: a HANDOFF line goes, no teammate runs or replies there.
+        out, rec = self.ask("what is our market size?",
+                            ["That's research's area.\nHANDOFF @research: size the market", "About 2M buyers."],
+                            room="acme/dm-cos")
+        self.assertEqual(len(self.runs), 1)
+        self.assertEqual({m.get("bot") for m in rec["messages"] if m.get("role") != "user"}, {"cos"})
+        self.assertEqual(rec["messages"][-1]["content"], "That's research's area.")
+        self.assertIn("private chat", out)
+        # A teammate tagged in a DM does not answer there either.
+        self.runs.clear()
+        _, rec = self.ask("@research what do you think?", ["Mine.", "Research here."], room="acme/dm-cos")
+        self.assertEqual({m.get("bot") for m in rec["messages"] if m.get("role") != "user"}, {"cos"})
+
+    def test_text_after_a_tool_starts_a_new_paragraph(self):
+        # Engines stream text before and after a tool call as separate blocks with no break.
+        def ask(sess_self, text, **kw):
+            yield ("delta", "I'll check the code.")
+            yield ("tool", "Read")
+            yield ("delta", "Found it.")
+            yield ("done", {"tokens": 10, "cost": 0.0})
+        with mock.patch.object(type(self.sess), "ask", ask):
+            _, rec = self.ask("look", [])
+        self.assertEqual(rec["messages"][-1]["content"], "I'll check the code.\n\nFound it.")
 
     def test_failed_handoff_run_keeps_its_reason_in_the_thread(self):
         test = self
