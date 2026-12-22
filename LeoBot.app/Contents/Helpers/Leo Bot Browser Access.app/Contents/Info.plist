@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>BrowserAccess</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.example.leobot.browser-access</string>
+  <key>CFBundleName</key>
+  <string>Leo Bot Browser Access</string>
+  <key>CFBundleDisplayName</key>
+  <string>Leo Bot Browser Access</string>
+  <key>CFBundleVersion</key>
+  <string>1.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>LSBackgroundOnly</key>
+  <true/>
+  <key>NSAppDataAccessNotify</key>
+  <true/>
+  <key>NSSystemPolicyAppDataDetailedUsageDescription</key>
+  <string>Leo Bot reads the address of your open browser, so a bot set to My Chrome can use its own tab there.</string>
+</dict>
+</plist>

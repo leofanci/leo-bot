@@ -630,10 +630,14 @@ class UninstallTests(CliBase):
         (app / ".git").mkdir()
         self.write("projects/demo/x.md")
         bindir = self.tmp / "fakehome"
+        apps = bindir / "Applications"
+        for name in ("LeoBot.app", "Leo Bot Browser Access.app", "Other.app"):
+            (apps / name).mkdir(parents=True)
         with mock.patch.object(leobot.Path, "home", return_value=bindir), \
                 mock.patch.object(leobot, "_stop_if_running"):
             code, _, _ = run("uninstall", "--yes")
         self.assertEqual(code, 0)
+        self.assertEqual([p.name for p in apps.iterdir()], ["Other.app"])
         self.assertFalse((paths.HOME / "app").exists())
         self.assertTrue((paths.DATA / "projects/demo/x.md").exists())
 
@@ -674,6 +678,7 @@ class UninstallTests(CliBase):
 
     def test_uninstall_data_flag_removes_home(self):
         self.write("projects/demo/x.md")
+        (paths.HOME / "signing").mkdir()  # scripts/sign-app.sh makes it
         with mock.patch.object(leobot.Path, "home", return_value=self.tmp / "fakehome"), \
                 mock.patch.object(leobot, "_stop_if_running"):
             code, _, _ = run("uninstall", "--data", "--yes")

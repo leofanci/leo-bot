@@ -232,11 +232,14 @@ class Settings(Base):
             with mock.patch.object(server, "DEPLOYMENT", "server"):
                 self.assertEqual(request("POST", path, {})[0], 403)
             show.assert_not_called()
-            self.assertEqual(request("POST", path, {})[0], 200)
+            for body, full in (({}, False), ({"full": True}, True), ({"full": "yes"}, False)):
+                self.assertEqual(request("POST", path, body)[0], 200)
+                show.assert_called_with(full)
             show.return_value = False
-            code, data = request("POST", path, {})
-        self.assertEqual(code, 409)
-        self.assertIn("Full Disk Access", data["error"])
+            for body, page in (({}, "Files & Folders"), ({"full": True}, "Full Disk Access")):
+                code, data = request("POST", path, body)
+                self.assertEqual(code, 409)
+                self.assertIn(page, data["error"])
 
     def _wait_install(self):
         deadline = time.monotonic() + 5
@@ -689,7 +692,9 @@ class Screens(unittest.TestCase):
         self.assertNotIn("not open with remote debugging on", blocked)
         helped = _run(["chromeCheckHtml"], "chromeCheckHtml(false, false, true, true)")
         self.assertIn("Leo Bot Browser Access", helped)
-        self.assertIn("data-chrome-steps", helped)
+        self.assertIn("Files &amp; Folders", helped)
+        self.assertIn("data-chrome-steps>Show me", helped)
+        self.assertIn('data-chrome-steps="full"', helped)
         self.assertNotIn("allow Python", helped)
 
     def test_site_listed_check_before_add(self):

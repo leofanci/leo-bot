@@ -20,12 +20,14 @@ if stale LeoBot.app; then
 fi
 
 # Installed copy: when this checkout is the installed code ($LEOBOT_HOME/app, default
-# ~/.leobot/app) and ~/Applications/LeoBot.app exists, rebuild it too when it is stale.
+# ~/.leobot/app) and ~/Applications/LeoBot.app exists, rebuild it too when it is stale or its
+# helper app is gone.
 HOME_DIR="${LEOBOT_HOME:-$HOME/.leobot}"
 HERE="$(pwd -P)"
 INSTALLED="$(cd "$HOME_DIR/app" 2>/dev/null && pwd -P)"
 if [ -d "$HOME/Applications/LeoBot.app" ] && [ -n "$INSTALLED" ] && [ "$HERE" = "$INSTALLED" ] \
-        && stale "$HOME/Applications/LeoBot.app"; then
+        && { stale "$HOME/Applications/LeoBot.app" \
+            || [ ! -x "$HOME/Applications/Leo Bot Browser Access.app/Contents/MacOS/BrowserAccess" ]; }; then
     echo "Rebuilding $HOME/Applications/LeoBot.app..."
     sh scripts/build-app.sh --out "$HOME/Applications" \
         || echo "Installed LeoBot.app rebuild failed; run scripts/build-app.sh --out \"\$HOME/Applications\" to see why." >&2

@@ -786,7 +786,7 @@ def _rm(p: Path) -> None:
         shutil.rmtree(p)
 
 
-_HOME_ENTRIES = {"app", "data", "run", "logs", "backups", "leobot.json", ".DS_Store"}
+_HOME_ENTRIES = {"app", "data", "run", "logs", "backups", "evals", "signing", "leobot.json", ".DS_Store"}
 
 
 def _home_problem():
@@ -856,7 +856,8 @@ def cmd_uninstall(args) -> int:
             _rm(app)
         else:
             print(f"Left {app} alone: it does not look like a Leo Bot checkout.", file=sys.stderr)
-    _rm(Path.home() / "Applications" / "LeoBot.app")
+    for name in ("LeoBot.app", "Leo Bot Browser Access.app"):
+        _rm(Path.home() / "Applications" / name)
     if args.data:
         _rm(paths.HOME)
     print("Leo Bot uninstalled." + (f" Removed {home}." if args.data else f" Your data is still in {paths.DATA}."))

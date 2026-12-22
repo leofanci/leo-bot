@@ -89,7 +89,6 @@ dashboard/.auth-token
 
 # Built locally by scripts/build-app.sh (never commit binaries)
 LeoBot.app/Contents/MacOS/
-LeoBot.app/Contents/Helpers/
 LeoBot.app/Contents/Resources/source-hash
 LeoBot.app/Contents/_CodeSignature/
 

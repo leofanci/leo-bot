@@ -169,14 +169,21 @@ class Helper(Base):
             with mock.patch.object(ba.sys, "platform", "linux"):
                 self.assertIsNone(ba.helper(self.home))
 
-    def test_steps_open_the_settings_page_and_the_app(self):
+    def test_steps_open_the_settings_page(self):
         run = mock.Mock(return_value=mock.Mock(returncode=0))
         with mock.patch.object(ba, "helper", return_value=Path("/helper.app")):
-            self.assertTrue(ba.show_steps(run))
-            self.assertEqual([c.args[0][1:] for c in run.call_args_list], [[ba.PRIVACY_PANE], ["-R", "/helper.app"]])
-            self.assertFalse(ba.show_steps(mock.Mock(side_effect=OSError)))
+            self.assertTrue(ba.show_steps(run=run))
+            self.assertEqual([c.args[0][1:] for c in run.call_args_list], [[ba.FILES_PANE]])
+            run.reset_mock()
+            self.assertTrue(ba.show_steps(full=True, run=run))
+            self.assertEqual([c.args[0][1:] for c in run.call_args_list], [["-R", "/helper.app"], [ba.FULL_PANE]])
+            self.assertFalse(ba.show_steps(run=mock.Mock(side_effect=OSError)))
         with mock.patch.object(ba, "helper", return_value=None):
-            self.assertFalse(ba.show_steps(run))
+            self.assertFalse(ba.show_steps(run=run))
+
+    def test_the_helper_is_no_part_of_another_app(self):
+        # macOS counts an app inside LeoBot.app as LeoBot: the permission would be the window's.
+        self.assertEqual([p for p in ba.APP.parts if p.endswith(".app")], [ba.APP.name])
 
     def test_reads_the_same_folders_as_the_server(self):
         src = (RES / "browser-access.swift").read_text(encoding="utf-8")

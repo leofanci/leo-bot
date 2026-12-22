@@ -2,8 +2,9 @@
 
 macOS guards the folders of Chrome and Brave and gives access per app. Allowing Python would let
 every script of that Python (and what the bots run) read them, so a small app of its own, "Leo Bot
-Browser Access" inside LeoBot.app (LeoBot.app/Contents/Resources/browser-access.swift), reads that
-one file and hands it over. It is started through `open`, so macOS sees the app and not Python.
+Browser Access" (LeoBot.app/Contents/Resources/browser-access.swift), reads that one file and hands
+it over. It is started through `open`, so macOS sees the app and not Python, and it sits next to
+LeoBot.app: inside it, macOS would count it as LeoBot and the permission would be the window's.
 
 The address stays in memory. Each side proves it holds this home's login token: the helper answers
 nobody else, and nothing else can answer in its place. The file's own stamp (its folder is guarded,
@@ -23,12 +24,13 @@ from pathlib import Path
 
 from core import paths
 
-APP = Path("Applications/LeoBot.app/Contents/Helpers/Leo Bot Browser Access.app")
+APP = Path("Applications/Leo Bot Browser Access.app")
 SUPPORT = Path("Library/Application Support")
 ASK_SECONDS = 8  # from starting the helper to its answer
 REFUSED_SECONDS = 3  # a refusal is asked again only after this
 MAX_REPLY = 4096
-PRIVACY_PANE = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"
+FILES_PANE = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"
+FULL_PANE = "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles"
 _TEXT = re.compile(r"[0-9]{1,5}\n/devtools/browser/[A-Za-z0-9-]+")
 
 _LOCK = threading.Lock()
@@ -136,13 +138,16 @@ def read(path, home=None):
         return text
 
 
-def show_steps(run=subprocess.run):
-    """Open Full Disk Access in System Settings, and the helper app in Finder to drag there. True
-    when both opened. The owner turns it on: nothing here can."""
+def show_steps(full=False, run=subprocess.run):
+    """Open System Settings where the owner can allow the helper; True when it opened. Nothing here
+    can turn it on. Files & Folders lists the helper once it was refused, so there is nothing to
+    drag. `full`: the way round when it is not listed, Full Disk Access with the app shown in
+    Finder to drag there (Finder first: Settings then ends up in front)."""
     app = helper()
     if app is None:
         return False
-    for args in (["/usr/bin/open", PRIVACY_PANE], ["/usr/bin/open", "-R", str(app)]):
+    steps = [["/usr/bin/open", "-R", str(app)], ["/usr/bin/open", FULL_PANE]] if full else [["/usr/bin/open", FILES_PANE]]
+    for args in steps:
         try:
             if run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=10).returncode != 0:
                 return False
