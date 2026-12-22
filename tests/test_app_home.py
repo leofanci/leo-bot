@@ -27,13 +27,19 @@ class WebviewSwift(unittest.TestCase):
         self.assertNotIn("dashboard/.auth-token", self.src)
         self.assertNotIn("dashboard/server.log", self.src)
 
-    def test_window_paints_only_the_page(self):
-        # Glass paints its own neutral backdrop: a see-through window took the colors of the
-        # windows behind it (a cream window turned the whole app yellow).
-        self.assertIn("window.contentView = webView", self.src)
-        self.assertNotIn("NSGlassEffectView", self.src)
-        self.assertNotIn("NSVisualEffectView", self.src)
-        self.assertNotIn("dataset.shell", self.src)
+    def test_window_is_clear_liquid_glass_behind_the_page(self):
+        # Glass shows the desktop through the window: Liquid Glass on macOS 26+, untinted.
+        self.assertIn("NSGlassEffectView()", self.src)
+        self.assertIn("if #available(macOS 26.0, *)", self.src)
+        self.assertNotIn("tintColor", self.src)
+        self.assertIn("glass.style = .clear", self.src)
+        self.assertIn("NSVisualEffectView()", self.src)
+        self.assertIn("window.isOpaque = false", self.src)
+        self.assertIn("window.backgroundColor = .clear", self.src)
+        self.assertIn('setValue(false, forKey: "drawsBackground")', self.src)
+        # The page learns it runs in the app before first paint, so Glass drops its backdrop.
+        self.assertIn("injectionTime: .atDocumentStart", self.src)
+        self.assertIn("document.documentElement.dataset.shell = 'mac'", self.src)
 
     def test_dev_clone_check(self):
         self.assertIn("dashboard/server.py", self.src)
