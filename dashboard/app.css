@@ -206,6 +206,8 @@ span.mark{display:grid;place-items:center;font:var(--ui-weight-title) 8px/1 var(
 .attach-btn{background:transparent;color:var(--ui-color-text-secondary)}
 .attach-btn:hover{background:var(--ui-color-hover);color:var(--ui-color-text)}
 .send{background:var(--ui-color-accent);color:var(--ui-color-on-accent)}
+.mic-btn[hidden]{display:none}
+.mic-btn.rec,.mic-btn.rec:hover{background:var(--ui-color-danger-soft);color:var(--ui-color-danger)}
 .send:hover{background:var(--ui-color-accent-hover)}
 .wf-bar{display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space-1-5) var(--ui-space-3);margin:0 0 var(--ui-space-1-5);padding:var(--ui-space-1-5) var(--ui-space-2-5);
   border:1px solid var(--ui-color-accent-line);border-radius:var(--ui-radius-card);background:var(--ui-color-accent-soft);font-size:var(--ui-type-control)}
