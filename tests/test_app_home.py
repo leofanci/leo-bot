@@ -28,9 +28,17 @@ class WebviewSwift(unittest.TestCase):
         self.assertNotIn("dashboard/server.log", self.src)
 
     def test_window_is_frosted_glass_behind_a_clear_page(self):
-        # The desktop blurs through wherever the page paints nothing (the Glass palette).
+        # The desktop blurs through wherever the page paints nothing (the Glass palette):
+        # Liquid Glass on macOS 26+, the older frost before that.
+        self.assertIn("NSGlassEffectView()", self.src)
+        self.assertIn("if #available(macOS 26.0, *)", self.src)
         self.assertIn("NSVisualEffectView()", self.src)
         self.assertIn("blendingMode = .behindWindow", self.src)
+        # A clear window, or the glass only sees the window's own grey fill.
+        self.assertIn("window.isOpaque = false", self.src)
+        self.assertIn("window.backgroundColor = .clear", self.src)
+        # A neutral tint, so a colored window behind does not tint the whole app.
+        self.assertIn("glass.tintColor = NSColor(name: nil)", self.src)
         self.assertIn('setValue(false, forKey: "drawsBackground")', self.src)
         # The page learns it runs in the app, before first paint, so Glass can drop its backdrop.
         self.assertIn("WKUserScript(", self.src)
