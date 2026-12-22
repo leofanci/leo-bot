@@ -338,3 +338,12 @@ Settled risks:
 - Headed login: `POST /api/browser/login` returned in about 4 seconds with a visible window and the daemon kept (no `--headless`, idle timeout 30 minutes). Closing the window left Chrome and the daemon running. Done closed both and saved the encrypted state. Bot calls during the login answered the logging-in line.
 - Codex resume: carries the browser MCP config (step 4).
 - `127.0.0.1` as a site: accepted by `set_site`. No code change was needed.
+
+## Live check (2026-12-22): saved login, approved send, My Chrome
+
+Claude Code engine, throwaway `LEOBOT_HOME`, a fixture site on 127.0.0.1 with a login page (cookie), a compose page that needs the login, and a server-side list of what was posted. No real site or account.
+
+- **Saved login.** Logged out, the bot was sent to the login page. After Log in, a login made in the window (driven through the engine) and Done, the browser was fully closed. A new chat opened the compose page logged in.
+- **Approved send.** At Asks before sending the bot queued one card and the site had received nothing, also right after Approve. The bot's next turn posted the exact text once, and the record moved to sent.
+- **My Chrome.** The same two checks passed in Google Chrome itself, started with a scratch `--user-data-dir` and `--remote-debugging-port=0` (Leo Bot's Chrome lookup pointed at that folder). Chrome's built-in remote debugging switch on the everyday profile is still untested.
+- **Fixed on the way.** A logged-out bot asked for the password or pointed at Apps. The browser note now gives the login steps (`core/owner_steps.log_in`) and says to read the page before telling what it shows, since a snapshot can leave out plain text.

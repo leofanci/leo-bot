@@ -5,6 +5,7 @@ makes a link of a #/settings/ address and of nothing else). The quoted names are
 screen: tests/test_owner_steps.py checks them against app.js.
 """
 _COPY = "Give the owner these steps, with the link exactly as written: "
+BROWSER_SETTINGS = "#/settings/browser"
 
 
 def bot_page(ws, bot):
@@ -33,3 +34,17 @@ def browser(ws, bot):
     """The bot's browser is off, or only reads."""
     return (_COPY + f'1. [Open my settings]({bot_page(ws, bot)}). 2. Under "Browser" set "It may" to '
             '"Only reads" or "Asks before sending", whichever the job needs. 3. Tell me "done" and I carry on.')
+
+
+def log_in(mode="bot", server=False):
+    """A site the bot browses shows it logged out. `server`: Leo Bot runs on a server, where no
+    login window can open."""
+    if mode == "my_chrome":
+        return 'Give the owner these steps: 1. Log in to the site in your Chrome. 2. Tell me "done" and I carry on.'
+    if server:
+        return ("Give the owner these steps: 1. On your computer's Leo Bot open Settings, Browser. 2. Under \"Logins\", "
+                'on my row, type the site\'s login page and press "Log in". 3. Log in in the window that opens, press '
+                '"Done", then "Send to server". 4. Tell me "done" and I carry on.')
+    return (_COPY + f'1. [Open Browser settings]({BROWSER_SETTINGS}). 2. Under "Logins" pick this project and, on my '
+            'row, type the site\'s login page and press "Log in". 3. Log in in the window that opens, then press "Done" '
+            'in settings. 4. Tell me "done" and I carry on.')
