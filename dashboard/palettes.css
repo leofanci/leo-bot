@@ -566,6 +566,9 @@
   -webkit-backdrop-filter: blur(22px) saturate(140%);
   backdrop-filter: blur(22px) saturate(140%);
 }
+/* The picked chip is filled with the text color: its label takes the color made for that fill,
+   since the see-through surface color would leave it grey on black (or faint on white in dark). */
+:root[data-palette="glass"] :is(.chip.on, .kchip.k-all.on) { color: var(--ui-color-on-accent); }
 :root[data-palette="glass"] :is(.popup-bg, .scrim) {
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
