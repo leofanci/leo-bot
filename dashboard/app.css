@@ -361,6 +361,17 @@ summary.pf-head::-webkit-details-marker{display:none}
 .seg span,.seg button{padding:var(--ui-space-1) var(--ui-space-2-5);border:0;border-radius:var(--ui-radius-small);background:transparent;color:var(--ui-color-text-muted);
   font:var(--ui-weight-medium) var(--ui-type-label)/1.2 var(--ui-font-sans);cursor:pointer}
 .seg span.on,.seg button.on{background:var(--ui-color-surface);color:var(--ui-color-text);box-shadow:var(--ui-shadow-sticky)}
+/* Glass palette: glass-lens.js lays a bent, lit copy of the picked option over one-choice groups.
+   The copy is decoration only; the real buttons underneath keep clicks, focus and screen readers. */
+.gl-host{position:relative}
+.gl-host>.gl-copy{position:absolute;left:0;top:0;z-index:1;margin:0;box-sizing:border-box;flex-wrap:inherit;
+  background:transparent;pointer-events:none;user-select:none;visibility:hidden;will-change:filter}
+.gl-host>.gl-copy.gl-ready{visibility:visible}
+/* Nothing may draw outside the copy: some engines size the filter's box by what its children draw. */
+.gl-host>.gl-copy.gl-copy *{box-shadow:none;outline:none}
+/* A keyboard focus ring stays above the copy. */
+.gl-host>button:focus-visible{position:relative;z-index:2}
+.gl-host:has(> .gl-copy.gl-ready) > .gl-under{background:transparent;border-color:transparent;box-shadow:none;color:transparent}
 /* status pill: dot + label, never color alone */
 .stp{display:inline-flex;align-items:center;gap:var(--ui-space-1-25);height:20px;padding:0 var(--ui-space-2);border-radius:var(--ui-radius-pill);
   font:var(--ui-weight-semibold) var(--ui-type-caption)/1 var(--ui-font-sans);white-space:nowrap;text-transform:capitalize}
