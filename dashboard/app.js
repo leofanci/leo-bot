@@ -6993,6 +6993,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   let paintedBlind = false;   // the open thread was drawn before the bot roster loaded
   function showChat(msgs){
     closeReactPicker();
+    stopDictation(true);   // another thread: the words heard so far stay, no more come in
     paintedBlind = !_BOTS.length;
     history.length = 0; stream.innerHTML = "";
     if (!msgs || !msgs.length) return showWelcome();
@@ -7307,11 +7308,23 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   // The words land in the message box; nothing is sent until you press Send.
   const micBtn = document.getElementById("mic-btn");
   const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null;
-  // drop: a send took the text, so late results must not write it back into the box.
-  function stopDictation(drop){ if (!rec) return; if (drop) rec.onresult = null; rec.stop(); }
+  let rec = null;       // the recognizer listening now
+  let lastRec = null;   // the latest one: it can still deliver words for a moment after stopping
+  // WebKit fires no "end" after an error, so the button is reset here, never only in onend.
+  function micOff(r){
+    if (rec !== r) return;
+    rec = null;
+    micBtn.classList.remove("rec"); micBtn.setAttribute("aria-pressed", "false");
+    micBtn.title = "Dictate (speak, then click again to stop)";
+  }
+  // drop: a send, a keypress or another thread took over, so late results must not write into the box.
+  function stopDictation(drop){
+    const r = lastRec; if (!r) return;
+    if (drop) r.onresult = null;
+    if (rec === r) { try { r.stop(); } catch {} micOff(r); }
+  }
   function startDictation(){
-    const r = rec = new Speech();
+    const r = rec = lastRec = new Speech();
     r.lang = navigator.language || "en-US";   // the language you speak, not the page's
     r.continuous = true; r.interimResults = true;
     const pos = input.selectionStart, before = input.value.slice(0, pos), after = input.value.slice(pos);
@@ -7330,16 +7343,12 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       input.dispatchEvent(new Event("input"));   // keep textarea autosize in sync
     };
     r.onerror = e => {
+      micOff(r);
       if (e.error === "not-allowed" || e.error === "service-not-allowed")
-        toast("✗ Microphone blocked: allow it for Leo Bot, then try again");
+        toast("✗ Microphone or speech recognition blocked: allow Leo Bot in System Settings, Privacy & Security");
       else if (e.error !== "no-speech" && e.error !== "aborted") toast("✗ Dictation stopped: " + e.error);
     };
-    r.onend = () => {
-      if (rec === r) rec = null;
-      micBtn.classList.remove("rec"); micBtn.setAttribute("aria-pressed", "false");
-      micBtn.title = "Dictate (speak, then click again to stop)";
-      input.focus();
-    };
+    r.onend = () => { const listening = rec === r; micOff(r); if (listening) input.focus(); };
     try { r.start(); } catch { rec = null; return; }
     micBtn.classList.add("rec"); micBtn.setAttribute("aria-pressed", "true");
     micBtn.title = "Stop dictation";
@@ -7347,6 +7356,8 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   if (Speech) {
     micBtn.hidden = false;
     micBtn.onclick = () => rec ? stopDictation() : startDictation();
+    // Typing takes over: late results would otherwise write over the keys you press.
+    input.addEventListener("keydown", e => { if (lastRec && !e.isComposing) stopDictation(true); });
   }
 
   function renderAttachments(){

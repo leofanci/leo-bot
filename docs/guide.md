@@ -65,7 +65,7 @@ Each project expands into six sections:
 **Message box**
 
 - **＋** opens a menu: attach a file, web search, or a skill (typing `/` opens the same menu). You can also paste or drag a file onto the box.
-- **Mic** dictates: click it, speak, click again to stop. The words land in the box and nothing is sent until you press Send. It shows only where the browser has speech recognition (the Mac app, Safari, Chrome). That browser's own speech service turns your voice into text: Apple's in the Mac app and Safari, Google's in Chrome. The first time, the Mac app asks for the microphone.
+- **Mic** dictates: click it, speak, click again to stop. The words land in the box and nothing is sent until you press Send. It shows only where the browser has speech recognition (the Mac app, Safari, Chrome). That browser's own speech service turns your voice into text: Apple's in the Mac app and Safari, Google's in Chrome. The first time, macOS asks to let Leo Bot use speech recognition and the microphone. If you said no, allow it in System Settings, Privacy & Security.
 
 ---
 
