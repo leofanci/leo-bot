@@ -1749,6 +1749,15 @@ def _start_browser_install():
             threading.Thread(target=_browser_install_run, name="browser-install", daemon=True).start()
 
 
+def _chrome_view():
+    """The My Chrome check. `chrome_blocked`: the system refuses to let Leo Bot look for Chrome."""
+    # On a server, My Chrome is the owner's own Chrome lent by their runner (browser_lent).
+    if DEPLOYMENT == "server":
+        return {"chrome": bool(runners.HUB.lenders("owner")), "chrome_blocked": False}
+    on = browser_upstream.find_chrome_debug_url() is not None
+    return {"chrome": on, "chrome_blocked": not on and browser_upstream.chrome_blocked()}
+
+
 def _browser_view(ws=None):
     """Settings, General, Browser and Team: the engine, the sites, the My Chrome check, open logins and,
     with `ws`, that workspace's bot levels and modes. Owner only (the caller checked)."""
@@ -1763,9 +1772,7 @@ def _browser_view(ws=None):
                       "proxy": browser.mask_proxy(proxies.get(host))}
                      for host, row in sorted(listed.items())],
            "default_gap": browser.DEFAULT_GAP, "max_gap": browser.MAX_GAP,
-           # On a server, My Chrome is the owner's own Chrome lent by their runner (browser_lent).
-           "chrome": (bool(runners.HUB.lenders("owner")) if DEPLOYMENT == "server"
-                      else browser_upstream.find_chrome_debug_url() is not None),
+           **_chrome_view(),
            "logins": [{"ws": w, "bot": b} for w, b in browser_upstream.POOL.logins()],
            "deployment": DEPLOYMENT}
     if ws is not None:

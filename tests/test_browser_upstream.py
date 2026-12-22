@@ -102,6 +102,9 @@ class Base(unittest.TestCase):
             return True
 
     def chrome(self, value):
+        blocked = mock.patch.object(bu, "chrome_blocked", return_value=False)  # never this machine's Chrome
+        blocked.start()
+        self.addCleanup(blocked.stop)
         p = mock.patch.object(bu, "find_chrome_debug_url", return_value=value)
         p.start()
         self.addCleanup(p.stop)
@@ -367,6 +370,15 @@ class Children(Base):
         bu.key_file(self.root).write_text("")  # never an empty key: skip instead
         up.close()
         self.assertEqual(self.log("close"), [])
+
+    def test_my_chrome_blocked_by_the_system_says_so(self):
+        self.chrome(None)
+        up = self.pool.get("acme", "b1", "my_chrome", self.root)
+        with mock.patch.object(bu, "chrome_blocked", return_value=True):
+            reply, _ = up.forward(call(3, P + "open", url="about:blank"), None)
+        self.assertTrue(reply["result"]["isError"])
+        self.assertEqual(text(reply), bu.CHROME_BLOCKED)
+        self.assertEqual(self.log("start"), [])
 
     def test_my_chrome_off_says_how_and_starts_nothing(self):
         self.chrome(None)
@@ -840,6 +852,16 @@ class ChromeUrl(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             self._port_file(home, port, ".config/google-chrome")
             self.assertIsNone(bu.find_chrome_debug_url(home=home, platform="linux"))
+
+    def test_unreadable_file_is_blocked_not_off(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.assertFalse(bu.chrome_blocked(home=home, platform="darwin"))  # no file: Chrome is off
+            self._port_file(home, 9222)
+            self.assertFalse(bu.chrome_blocked(home=home, platform="darwin"))
+            with mock.patch.object(Path, "read_text", side_effect=PermissionError(1, "Operation not permitted")):
+                self.assertTrue(bu.chrome_blocked(home=home, platform="darwin"))
+                self.assertIsNone(bu.find_chrome_debug_url(home=home, platform="darwin"))
+                self.assertFalse(bu.chrome_blocked(home=home, platform="win32"))
 
     def test_missing_or_bad_file_is_none_and_next_candidate_used(self):
         port = self._chrome_like("/devtools/browser/abc-1")

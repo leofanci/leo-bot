@@ -109,6 +109,9 @@ CHROME_DIRS = {
 CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Tell the owner: "
               "open Chrome, go to chrome://inspect/#remote-debugging, turn remote debugging on, then ask again "
               "(Settings, General, Browser shows the same steps).")
+CHROME_BLOCKED = ("The system does not let Leo Bot read Chrome's folder, so this bot cannot find your Chrome, even "
+                  "with remote debugging on. Tell the owner: on a Mac, open System Settings, Privacy & Security, Full "
+                  "Disk Access, allow Python (it runs Leo Bot), restart Leo Bot, then ask again.")
 NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, General, Browser, then stop."
 NO_KEY = ("The browser's saved-login key could not be read, so the browser did not start. Ask the owner to "
           "check the run folder in the data folder.")
@@ -225,15 +228,32 @@ def _debug_path(port):
     return urlparse(url).path if isinstance(url, str) else None
 
 
+def _chrome_port_files(home, platform):
+    home = Path.home() if home is None else Path(home)
+    key = "darwin" if platform == "darwin" else "linux" if platform.startswith("linux") else None
+    return [home / rel / "DevToolsActivePort" for rel in CHROME_DIRS.get(key, ())]
+
+
+def chrome_blocked(home=None, platform=sys.platform):
+    """Chrome's DevToolsActivePort is there but the system refuses the read (macOS privacy rules).
+    Ask only after find_chrome_debug_url gave None: turning remote debugging on would not help."""
+    for path in _chrome_port_files(home, platform):
+        try:
+            path.read_text()
+        except PermissionError:
+            return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def find_chrome_debug_url(home=None, platform=sys.platform):
     """The WebSocket URL of a running Chrome with remote debugging on, or None. Chrome leaves
     DevToolsActivePort behind when it quits, so the port must accept a connection, and when
     /json/version names a browser it must be the file's."""
-    home = Path.home() if home is None else Path(home)
-    key = "darwin" if platform == "darwin" else "linux" if platform.startswith("linux") else None
-    for rel in CHROME_DIRS.get(key, ()):
+    for path in _chrome_port_files(home, platform):
         try:
-            lines = (home / rel / "DevToolsActivePort").read_text().splitlines()
+            lines = path.read_text().splitlines()
         except (OSError, UnicodeDecodeError, ValueError):
             continue
         if len(lines) < 2:
@@ -534,12 +554,13 @@ class BrowserUpstream(browser_relay.Upstream):
         self._engine_close()
 
     def _chrome(self):
-        """my_chrome: Chrome's URL now. Gone: the session ends and CHROME_OFF. Another Chrome
+        """my_chrome: Chrome's URL now. Gone: the session ends and CHROME_OFF
+        (CHROME_BLOCKED when the system refuses the read). Another Chrome
         run (new port or browser id): the old session ends and a new one starts."""
         cdp = find_chrome_debug_url()
         if cdp is None:
             self._end_session()
-            raise _Failed(CHROME_OFF)
+            raise _Failed(CHROME_BLOCKED if chrome_blocked() else CHROME_OFF)
         if self._cdp is not None and cdp != self._cdp:
             self._end_session()
             self._cdp = None
