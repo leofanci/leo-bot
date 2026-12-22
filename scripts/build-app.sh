@@ -19,7 +19,8 @@ SRCAPP=LeoBot.app
 source_hash() {
     cat "$SRCAPP/Contents/Info.plist" "$SRCAPP/Contents/Resources/webview.swift" \
         "$SRCAPP/Contents/Resources/start-server.sh" "$SRCAPP/Contents/Resources/AppIcon.icns" \
-        scripts/build-app.sh | shasum -a 256 | cut -d ' ' -f 1
+        "$SRCAPP/Contents/Resources/browser-access.swift" "$SRCAPP/Contents/Resources/browser-access.plist" \
+        scripts/build-app.sh scripts/sign-app.sh | shasum -a 256 | cut -d ' ' -f 1
 }
 
 # An absolute path: ~ expanded, relative ones taken from where this script was started.
@@ -63,7 +64,18 @@ fi
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -o "$APP/Contents/MacOS/LeoBot" "$SRCAPP/Contents/Resources/webview.swift" \
     -framework Cocoa -framework WebKit -framework CryptoKit
+# The helper that reads the owner's browser address (see browser-access.swift): an app of its own,
+# so macOS gives that one permission to it and not to the window, the server or a bot.
+HELPER="$APP/Contents/Helpers/Leo Bot Browser Access.app"
+mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+cp "$SRCAPP/Contents/Resources/browser-access.plist" "$HELPER/Contents/Info.plist"
+cp "$SRCAPP/Contents/Resources/AppIcon.icns" "$HELPER/Contents/Resources/AppIcon.icns"
+rm -f "$HELPER/Contents/Resources/leobot-home"
+if [ -f "$APP/Contents/Resources/leobot-home" ]; then
+    cp "$APP/Contents/Resources/leobot-home" "$HELPER/Contents/Resources/leobot-home"
+fi
+swiftc -O -o "$HELPER/Contents/MacOS/BrowserAccess" "$SRCAPP/Contents/Resources/browser-access.swift"
 source_hash > "$APP/Contents/Resources/source-hash"
-# Ad-hoc local signature: covers the binary and the bundled files.
-codesign --force --sign - "$APP"
+# The helper first: the app's signature covers it, the binary and the bundled files.
+sh scripts/sign-app.sh "$HELPER" "$APP"
 echo "Built $APP. Open it from Finder or run: open \"$APP\""

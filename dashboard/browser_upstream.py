@@ -71,7 +71,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core import aes_gcm, bots, browser, browser_engine, runners
-from dashboard import browser_proxy, browser_relay, deployment
+from dashboard import browser_access, browser_proxy, browser_relay, deployment
 from dashboard.browser_relay import MAX_SESSION, PROTOCOL, parse_session, session_name, session_part  # noqa: F401 - names live with the keys
 from dashboard.engines.base import drain, stop_child
 
@@ -109,9 +109,9 @@ CHROME_DIRS = {
 CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Tell the owner: "
               "open Chrome, go to chrome://inspect/#remote-debugging, turn remote debugging on, then ask again "
               "(Settings, General, Browser shows the same steps).")
-CHROME_BLOCKED = ("The system does not let Leo Bot read Chrome's folder, so this bot cannot find your Chrome, even "
-                  "with remote debugging on. Tell the owner: on a Mac, open System Settings, Privacy & Security, Full "
-                  "Disk Access, allow Python (it runs Leo Bot), restart Leo Bot, then ask again.")
+CHROME_BLOCKED = ("The system does not let Leo Bot look for your Chrome or Brave, so this bot cannot use it, even with "
+                  "remote debugging on. Tell the owner: open Settings, Browser, follow the steps under My Chrome, "
+                  "then ask again.")
 NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, General, Browser, then stop."
 NO_KEY = ("The browser's saved-login key could not be read, so the browser did not start. Ask the owner to "
           "check the run folder in the data folder.")
@@ -234,12 +234,23 @@ def _chrome_port_files(home, platform):
     return [home / rel / "DevToolsActivePort" for rel in CHROME_DIRS.get(key, ())]
 
 
+def _port_file_text(path, home):
+    """The file's text. In the owner's real home, a read macOS refuses goes through Leo Bot's own
+    helper app (dashboard/browser_access.py). Raises OSError or ValueError as read_text does."""
+    try:
+        return path.read_text()
+    except PermissionError:
+        if home is not None:
+            raise
+        return browser_access.read(path)
+
+
 def chrome_blocked(home=None, platform=sys.platform):
     """Chrome's DevToolsActivePort is there but the system refuses the read (macOS privacy rules).
     Ask only after find_chrome_debug_url gave None: turning remote debugging on would not help."""
     for path in _chrome_port_files(home, platform):
         try:
-            path.read_text()
+            _port_file_text(path, home)
         except PermissionError:
             return True
         except (OSError, ValueError):
@@ -253,7 +264,7 @@ def find_chrome_debug_url(home=None, platform=sys.platform):
     /json/version names a browser it must be the file's."""
     for path in _chrome_port_files(home, platform):
         try:
-            lines = path.read_text().splitlines()
+            lines = _port_file_text(path, home).splitlines()
         except (OSError, UnicodeDecodeError, ValueError):
             continue
         if len(lines) < 2:
