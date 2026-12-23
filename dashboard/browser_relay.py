@@ -667,7 +667,8 @@ def _after_nav(upstream, st, mode, rid, sid, ctx, root, bkey, url=None):
     st["blocked"] = refusal
     if refusal:
         try:
-            _forward(upstream, OPEN, {"url": "about:blank"}, rid, sid, ctx)
+            if refusal != getattr(upstream, "down", None):  # no browser at all: no tab to send away
+                _forward(upstream, OPEN, {"url": "about:blank"}, rid, sid, ctx)
         except Exception:
             pass
         st["refs"] = {}

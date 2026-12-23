@@ -566,14 +566,14 @@ class BrowserUpstream(browser_relay.Upstream):
             raise _Failed(self._closed_line)
         if reply is None or ((reply.get("result") or {}).get("isError", True) and not _tab_gone(reply)):
             # Not the engine's own close: it connects again first, which asks the owner once more.
-            # Its waiting helper process goes first, or that starts the daemon again.
-            for pid, _ in _children(child.proc.pid):
+            # Nor a SIGTERM, for the same reason. Nothing is saved in this mode, so all stop at once.
+            pids = [child.proc.pid, *(pid for pid, _ in _children(child.proc.pid)), daemon_pid(self.session)]
+            for pid in filter(None, pids):
                 try:
                     os.kill(pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
             self._drop()
-            kill_daemon(self.session, wait=1)
             self._started = False
             raise _Failed(ALLOW)
         self._allowed = True
