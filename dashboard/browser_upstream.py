@@ -71,7 +71,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core import aes_gcm, bots, browser, browser_engine, runners
-from dashboard import browser_access, browser_proxy, browser_relay, deployment
+from dashboard import browser_proxy, browser_relay, deployment
 from dashboard.browser_relay import MAX_SESSION, PROTOCOL, parse_session, session_name, session_part  # noqa: F401 - names live with the keys
 from dashboard.engines.base import drain, stop_child
 
@@ -106,12 +106,20 @@ CHROME_DIRS = {
     "linux": (".config/google-chrome", ".config/chromium"),
 }
 
+# macOS 27 refuses to let another program read DevToolsActivePort. The browser's own switch
+# (chrome://inspect) always listens on this port and takes a connection without the file's id.
+SWITCH_PORT = 9222
+SWITCH_PATH = "/devtools/browser"
+MAC_BROWSERS = ("Google Chrome", "Google Chrome Canary", "Brave Browser", "Chromium")
+
 CHROME_OFF = ("Chrome is not open with remote debugging on, so this bot cannot use your Chrome. Tell the owner: "
               "open Chrome, go to chrome://inspect/#remote-debugging, turn remote debugging on, then ask again "
               "(Settings, General, Browser shows the same steps).")
-CHROME_BLOCKED = ("The system does not let Leo Bot look for your Chrome or Brave, so this bot cannot use it, even with "
-                  "remote debugging on. Tell the owner: open Settings, Browser, follow the steps under My Chrome, "
-                  "then ask again.")
+ALLOW_SECONDS = 45  # how long the first call waits for the owner's click on the browser's question
+ALLOWED_IDLE_SECONDS = 12 * 3600  # each new connection asks again, so one the owner allowed stays
+ALLOW = ("Your owner's Chrome or Brave is asking whether to allow the connection, and nobody has pressed Allow yet. "
+         "Nothing was opened. Tell the owner: go to your browser and press Allow when it asks. Say \"go\" when you are "
+         "at the browser and I try again. Then stop.")
 NO_ENGINE = "The browser engine is not installed. Ask the owner to install it in Settings, General, Browser, then stop."
 NO_KEY = ("The browser's saved-login key could not be read, so the browser did not start. Ask the owner to "
           "check the run folder in the data folder.")
@@ -234,37 +242,34 @@ def _chrome_port_files(home, platform):
     return [home / rel / "DevToolsActivePort" for rel in CHROME_DIRS.get(key, ())]
 
 
-def _port_file_text(path, home):
-    """The file's text. In the owner's real home, a read macOS refuses goes through Leo Bot's own
-    helper app (dashboard/browser_access.py). Raises OSError or ValueError as read_text does."""
+def _switch_pid():
+    """The pid of the owner's own Chrome or Brave listening on SWITCH_PORT, or None. Another
+    program on that port is not a browser to hand a bot to."""
     try:
-        return path.read_text()
-    except PermissionError:
-        if home is not None:
-            raise
-        return browser_access.read(path)
-
-
-def chrome_blocked(home=None, platform=sys.platform):
-    """Chrome's DevToolsActivePort is there but the system refuses the read (macOS privacy rules).
-    Ask only after find_chrome_debug_url gave None: turning remote debugging on would not help."""
-    for path in _chrome_port_files(home, platform):
-        try:
-            _port_file_text(path, home)
-        except PermissionError:
-            return True
-        except (OSError, ValueError):
-            continue
-    return False
+        pids = subprocess.run(["/usr/sbin/lsof", "-nP", "-a", "-u", str(os.getuid()), f"-iTCP@127.0.0.1:{SWITCH_PORT}",
+                               "-sTCP:LISTEN", "-t"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5).stdout.split()
+        for pid in pids:
+            exe = subprocess.run(["/bin/ps", "-o", "comm=", "-p", pid], stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=5).stdout.strip()
+            if any(exe.endswith(f"/{name}.app/Contents/MacOS/{name}") for name in MAC_BROWSERS):
+                return int(pid)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
 
 
 def find_chrome_debug_url(home=None, platform=sys.platform):
     """The WebSocket URL of a running Chrome with remote debugging on, or None. Chrome leaves
     DevToolsActivePort behind when it quits, so the port must accept a connection, and when
-    /json/version names a browser it must be the file's."""
+    /json/version names a browser it must be the file's. When macOS refuses the read, the
+    browser's own switch is looked for on its fixed port."""
+    refused = False
     for path in _chrome_port_files(home, platform):
         try:
-            lines = _port_file_text(path, home).splitlines()
+            lines = path.read_text().splitlines()
+        except PermissionError:
+            refused = True
+            continue
         except (OSError, UnicodeDecodeError, ValueError):
             continue
         if len(lines) < 2:
@@ -283,6 +288,8 @@ def find_chrome_debug_url(home=None, platform=sys.platform):
         if reported is not None and reported != ws_path:
             continue  # another Chrome run reuses the port: the file is stale
         return f"ws://127.0.0.1:{port}{ws_path}"
+    if refused and platform == "darwin" and _switch_pid():
+        return f"ws://127.0.0.1:{SWITCH_PORT}{SWITCH_PATH}"
     return None
 
 
@@ -404,6 +411,15 @@ class _Child:
             pass
 
 
+def _asks(cdp):
+    """This connection is the kind the browser asks its owner about."""
+    return bool(cdp) and cdp.endswith(SWITCH_PATH)
+
+
+def _idle_seconds(cdp):
+    return ALLOWED_IDLE_SECONDS if _asks(cdp) else IDLE_SECONDS
+
+
 def _engine_env(session, mode, key, config, cdp=None, proxy=None):
     """The child's environment (see the module docstring): an allowlist of the server's own.
     `proxy` (bot mode only) is Leo Bot's local router, never a real proxy's address."""
@@ -415,7 +431,7 @@ def _engine_env(session, mode, key, config, cdp=None, proxy=None):
     env.update({"AGENT_BROWSER_CONFIG": str(config), "AGENT_BROWSER_HEADED": "false",
                 "AGENT_BROWSER_SESSION": session, "AGENT_BROWSER_NAMESPACE": NAMESPACE,
                 "AGENT_BROWSER_ENCRYPTION_KEY": key,
-                "AGENT_BROWSER_IDLE_TIMEOUT_MS": str(IDLE_SECONDS * 1000),
+                "AGENT_BROWSER_IDLE_TIMEOUT_MS": str(_idle_seconds(cdp) * 1000),
                 "AGENT_BROWSER_STATE_EXPIRE_DAYS": str(STATE_EXPIRE_DAYS)})
     if mode == "bot":
         env["AGENT_BROWSER_RESTORE"] = session  # its own saved state, never another's
@@ -455,7 +471,9 @@ class BrowserUpstream(browser_relay.Upstream):
         self._pending = None  # a child started, its handshake not done yet
         self._child = None
         self._binary = None
-        self._cdp = None
+        self._cdp = self._cdp_run = None
+        self._allowed = False  # the owner let this connection in (_connect)
+        self.down = None  # why there is no browser, in our own words: the gate passes it on
         self._proxy = None  # the router URL this session's browser was started with (bot mode)
         self._started = False  # a child ran since the engine session was last closed
 
@@ -535,6 +553,31 @@ class BrowserUpstream(browser_relay.Upstream):
         browser_relay.learn_schemas(self, tools)  # the relay's per-tool input allowlist
         return child
 
+    def _connect(self, child):
+        """First use of a connection the browser asks its owner about: wait for the click, in a
+        call that does nothing else. No click: the session ends and ALLOW says what to do."""
+        if self.mode != "my_chrome" or self._allowed or not _asks(self._cdp):
+            return
+        try:
+            reply = child.request("tools/call", {"name": "agent_browser_get_url", "arguments": {}}, ALLOW_SECONDS)
+        except _Failed:
+            reply = None
+        if self.closed:
+            raise _Failed(self._closed_line)
+        if reply is None or ((reply.get("result") or {}).get("isError", True) and not _tab_gone(reply)):
+            # Not the engine's own close: it connects again first, which asks the owner once more.
+            # Nor a SIGTERM, for the same reason. Nothing is saved in this mode, so all stop at once.
+            pids = [child.proc.pid, *(pid for pid, _ in _children(child.proc.pid)), daemon_pid(self.session)]
+            for pid in filter(None, pids):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            self._drop()
+            self._started = False
+            raise _Failed(ALLOW)
+        self._allowed = True
+
     def _drop(self):
         if self._child is not None:
             self._child.stop()
@@ -561,20 +604,23 @@ class BrowserUpstream(browser_relay.Upstream):
                 pass
 
     def _end_session(self):
+        self._allowed = False
         self._drop()
         self._engine_close()
 
     def _chrome(self):
-        """my_chrome: Chrome's URL now. Gone: the session ends and CHROME_OFF
-        (CHROME_BLOCKED when the system refuses the read). Another Chrome
-        run (new port or browser id): the old session ends and a new one starts."""
+        """my_chrome: Chrome's URL now. Gone: the session ends and CHROME_OFF.
+        Another Chrome run (new port, browser id or process): the old session ends and a new
+        one starts."""
         cdp = find_chrome_debug_url()
         if cdp is None:
             self._end_session()
-            raise _Failed(CHROME_BLOCKED if chrome_blocked() else CHROME_OFF)
-        if self._cdp is not None and cdp != self._cdp:
+            raise _Failed(CHROME_OFF)
+        run = _switch_pid() if _asks(cdp) else None  # no id in the URL: the process tells
+        if self._cdp is not None and (cdp, run) != (self._cdp, self._cdp_run):
             self._end_session()
             self._cdp = None
+        self._cdp_run = run
         return cdp
 
     def _cached_tools(self, probe=False):
@@ -660,7 +706,11 @@ class BrowserUpstream(browser_relay.Upstream):
                     raise _Failed(self._closed_line)
                 try:
                     child = self._start(self._chrome() if self.mode == "my_chrome" else None)
+                    if method == "tools/call":
+                        self._connect(child)
+                    self.down = None
                 except _Failed as e:
+                    self.down = str(e)
                     listed = self._cached_tools(probe=True) if method == "tools/list" else None
                     if listed is not None:  # the tools are known: the call then says what is wrong
                         return {"jsonrpc": "2.0", "id": rid, "result": listed}, mcp_session_id
@@ -697,8 +747,12 @@ class BrowserUpstream(browser_relay.Upstream):
             if self.closed:
                 return None
             try:
-                child = self._start(self._chrome() if self.mode == "my_chrome" else None)
-            except _Failed:
+                cdp = self._chrome() if self.mode == "my_chrome" else None
+                if _asks(cdp) and not self._allowed:
+                    return None  # only a bot's own call puts the question on the owner's screen
+                child = self._start(cdp)
+            except _Failed as e:
+                self.down = str(e)
                 return None
             try:
                 reply = child.request("tools/call", {"name": "agent_browser_get_url", "arguments": {}}, CALL_SECONDS)
@@ -729,12 +783,12 @@ class BrowserUpstream(browser_relay.Upstream):
             self._close_locked()
 
     def close_if_idle(self, now):
-        """Close when no call ran for IDLE_SECONDS, checked under this upstream's own lock; a
+        """Close when no call ran for _idle_seconds, checked under this upstream's own lock; a
         call in flight leaves it open. True when it is closed now."""
         if not self._lock.acquire(blocking=False):
             return False
         try:
-            if not self.closed and now - self.last_used < IDLE_SECONDS:
+            if not self.closed and now - self.last_used < _idle_seconds(self._cdp):
                 return False
             self._close_locked()
             return True

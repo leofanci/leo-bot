@@ -243,8 +243,7 @@ class HttpBase(Base):
         self.root = self.local
         for p in (mock.patch.object(server.db, "db_exists", return_value=True),
                   mock.patch.object(server.db, "tree", return_value=PROJECTS),
-                  mock.patch.object(server.browser_upstream, "find_chrome_debug_url", return_value=None),
-                  mock.patch.object(server.browser_upstream, "chrome_blocked", return_value=False)):
+                  mock.patch.object(server.browser_upstream, "find_chrome_debug_url", return_value=None)):
             p.start()
             self.addCleanup(p.stop)
         self.settings = Path(self.tmp.name) / "runner-settings.json"

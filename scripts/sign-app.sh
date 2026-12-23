@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sign app bundles on this Mac: scripts/sign-app.sh APP...
 #
-# macOS ties a permission (the microphone, access to a browser's folder) to an app's signature.
+# macOS ties a permission (the microphone) to an app's signature.
 # An ad-hoc signature changes with every rebuild, so each update would lose them. This makes a
 # certificate of this Mac's own, once, and signs with it every time. It costs nothing, no Apple
 # account is involved, and it is worth nothing on another Mac.

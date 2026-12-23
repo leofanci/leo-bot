@@ -16,6 +16,16 @@ def u(rest):  # built from parts so no literal URL host sits in a tracked file
     return "https" + "://" + rest
 
 
+class NoBrowser(unittest.TestCase):
+    def test_the_reason_reaches_the_bot_and_nothing_more_is_tried(self):
+        up = FakeUpstream(url=None, mode="my_chrome")
+        up.down = "Press Allow."
+        st = {"refs": {"e1": "link"}, "blocked": None}
+        with tempfile.TemporaryDirectory() as root:
+            got = browser_relay._after_nav(up, st, "my_chrome", 1, None, {}, Path(root), "k")
+        self.assertEqual((got, st["blocked"], st["refs"], up.frames), ("Press Allow.", "Press Allow.", {}, []))
+
+
 class FakeUpstream(browser_relay.Upstream):
     def __init__(self, url=None, mode="bot", redirects=None, values=None, browser_key=None, typing=True,
                  typed_key=None):
