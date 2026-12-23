@@ -81,6 +81,9 @@ dashboard/os.db
 # Owner-only notes and unreleased work
 /private/
 
+# Build plans and specs: working notes, not product docs
+/docs/superpowers/
+
 # Saved AI chats (user conversation data)
 /chats/
 

@@ -135,10 +135,10 @@ The user is the CEO.
 
 # What a good answer owes, measured before it shipped: four arms priced a second draft, a
 # cross-provider checker and a second pass, and the criteria in the first message beat all three at
-# 1.29x the cost of a bot answering alone. See docs/superpowers/specs/2026-12-11-answer-rail-design.md.
+# 1.29x the cost of a bot answering alone.
 # The section carried a closing line asking the bot to check its dates and numbers agree. Measured
 # against the bullets alone it won 6 of 12 with 3 losses and no case agreeing with itself across runs,
-# so it was cut: the bullets are the whole gain. See the spec's Run A.
+# so it was cut: the bullets are the whole gain.
 ANSWER = """## What an answer owes
 Asked for a decision, plan or recommendation, give what the request asks for:
 - Specific: numbers, dates, an owner per piece of work.
