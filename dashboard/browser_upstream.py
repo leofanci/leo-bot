@@ -473,6 +473,7 @@ class BrowserUpstream(browser_relay.Upstream):
         self._binary = None
         self._cdp = self._cdp_run = None
         self._allowed = False  # the owner let this connection in (_connect)
+        self._recheck = False  # it was allowed, then a call failed: _connect looks again
         self.down = None  # why there is no browser, in our own words: the gate passes it on
         self._proxy = None  # the router URL this session's browser was started with (bot mode)
         self._started = False  # a child ran since the engine session was last closed
@@ -565,18 +566,27 @@ class BrowserUpstream(browser_relay.Upstream):
         if self.closed:
             raise _Failed(self._closed_line)
         if reply is None or ((reply.get("result") or {}).get("isError", True) and not _tab_gone(reply)):
-            # Not the engine's own close: it connects again first, which asks the owner once more.
-            # Nor a SIGTERM, for the same reason. Nothing is saved in this mode, so all stop at once.
-            pids = [child.proc.pid, *(pid for pid, _ in _children(child.proc.pid)), daemon_pid(self.session)]
-            for pid in filter(None, pids):
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-            self._drop()
-            self._started = False
+            self._end_session()
             raise _Failed(ALLOW)
-        self._allowed = True
+        self._allowed, self._recheck = True, False
+
+    def _kill_engine(self):
+        """Stop this session's engine without its own close: that one connects again first, which
+        asks the owner once more. So does a SIGTERM. Nothing is saved in My Chrome."""
+        child = self._child
+        pids = [child.proc.pid, *(pid for pid, _ in _children(child.proc.pid))] if child is not None else []
+        for pid in filter(None, [*pids, daemon_pid(self.session)]):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+    def _lost(self):
+        """A call crashed or timed out: the child stops, and the next call starts a fresh one. The
+        browser may have dropped the connection too, so an allowed one is looked at again."""
+        self._drop()
+        if self._allowed:
+            self._allowed, self._recheck = False, True
 
     def _drop(self):
         if self._child is not None:
@@ -591,6 +601,9 @@ class BrowserUpstream(browser_relay.Upstream):
             if not self._started:
                 return
             self._started = False
+            if self.mode == "my_chrome" and _asks(self._cdp) and not self._allowed:
+                self._kill_engine()
+                return
             binary = self._binary or browser_engine.resolve()
             key = _read_key(self.root)
             if binary is None or key is None:
@@ -604,9 +617,11 @@ class BrowserUpstream(browser_relay.Upstream):
                 pass
 
     def _end_session(self):
-        self._allowed = False
+        if _asks(self._cdp) and not self._allowed:
+            self._kill_engine()  # while the child is known: its helpers go with it
         self._drop()
         self._engine_close()
+        self._allowed = self._recheck = False
 
     def _chrome(self):
         """my_chrome: Chrome's URL now. Gone: the session ends and CHROME_OFF.
@@ -719,7 +734,7 @@ class BrowserUpstream(browser_relay.Upstream):
                 try:
                     reply = child.request(method, params, CALL_SECONDS)
                 except _Failed:
-                    self._drop()  # crash or timeout: stopped now, the next call starts fresh
+                    self._lost()
                     raise
                 if self.mode == "my_chrome" and method == "tools/call" and _tab_gone(reply):
                     # The engine keeps the bot's pinned tab across sessions; after Chrome restarts
@@ -727,7 +742,7 @@ class BrowserUpstream(browser_relay.Upstream):
                     try:
                         child.request("tools/call", {"name": "agent_browser_tab_new", "arguments": {}}, CALL_SECONDS)
                     except _Failed:
-                        self._drop()
+                        self._lost()
                         raise
                     browser_relay.set_aside(self.typed_key, self.root)  # a new page, as after open
                     raise _Failed(TAB_RESET)
@@ -748,16 +763,17 @@ class BrowserUpstream(browser_relay.Upstream):
                 return None
             try:
                 cdp = self._chrome() if self.mode == "my_chrome" else None
-                if _asks(cdp) and not self._allowed:
+                if _asks(cdp) and not self._allowed and not self._recheck:
                     return None  # only a bot's own call puts the question on the owner's screen
                 child = self._start(cdp)
+                self._connect(child)
             except _Failed as e:
                 self.down = str(e)
                 return None
             try:
                 reply = child.request("tools/call", {"name": "agent_browser_get_url", "arguments": {}}, CALL_SECONDS)
             except _Failed:
-                self._drop()
+                self._lost()
                 return None
             self.last_used = time.time()
         result = reply.get("result")

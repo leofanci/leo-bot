@@ -399,6 +399,40 @@ class Children(Base):
             self.assertEqual(self.pool.sweep(now=time.time() + bu.ALLOWED_IDLE_SECONDS + 1), 1)
         self.assertEqual(self.log("start")[-1]["env"]["AGENT_BROWSER_IDLE_TIMEOUT_MS"], str(bu.ALLOWED_IDLE_SECONDS * 1000))
 
+    def test_an_allowed_connection_that_stops_answering_is_looked_at_again(self):
+        self.chrome(f"ws://127.0.0.1:{bu.SWITCH_PORT}{bu.SWITCH_PATH}")
+        up = self.pool.get("acme", "b1", "my_chrome", self.root)
+        with mock.patch.object(bu, "_switch_pid", return_value=11), mock.patch.object(bu, "ALLOW_SECONDS", 1):
+            up.forward(call(1, P + "open", url="about:blank"), None)
+            self.control(hang_on=P + "click")
+            with mock.patch.object(bu, "CALL_SECONDS", 1):
+                up.forward(call(2, P + "click", selector="@e1"), None)
+            self.control()
+            self.assertIsNotNone(up.current_url())  # still connected: the page is not lost
+            self.control(hang_on=P + "click")
+            with mock.patch.object(bu, "CALL_SECONDS", 1):
+                up.forward(call(3, P + "click", selector="@e1"), None)
+            self.control(hang_on=P + "get_url")  # the browser dropped it and asks again
+            self.assertEqual(text(up.forward(call(4, P + "click", selector="@e1"), None)[0]), bu.ALLOW)
+        self.assertEqual(self.log("close"), [])
+
+    def test_closing_while_the_owner_is_asked_never_asks_again(self):
+        self.chrome(f"ws://127.0.0.1:{bu.SWITCH_PORT}{bu.SWITCH_PATH}")
+        up = self.pool.get("acme", "b1", "my_chrome", self.root)
+        self.control(hang_on=P + "get_url")
+        with mock.patch.object(bu, "_switch_pid", return_value=11), \
+                mock.patch.object(bu, "daemon_pid", return_value=None) as daemon:
+            t = threading.Thread(target=up.forward, args=(call(1, P + "open", url="about:blank"), None))
+            t.start()
+            deadline = time.monotonic() + 10
+            while up._child is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.pool.stop_bot("acme", "b1", self.root)
+            t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertTrue(daemon.called)
+        self.assertEqual(self.log("close"), [])  # the engine's own close connects again
+
     def test_my_chrome_off_says_how_and_starts_nothing(self):
         self.chrome(None)
         up = self.pool.get("acme", "b1", "my_chrome", self.root)

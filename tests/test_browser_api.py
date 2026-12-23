@@ -215,6 +215,19 @@ class Settings(Base):
         self.assertFalse(data["chrome"])
         self.assertEqual(request("GET", "/api/browser/settings?ws=gone")[0], 400)
 
+    def test_turning_a_bot_off_closes_its_open_browser_now(self):
+        def save(level, mode):
+            with mock.patch.object(server.browser_upstream.POOL, "stop_bot") as stop:
+                code, data = request("POST", "/api/browser/settings", {"ws": "acme", "bot": "cmo", "level": level, "mode": mode})
+                self.assertEqual(code, 200, data)
+                deadline = time.monotonic() + 2
+                while any(t.name == "browser-off" for t in threading.enumerate()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                return stop.call_count
+        with mock.patch.object(server.browser_engine, "resolve", return_value="/x/agent-browser"):
+            self.assertEqual([save("read", "my_chrome"), save("write", "my_chrome"), save("write", "bot"),
+                              save("off", "bot")], [1, 0, 1, 1])
+
     def _wait_install(self):
         deadline = time.monotonic() + 5
         while server._BROWSER_INSTALL["running"] and time.monotonic() < deadline:

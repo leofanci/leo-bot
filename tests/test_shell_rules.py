@@ -1,5 +1,7 @@
 """The shell's two walls (dashboard/shell_rules.py)."""
 import os
+import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -306,6 +308,51 @@ class BrowserWall(unittest.TestCase):
         self.assertNotIn('(allow network-outbound (remote ip "localhost:*"))', prof)
         self.assertIn(f'(deny file-read* file-write* (subpath "{self.home}/.agent-browser"))', prof)
         self.assertIn('"localhost:*"', shell_rules.sandbox_profile(["/work/acme"]))  # no browser: as before
+
+    def test_a_run_with_no_browser_never_reaches_another_bots_session(self):
+        folder = os.path.join(self.home, ".agent-browser", "namespaces", "leobot")
+        os.makedirs(os.path.join(folder, "run"))
+        with open(os.path.join(folder, "run", "acme--b1--chrome.stream"), "w") as f:
+            f.write("45999")
+        before = shell_rules.sandbox_profile(["/work/acme"], outside=False, home=self.home)
+        after = shell_rules.sandbox_profile(["/work/acme"], outside=True, home=self.home)
+        for prof in (before, after):
+            self.assertIn(f'(deny file-read* file-write* (subpath "{folder}"))', prof)
+            self.assertIn(f'(deny network-outbound (remote unix-socket (subpath "{folder}")))', prof)
+            self.assertIn(f'(deny file-write* (literal "{os.path.dirname(folder)}"))', prof)
+        for port in (9222, 45999):
+            rule = f'(deny network-outbound (remote ip "localhost:{port}"))'
+            self.assertNotIn(rule, before)
+            self.assertGreater(after.find(rule), after.find('(allow network-outbound (remote ip "localhost:*"))'))
+
+    @unittest.skipUnless(shell_rules.can_sandbox(), "needs sandbox-exec")
+    def test_a_run_with_no_browser_is_refused_the_session_live(self):
+        import shlex
+        import shutil
+        import socket
+        import subprocess
+        home = os.path.realpath(tempfile.mkdtemp(dir="/tmp"))  # a Unix socket name is at most 104 bytes
+        self.addCleanup(shutil.rmtree, home, True)
+        run = os.path.join(home, ".agent-browser", "namespaces", "leobot", "run")
+        os.makedirs(run)
+        servers = {k: socket.socket(socket.AF_UNIX if k in ("engine", "own") else socket.AF_INET)
+                   for k in ("engine", "own", "live")}
+        paths = {"engine": os.path.join(run, "a.sock"), "own": os.path.join(home, "o.sock")}
+        for k, s in servers.items():
+            s.bind(paths.get(k) or ("127.0.0.1", 0))
+            s.listen(5)
+            self.addCleanup(s.close)
+        with open(os.path.join(run, "a.stream"), "w") as f:
+            f.write(str(servers["live"].getsockname()[1]))
+        prof = shell_rules.sandbox_profile([home], outside=True, home=home)
+
+        def reaches(k):
+            where = paths.get(k) or ("127.0.0.1", servers[k].getsockname()[1])
+            kind = "AF_UNIX" if k in paths else "AF_INET"
+            code = f"import socket; socket.socket(socket.{kind}).connect({where!r})"
+            cmd = f"{shell_rules.SANDBOX_EXEC} -p {shlex.quote(prof)} {shlex.quote(sys.executable)} -c {shlex.quote(code)}"
+            return subprocess.run(cmd, shell=True, capture_output=True).returncode == 0
+        self.assertEqual({k: reaches(k) for k in servers}, {"engine": False, "own": True, "live": False})
 
     def test_plan_sandboxes_from_the_first_command(self):
         allow, _, run = shell_rules.plan("npm test", outside=False, writable=["/w"], browser=self.walls())
