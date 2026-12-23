@@ -83,7 +83,6 @@ class Base(unittest.TestCase):
                   mock.patch.object(server.db, "tree", return_value=PROJECTS),
                   mock.patch.object(server.browser_upstream, "POOL", self.pool),
                   mock.patch.object(server.browser_upstream, "find_chrome_debug_url", return_value=None),
-                  mock.patch.object(server.browser_upstream, "chrome_blocked", return_value=False),
                   mock.patch.object(server, "DEPLOYMENT", "local"),
                   mock.patch.object(bu, "SOCKET_MAX", 1000),  # temp homes are long
                   mock.patch.dict(os.environ, {"HOME": str(self.home), "LEOBOT_AGENT_BROWSER": str(FAKE)}),
@@ -186,10 +185,8 @@ class Settings(Base):
         writes = (("/api/browser/settings", {"ws": "acme", "bot": "cmo", "level": "act", "mode": "bot"}),
                   ("/api/browser/settings", {"site": HOST, "mode": "my_chrome", "daily": 3}),
                   ("/api/browser/install", {}),
-                  ("/api/browser/chrome/steps", {}),
                   ("/api/browser/login", {"ws": "acme", "bot": "cmo", "url": PAGE}))
-        with mock.patch.object(server.browser_engine, "install", side_effect=AssertionError("install")), \
-                mock.patch.object(server.browser_access, "show_steps", side_effect=AssertionError("steps")):
+        with mock.patch.object(server.browser_engine, "install", side_effect=AssertionError("install")):
             self.assertEqual(request("GET", "/api/browser/settings?ws=acme", owner=False, member=member)[0], MEMBER_GET)
             self.assertEqual(request("GET", "/api/browser/settings", owner=False)[0], 403)
             for path, body in writes:
@@ -216,30 +213,7 @@ class Settings(Base):
                          (200, {"level": "write", "mode": "bot"}, {"level": "off", "mode": "bot"}))
         self.assertEqual((data["levels"], data["modes"]), (list(browser.LEVELS), list(browser.MODES)))
         self.assertFalse(data["chrome"])
-        self.assertFalse(data["chrome_blocked"])
-        with mock.patch.object(server.browser_upstream, "chrome_blocked", return_value=True):
-            with mock.patch.object(server.browser_access, "helper", return_value=None):
-                self.assertTrue(server._browser_view()["chrome_blocked"])
-                self.assertFalse(server._browser_view()["chrome_helper"])
-            with mock.patch.object(server.browser_access, "helper", return_value=Path("/x.app")):
-                self.assertTrue(server._browser_view()["chrome_helper"])
         self.assertEqual(request("GET", "/api/browser/settings?ws=gone")[0], 400)
-
-    def test_browser_access_steps_open_on_this_mac_only(self):
-        path = "/api/browser/chrome/steps"
-        with mock.patch.object(server.browser_access, "show_steps", return_value=True) as show:
-            self.assertEqual(request("POST", path, {}, headers={"X-Forwarded-For": "203.0.113.5"})[0], 403)
-            with mock.patch.object(server, "DEPLOYMENT", "server"):
-                self.assertEqual(request("POST", path, {})[0], 403)
-            show.assert_not_called()
-            for body, full in (({}, False), ({"full": True}, True), ({"full": "yes"}, False)):
-                self.assertEqual(request("POST", path, body)[0], 200)
-                show.assert_called_with(full)
-            show.return_value = False
-            for body, page in (({}, "Files & Folders"), ({"full": True}, "Full Disk Access")):
-                code, data = request("POST", path, body)
-                self.assertEqual(code, 409)
-                self.assertIn(page, data["error"])
 
     def _wait_install(self):
         deadline = time.monotonic() + 5
@@ -685,17 +659,6 @@ class Screens(unittest.TestCase):
             self.assertIn(text, off)
         self.assertIn("not open with remote debugging on", off)
         self.assertIn('class="eng-state on"', on)
-        blocked = _run(["chromeCheckHtml"], "chromeCheckHtml(false, false, true)")
-        self.assertIn("Full Disk Access", blocked)
-        self.assertIn("allow Python", blocked)  # no LeoBot.app here: nothing narrower to allow
-        self.assertNotIn("data-chrome-steps", blocked)
-        self.assertNotIn("not open with remote debugging on", blocked)
-        helped = _run(["chromeCheckHtml"], "chromeCheckHtml(false, false, true, true)")
-        self.assertIn("Leo Bot Browser Access", helped)
-        self.assertIn("Files &amp; Folders", helped)
-        self.assertIn("data-chrome-steps>Show me", helped)
-        self.assertIn('data-chrome-steps="full"', helped)
-        self.assertNotIn("allow Python", helped)
 
     def test_site_listed_check_before_add(self):
         self.assertEqual(_run(["browserSiteListed"],

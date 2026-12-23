@@ -102,9 +102,6 @@ class Base(unittest.TestCase):
             return True
 
     def chrome(self, value):
-        blocked = mock.patch.object(bu, "chrome_blocked", return_value=False)  # never this machine's Chrome
-        blocked.start()
-        self.addCleanup(blocked.stop)
         p = mock.patch.object(bu, "find_chrome_debug_url", return_value=value)
         p.start()
         self.addCleanup(p.stop)
@@ -371,14 +368,36 @@ class Children(Base):
         up.close()
         self.assertEqual(self.log("close"), [])
 
-    def test_my_chrome_blocked_by_the_system_says_so(self):
-        self.chrome(None)
+    def test_a_restarted_browser_without_an_id_gets_a_new_session(self):
+        self.chrome(f"ws://127.0.0.1:{bu.SWITCH_PORT}{bu.SWITCH_PATH}")
         up = self.pool.get("acme", "b1", "my_chrome", self.root)
-        with mock.patch.object(bu, "chrome_blocked", return_value=True):
-            reply, _ = up.forward(call(3, P + "open", url="about:blank"), None)
-        self.assertTrue(reply["result"]["isError"])
-        self.assertEqual(text(reply), bu.CHROME_BLOCKED)
-        self.assertEqual(self.log("start"), [])
+        with mock.patch.object(bu, "_switch_pid", return_value=11) as pid:
+            up.forward(call(1, P + "click", selector="@e1"), None)
+            up.forward(call(2, P + "click", selector="@e1"), None)
+            self.assertEqual(self.log("close"), [])
+            pid.return_value = 12
+            up.forward(call(3, P + "click", selector="@e1"), None)
+        self.assertEqual(len(self.log("close")), 1)
+
+    def test_waits_for_allow_then_says_so_and_asks_once(self):
+        self.chrome(f"ws://127.0.0.1:{bu.SWITCH_PORT}{bu.SWITCH_PATH}")
+        up = self.pool.get("acme", "b1", "my_chrome", self.root)
+        with mock.patch.object(bu, "_switch_pid", return_value=11), mock.patch.object(bu, "ALLOW_SECONDS", 1):
+            self.assertIsNone(up.current_url())
+            self.assertEqual(self.log("start"), [])  # a look at the page never asks the owner
+            self.control(hang_on=P + "get_url")
+            reply, _ = up.forward(call(1, P + "open", url="about:blank"), None)
+            self.assertEqual((text(reply), up.down), (bu.ALLOW, bu.ALLOW))
+            self.assertEqual(browser_relay._page_refusal(up, "my_chrome", self.root), bu.ALLOW)
+            self.assertEqual(len(self.log("start")), 1)
+            self.assertEqual(self.log("close"), [])  # the engine's close would ask again
+            self.control()
+            reply, _ = up.forward(call(2, P + "open", url="about:blank"), None)
+            self.assertFalse(reply["result"]["isError"])
+            self.assertIsNone(up.down)
+            self.assertEqual(self.pool.sweep(now=time.time() + bu.IDLE_SECONDS + 1), 0)  # allowed: kept open
+            self.assertEqual(self.pool.sweep(now=time.time() + bu.ALLOWED_IDLE_SECONDS + 1), 1)
+        self.assertEqual(self.log("start")[-1]["env"]["AGENT_BROWSER_IDLE_TIMEOUT_MS"], str(bu.ALLOWED_IDLE_SECONDS * 1000))
 
     def test_my_chrome_off_says_how_and_starts_nothing(self):
         self.chrome(None)
@@ -853,15 +872,26 @@ class ChromeUrl(unittest.TestCase):
             self._port_file(home, port, ".config/google-chrome")
             self.assertIsNone(bu.find_chrome_debug_url(home=home, platform="linux"))
 
-    def test_unreadable_file_is_blocked_not_off(self):
-        with tempfile.TemporaryDirectory() as home:
-            self.assertFalse(bu.chrome_blocked(home=home, platform="darwin"))  # no file: Chrome is off
+    def test_refused_file_uses_the_browser_on_the_switch_port(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(bu, "_switch_pid", return_value=7) as pid:
+            self.assertIsNone(bu.find_chrome_debug_url(home=home, platform="darwin"))  # no file: never on
             self._port_file(home, 9222)
-            self.assertFalse(bu.chrome_blocked(home=home, platform="darwin"))
             with mock.patch.object(Path, "read_text", side_effect=PermissionError(1, "Operation not permitted")):
-                self.assertTrue(bu.chrome_blocked(home=home, platform="darwin"))
+                self.assertEqual(bu.find_chrome_debug_url(home=home, platform="darwin"),
+                                 "ws" + "://" + LOOPBACK + ":9222/devtools/browser")
+                pid.return_value = None
                 self.assertIsNone(bu.find_chrome_debug_url(home=home, platform="darwin"))
-                self.assertFalse(bu.chrome_blocked(home=home, platform="win32"))
+
+    def test_only_a_browser_counts_on_the_switch_port(self):
+        def run(exe):
+            return lambda args, **k: mock.Mock(stdout="42\n" if args[0].endswith("lsof") else exe + "\n")
+        for exe, want in (("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser", 42),
+                          ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", 42),
+                          ("/usr/bin/python3", None), ("/tmp/Brave Browser", None)):
+            with mock.patch.object(bu.subprocess, "run", side_effect=run(exe)):
+                self.assertEqual(bu._switch_pid(), want, exe)
+        with mock.patch.object(bu.subprocess, "run", side_effect=OSError):
+            self.assertIsNone(bu._switch_pid())
 
     def test_missing_or_bad_file_is_none_and_next_candidate_used(self):
         port = self._chrome_like("/devtools/browser/abc-1")

@@ -7,8 +7,7 @@
 #
 # Usage: scripts/build-app.sh [--out DIR] | --hash
 #   --out DIR  build a copy of the app at DIR/LeoBot.app (for example
-#              ~/Applications) instead of in this checkout, and "Leo Bot Browser Access.app"
-#              next to it.
+#              ~/Applications) instead of in this checkout.
 #   --hash     print the hash of the app's sources and stop. Every build records it in
 #              Contents/Resources/source-hash, so ensure-app.sh rebuilds only on a change.
 set -eu
@@ -20,7 +19,6 @@ SRCAPP=LeoBot.app
 source_hash() {
     cat "$SRCAPP/Contents/Info.plist" "$SRCAPP/Contents/Resources/webview.swift" \
         "$SRCAPP/Contents/Resources/start-server.sh" "$SRCAPP/Contents/Resources/AppIcon.icns" \
-        "$SRCAPP/Contents/Resources/browser-access.swift" "$SRCAPP/Contents/Resources/browser-access.plist" \
         scripts/build-app.sh scripts/sign-app.sh | shasum -a 256 | cut -d ' ' -f 1
 }
 
@@ -65,23 +63,9 @@ fi
 mkdir -p "$APP/Contents/MacOS"
 swiftc -O -o "$APP/Contents/MacOS/LeoBot" "$SRCAPP/Contents/Resources/webview.swift" \
     -framework Cocoa -framework WebKit -framework CryptoKit
-# The helper that reads the owner's browser address (see browser-access.swift): an app of its own,
-# so macOS gives that one permission to it and not to the window, the server or a bot. It sits next
-# to LeoBot.app, never inside: macOS counts an app inside another one as the outer app. Only the
-# installed copy has one, since the server looks for it in ~/Applications.
-rm -rf "$APP/Contents/Helpers"  # where the first builds put it
-if [ -n "$OUT" ]; then
-    HELPER="$OUT/Leo Bot Browser Access.app"
-    mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
-    cp "$SRCAPP/Contents/Resources/browser-access.plist" "$HELPER/Contents/Info.plist"
-    cp "$SRCAPP/Contents/Resources/AppIcon.icns" "$HELPER/Contents/Resources/AppIcon.icns"
-    rm -f "$HELPER/Contents/Resources/leobot-home"
-    if [ -f "$APP/Contents/Resources/leobot-home" ]; then
-        cp "$APP/Contents/Resources/leobot-home" "$HELPER/Contents/Resources/leobot-home"
-    fi
-    swiftc -O -o "$HELPER/Contents/MacOS/BrowserAccess" "$SRCAPP/Contents/Resources/browser-access.swift"
-    sh scripts/sign-app.sh "$HELPER"
-fi
+# Older builds made a helper app for browser access. Nothing uses it now.
+rm -rf "$APP/Contents/Helpers"
+if [ -n "$OUT" ]; then rm -rf "$OUT/Leo Bot Browser Access.app"; fi
 source_hash > "$APP/Contents/Resources/source-hash"
 sh scripts/sign-app.sh "$APP"  # last: the signature covers the binary and the bundled files
 echo "Built $APP. Open it from Finder or run: open \"$APP\""

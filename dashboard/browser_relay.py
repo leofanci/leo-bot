@@ -628,6 +628,12 @@ def _url_refusal(url, mode, root, blank_ok=True):
     return _mode_refusal(browser.site_of(url, root), mode, root)
 
 
+def _unknown(upstream):
+    """Why the page is unknown: the upstream's own line when there is no browser at all."""
+    down = getattr(upstream, "down", None)
+    return down if isinstance(down, str) and down else UNKNOWN_PAGE
+
+
 def _current(upstream):
     try:
         url = upstream.current_url()
@@ -648,7 +654,7 @@ def _page_refusal(upstream, mode, root, url=None):
     """A refusal line for the page the engine is on (`url` when already read), or None."""
     url = _current(upstream) if url is None else url
     if url is None:
-        return UNKNOWN_PAGE
+        return _unknown(upstream)
     return _mode_refusal(browser.site_of(url, root), mode, root)
 
 
@@ -809,7 +815,7 @@ def _gate(frame, ctx, sid, upstream, root):
             here = _current(upstream)
             if here is None or here != st.get("refs_url"):  # moved by itself, or unknown: refs point anywhere
                 st["refs"] = {}
-            bad = UNKNOWN_PAGE if here is None else _mode_refusal(browser.site_of(here, root), mode, root)
+            bad = _unknown(upstream) if here is None else _mode_refusal(browser.site_of(here, root), mode, root)
             refusal = _after_nav(upstream, st, mode, rid, sid, ctx, root, bkey, here) if bad else None
             if refusal:
                 return _text(rid, refusal), sid

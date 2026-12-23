@@ -277,26 +277,17 @@ class EnsureAppRun(unittest.TestCase):
         swift.write_text(swift.read_text() + "\n// changed\n")
         self.assertEqual(self.ensure(), 2)
         self.assertEqual(self.ensure(), 2)
-        source = self.repo / "LeoBot.app" / "Contents" / "Resources" / "browser-access.swift"
-        source.write_text(source.read_text() + "\n// changed\n")
-        self.assertEqual(self.ensure(), 3)
 
-    def test_the_installed_app_gets_its_helper_next_to_it(self):
+    def test_an_old_helper_app_is_removed(self):
         apps = self.home / "Applications"
-        old = apps / "LeoBot.app" / "Contents" / "Helpers" / "Leo Bot Browser Access.app"
-        old.mkdir(parents=True)  # where the first builds put it
+        old = [apps / "LeoBot.app" / "Contents" / "Helpers", apps / "Leo Bot Browser Access.app"]
+        for d in old:
+            d.mkdir(parents=True)
         (self.home / ".leobot").mkdir()
         (self.home / ".leobot" / "app").symlink_to(self.repo)
         self.assertEqual(self.ensure(), 2)  # the checkout's and the installed one
-        self.assertFalse(old.parent.exists())
-        self.assertFalse((self.repo / "LeoBot.app" / "Contents" / "Helpers").exists())
-        helper = apps / "Leo Bot Browser Access.app"
-        self.assertTrue((helper / "Contents" / "MacOS" / "BrowserAccess").is_file())
-        self.assertTrue((helper / "Contents" / "Info.plist").is_file())
+        self.assertFalse(any(d.exists() for d in old))
         self.assertEqual(self.ensure(), 2)
-        shutil.rmtree(helper)
-        self.assertEqual(self.ensure(), 3)
-        self.assertTrue(helper.is_dir())
 
 
 if __name__ == "__main__":
