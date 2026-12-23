@@ -12,7 +12,7 @@ Two walls, checked by the taint gate (dashboard/taint.py) the moment a command w
 
 The names in wall 2 are a first check only: a program the bot writes could still open a socket.
 So once outside content is in, an allowed command also runs inside the operating system's
-sandbox (`sandboxed`, macOS sandbox-exec): no network but this machine's own (localhost), no
+sandbox (`sandboxed`, macOS sandbox-exec): no network but this machine's own (localhost, which macOS 27 refuses as well), no
 DNS, writes only in the bot's edit folders and the temp folders (never a .git hook or config),
 and no way to hand work to a process outside it (launchd, Apple events, open, osascript,
 crontab). Codex has its own sandbox for this (dashboard/engines/codex.py). A Mac without
@@ -41,7 +41,9 @@ profiles), Leo Bot's own code (REPO) and the Python that runs osctl (sys.prefix,
 the folder of sys.executable, its site-packages folders). Writes go only to the edit and temp folders from the first
 command, and no folder above a walled one can be renamed (each ancestor up to the home folder
 or / is denied as itself: a rename otherwise moves the folder out from under its path rule).
-Before outside content the internet stays open. With no sandbox, a browser level that can send (write, act) refuses the command (and
+Before outside content the internet stays open. A run with no browser is kept from Leo Bot's part
+of the engine folder too, and after outside content from the debug switch port and the engine's
+live view ports (`_engine_denies`): another bot's session may be open there. With no sandbox, a browser level that can send (write, act) refuses the command (and
 server.py refuses the turn up front); at Only reads the command runs as before.
 
 Every profile Leo Bot writes to a file also denies writes to that file's folder, and the
@@ -377,6 +379,30 @@ def browser_walls(root, required=False, home=None, profile_dir=None):
             "ancestors": ancestors, "home": real(home), "required": bool(required)}
 
 
+SWITCH_PORT = 9222  # the browser's own remote debugging switch (browser_upstream.SWITCH_PORT)
+
+
+def _engine_denies(outside, home=None):
+    """For a run with no browser: Leo Bot's own engine folder (session sockets, saved logins) is
+    closed on every profile, because another bot's open session drives a browser with the owner's
+    logins. After outside content the engine's live view ports and the debug switch port as well.
+    The owner's own use of the engine, in other namespaces, stays."""
+    home = os.path.realpath(str(Path.home() if home is None else home))
+    folder = os.path.realpath(os.path.join(home, ".agent-browser", "namespaces", "leobot"))
+    lines = [f"(deny file-read* file-write* (subpath {_sb_str(folder)}))",
+             f"(deny network-outbound (remote unix-socket (subpath {_sb_str(folder)})))"]
+    lines += [f"(deny file-write* (literal {_sb_str(a)}))" for a in _ancestors(folder, home)]
+    if outside:
+        ports = {SWITCH_PORT}
+        for f in Path(folder, "run").glob("*.stream"):
+            try:
+                ports.add(int(f.read_text().strip()))
+            except (OSError, ValueError):
+                pass
+        lines += [f'(deny network-outbound (remote ip "localhost:{p}"))' for p in sorted(ports) if 0 < p < 65536]
+    return lines
+
+
 def _browser_denies(browser):
     lines = ['(deny network-outbound (remote ip "localhost:*"))']
     for p in browser.get("paths") or ():
@@ -439,7 +465,7 @@ def sandbox_profile(writable=(), browser=None, outside=True, profile_dir=None, h
     if browser is not None:
         lines += _browser_denies(browser)
     else:
-        lines += _write_denies(code_walls(home) if code is None else code)
+        lines += _write_denies(code_walls(home) if code is None else code) + _engine_denies(outside, home)
     lines += canvas_read_denies(data_root, home)
     return "".join(lines + _own_denies(profile_dir, home))
 

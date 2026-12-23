@@ -3993,9 +3993,14 @@ class Handler(BaseHTTPRequestHandler):
                                      proxy=_browser_site_proxy(site, body), gap=_browser_gap(body.get("gap")))
                 return self._send(200, _browser_view())
             ws, bot_id = _browser_bot(body)
+            before = browser.bot_setting(ws, bot_id, ROOT)["mode"]
             browser.set_bot(ws, bot_id, body.get("level"), body.get("mode"), ROOT)
             browser_relay.live_frame(ws, bot_id, ROOT)  # Drop a frame from the previous mode now, even without a viewer.
             setting = browser.bot_setting(ws, bot_id, ROOT)
+            if setting["level"] == "off" or setting["mode"] != before:
+                # Closed now, not when idle: an allowed My Chrome connection stays for hours.
+                threading.Thread(target=browser_upstream.POOL.stop_bot, args=(ws, bot_id, ROOT),
+                                 name="browser-off", daemon=True).start()
             # Turning a bot's browser on fetches a missing engine. On a server, My Chrome uses the
             # owner's runner and its engine, so the server fetches nothing for it.
             lent = DEPLOYMENT == "server" and setting["mode"] == "my_chrome"
@@ -7083,7 +7088,7 @@ def main():
     job_runner.Runner(ROOT, run_turn=lambda job: run_job(job, srv), stop_turn=stop_job,
                       threads=chat_store.records, post=chat_store.post_note,
                       activity=lambda: (_JOB_RUN["live"] or {}).get("active")).start()
-    browser_upstream.POOL.start_sweeper()  # idle engine children close after 10 minutes
+    browser_upstream.POOL.start_sweeper()  # idle engine children close (browser_upstream._idle_seconds)
     # Sessions of an epoch no workspace has (a delete whose tidy did not finish): settle, forget;
     # then stale daemons of live epochs. It reopens the gate held above.
     threading.Thread(target=_sweep_browser_orphans, name="browser-orphans", daemon=True).start()
