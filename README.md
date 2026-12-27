@@ -70,4 +70,4 @@ More detail: [usage guide](docs/guide.md) · [browser automation](docs/browser.m
 
 ## License
 
-Leo Bot is **source-available**, not open source. [PolyForm Shield 1.0.0](LICENSE) permits use, modification and distribution under its terms, but restricts competing products and services. The bundled xterm.js terminal is MIT-licensed; see `dashboard/vendor/LICENSE-xterm`.
+Copyright 2026 the Leo Bot author. Leo Bot is **open source** under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Use it for anything, your business included, change it and share it. If you distribute a changed version, or let others use one over a network, you must offer them its source under the same license. The bundled xterm.js terminal is MIT-licensed; see `dashboard/vendor/LICENSE-xterm`.

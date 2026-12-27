@@ -102,8 +102,8 @@ PUBLIC_NETWORK_HOSTS = {
     b"127.0.0.1", b"localhost", b"attacker.example",
     b"bellard.org", b"cdn.jsdelivr.net", b"github.com",
     b"www.apache.org", b"www.apple.com", b"www.w3.org",
-    # Public hosts quoted verbatim in LICENSE, dashboard/vendor/LICENSE-xterm and
-    # dashboard/vendor/fonts/OFL.txt.
+    # Public hosts quoted verbatim in dashboard/vendor/LICENSE-xterm,
+    # dashboard/vendor/fonts/OFL.txt and earlier versions of LICENSE.
     b"polyformproject.org", b"example.com", b"www.sourcelair.com", b"scripts.sil.org",
     # Quoted verbatim in the text of the GNU licenses.
     b"www.gnu.org", b"fsf.org",
