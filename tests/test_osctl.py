@@ -36,6 +36,11 @@ class T(unittest.TestCase):
         self.assertTrue(out["ok"])
         self.assertEqual(out["slug"], "acme")
         self.assertTrue((self.root / "projects" / "acme" / "project.md").exists())
+        from core import bots
+        team = bots.team(self.root, "acme", {"kind": "venture"})
+        self.assertEqual([b.id for b in team.ordered() if b.active], ["cos"])
+        self.assertFalse(team.get("cos").covering)
+        self.assertNotIn("positioning", team.skills_of("cos"))
 
     def test_create_project_duplicate_errors(self):
         run(["create-project", "--slug", "dup"])

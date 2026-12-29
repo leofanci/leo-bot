@@ -54,7 +54,7 @@ def list_rooms(team, ws, root=bots.ROOT):
     """A workspace's rooms in sidebar order: general, topics, DMs."""
     active = [b.id for b in team.ordered() if b.active]
     out = [{"id": f"{ws}/general", "kind": "general", "name": "general",
-            "members": active, "lead": bots.ROOT_BOT}]
+            "members": active, "lead": team.lead}]
     for t in _load_topics(ws, root):
         members = [m for m in t.get("members") or [] if team.get(m) and team.get(m).active]
         lead = team.resolve(t.get("lead") or bots.ROOT_BOT)

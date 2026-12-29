@@ -232,21 +232,26 @@ def of_run(run):
     return load(run.get("name"))
 
 
-def save_template(wf, name):
+def save_template(wf, name, *, root=paths.DATA):
     """Write a plan as a reusable workflow file in the data folder; a refusal line, or None when saved."""
     if not isinstance(name, str) or not _NAME_RE.match(name):
         return "Use lowercase letters, digits and dashes."
-    if name in RESERVED:
+    if name in RESERVED or name == "web":
         return f"/{name} is reserved."
-    f, shipped = _inside(SAVED_DIR, f"{name}.md"), _inside(skill_loads.SKILLS_DIR, name)
-    if f is None or shipped is None or name in skill_loads.names() or name in names() or f.exists() \
-            or shipped.exists():
-        return f"/{name} already exists."
-    desc = re.sub(r"-{3,}", "-", " ".join(str(wf.description or wf.name).split()))  # never a frontmatter fence
-    text = (f"---\nname: {name}\nkind: workflow\ndescription: {desc}\n---\n\n## Steps\n"
-            + "".join(f"{i}. {line}\n" for i, line in enumerate(wf.lines, 1)))
-    f.parent.mkdir(parents=True, exist_ok=True)
-    bots._atomic_write(f, text)
+    with bots.TEAM_LOCK:
+        f, shipped = _inside(SAVED_DIR, f"{name}.md"), _inside(skill_loads.SKILLS_DIR, name)
+        try:
+            private = bots.has_private_skill(name, root)
+        except (OSError, ValueError):
+            return "Cannot verify workspace skill names"
+        if (f is None or shipped is None or name in skill_loads.names() or name in names()
+                or f.exists() or shipped.exists() or private or name in bots.load_defs(data=root)):
+            return f"/{name} already exists."
+        desc = re.sub(r"-{3,}", "-", " ".join(str(wf.description or wf.name).split()))  # never a frontmatter fence
+        text = (f"---\nname: {name}\nkind: workflow\ndescription: {desc}\n---\n\n## Steps\n"
+                + "".join(f"{i}. {line}\n" for i, line in enumerate(wf.lines, 1)))
+        f.parent.mkdir(parents=True, exist_ok=True)
+        bots._atomic_write(f, text)
     return None
 
 

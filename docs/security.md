@@ -141,9 +141,10 @@ Trust in an update is trust in the repository's owner account.
 
 A bot cannot change the team by itself. The team files are owner-only. A bot can only propose a change in its reply, and the owner sees one card and approves it. The server reads the change from the saved message, not from the browser, and Undo restores what the card changed.
 
-- Only @cos changes other bots or channels. A bot may change only its own name, icon, title, role text and model.
+- Leo (`@cos`) can propose changes to existing teammates and channels. A project lead can propose new bots in that project, subject to owner approval. The server checks the lead again on approval.
+- Any active bot can propose a workspace skill or changes to its recipients. Only private owner chat turns can load those instructions. Skill text is stored in the workspace data folder, not in the shipped catalog. Review instructions before approving: like messages, they go to the selected AI engine when used.
 - A change never gives a bot more access than the proposing bot has. New bots start at the Ask level.
-- After outside content in a thread, a card may not raise access, create a bot, change role text, move a skill to another bot, or change who a bot reports to. The owner starts a fresh thread.
+- After outside content in a thread, a card may not raise access, create a bot, change role text, write or assign skills, or change who a bot reports to. The owner starts a fresh thread.
 - Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
 
 ## Where data goes

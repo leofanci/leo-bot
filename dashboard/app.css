@@ -609,6 +609,9 @@ summary.pf-head::-webkit-details-marker{display:none}
 .arow{position:relative;display:flex;align-items:center;gap:var(--ui-space-2-5);min-height:48px;padding:var(--ui-space-2) var(--ui-space-3) var(--ui-space-2) var(--ui-space-3-5);overflow:hidden;
   background:var(--ui-color-surface);border:1px solid var(--ui-color-border-subtle);border-radius:var(--ui-radius-card);cursor:pointer}
 .arow:hover{border-color:var(--ui-color-border)}
+#brief-list .arow{text-align:left;overflow-wrap:anywhere}
+#brief-list .arow .t{white-space:normal}
+#brief-list .arow:active{background:var(--ui-color-accent-soft)}
 .arow .stripe{position:absolute;left:0;top:0;bottom:0;width:3px}
 .arow .ig{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:var(--ui-radius-control)}
 .arow .body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
@@ -942,7 +945,7 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .bot-instr button{align-self:flex-start}
 .bot-setup>small{grid-column:1/-1;color:var(--ui-color-text-secondary);font-size:var(--ui-type-label)}
 .bot-instr-base{white-space:pre-wrap}
-.bot-instr textarea,.gen-about textarea,.bot-edit textarea,#bot-new textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-card);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
+.bot-instr textarea,.gen-about textarea,.bot-edit textarea,#bot-create textarea{width:100%;box-sizing:border-box;font:inherit;color:var(--ui-color-text);background:var(--ui-color-surface);border:1px solid var(--ui-color-border-strong);border-radius:var(--ui-radius-card);padding:var(--ui-space-2) var(--ui-space-2-5);resize:vertical}
 .bot-instr textarea:focus,.gen-about textarea:focus,.eng-choice input:not([type=checkbox]):focus{outline:none;border-color:var(--ui-color-accent);box-shadow:0 0 0 3px var(--ui-color-accent-soft)}
 .gen-about{display:flex;flex-direction:column;gap:6px}
 .gen-about button{align-self:flex-start}
@@ -981,6 +984,10 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .bot-identity{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:var(--ui-space-3)}
 .bot-identity .eng-choice{margin:0;min-width:0}
 .bot-edit .eng-choice label{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:var(--ui-space-1)}
+#bot-create fieldset{border:0;padding:0;margin:0;min-inline-size:0}
+#bot-new-error{color:var(--ui-color-danger);overflow-wrap:anywhere}
+#bot-new-error:empty{margin:0}
+#bot-create fieldset>small{display:block;margin-top:var(--ui-space-1)}
 .bot-save{display:flex;align-items:center;gap:var(--ui-space-3);flex-wrap:wrap}
 .bot-extra summary,.bot-picture summary{cursor:pointer;font-weight:var(--ui-weight-semibold);padding-block:10px}
 .bot-save{margin-top:var(--ui-space-2)}
@@ -1008,7 +1015,7 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
   .settings-open .bot-page :is(select,button,input,summary){min-height:var(--ui-control-touch)}
   .settings-open #team-list>a,.where-row .t>a{display:inline-flex;align-items:center;min-height:var(--ui-control-touch)}
   .settings-open #fold select,.settings-open .scroll :is(button,select,summary,input:not([type=checkbox],[type=radio],[type=file])){min-height:var(--ui-control-touch)}
-  .settings-open .team-row .t>a{display:flex;align-items:center;flex-wrap:wrap;gap:0 4px;min-height:var(--ui-control-touch)}
+  .settings-open .team-row .t>a{display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 4px;min-height:var(--ui-control-touch)}
   .settings-open #team-list .team-spend summary{padding-block:12px}
 }
 @media (max-width:640px){
@@ -1056,8 +1063,8 @@ select[multiple]{border-radius:var(--ui-radius-card)!important;padding:var(--ui-
 .settings-top:has(>.sr-only){min-height:0;padding-block:0}
 .fpage .use-row select{width:auto}
 #np .bot-save{position:sticky;bottom:calc(-1*var(--ui-space-6));z-index:1;margin-top:var(--ui-space-4);padding-block:var(--ui-space-3);background:var(--ui-color-canvas)}
-#bot-new .eng-choice label{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:var(--ui-space-1)}
-#bot-new :is(input,select){width:100%}
+#bot-create .eng-choice label{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:var(--ui-space-1)}
+#bot-create :is(input,select){width:100%}
 .settings-top .doc-tabs{flex-wrap:nowrap}
 .scope{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-space-2) var(--ui-space-3)}
 .scope nav{display:inline-flex;max-width:100%;padding:3px;gap:2px;border:1px solid var(--ui-color-border);border-radius:var(--ui-radius-small);background:var(--ui-color-neutral-soft)}

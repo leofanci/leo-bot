@@ -155,10 +155,11 @@ def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False):
     return "\n".join(lines[-tail:]) if tail else "\n".join(lines)
 
 
-def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, type="fact"):
+def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, type="fact", *, expected_instance=None):
     """Append one dated, typed entry. Past MAX_ENTRIES the oldest fact goes; a
     decision or preference is never dropped, so a file full of them refuses."""
-    if bot_id not in _bots().load_defs():
+    bot = _bots().load_defs(data=root).get(bot_id)
+    if bot is None:
         raise ValueError(f"unknown bot: {bot_id}")
     if type not in TYPES:
         raise ValueError(f"unknown memory type: {type}; use fact, preference or decision")
@@ -169,7 +170,11 @@ def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, ty
         raise ValueError(f"memory line over {LINE_MAX} chars; keep it to one fact")
     path = memory_path(bot_id, project, root, shared)
     new = parse(f"- {(today or date.today()).isoformat()} [{type}] {clean}")
-    with locked(path):
+    instance = bot.instance if expected_instance is None else expected_instance
+    with locked(Path(root) / _bots().BOTS_DIR / f"{bot_id}.md"), locked(path):
+        current = _bots().load_defs(data=root).get(bot_id)
+        if current is None or current.instance != instance:
+            raise ValueError(f"bot changed before memory write: {bot_id}")
         kept = _read(path)
         over = len(kept) + 1 - MAX_ENTRIES
         if over > 0:

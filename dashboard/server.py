@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import traceback
+from datetime import date, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -708,6 +709,7 @@ SKILL_NAMES = (frozenset(name for name, _ in _SKILL_ROUTES) | {"workspace", "tok
 _OWNER_ONLY_ROUTES = frozenset({"folder-work"})
 _COMPILED_ROUTES = [(name, re.compile(pat, re.I)) for name, pat in _SKILL_ROUTES]
 _MENTION_RE = re.compile(r"[@/]([a-z][a-z0-9-]+)")
+_PRIVATE_SKILL_TAG_RE = re.compile(r"(?:^|\s)/([a-z][a-z0-9-]+)(?![\w-])")
 # Generic strategic intent with no specific skill → route to the workspace dispatcher.
 _STRATEGIC_RE = re.compile(r"\b(strateg\w*|go.to.market|\bgtm\b|business model|grow\w*)\b", re.I)
 
@@ -774,12 +776,20 @@ def _skill_owner(team, skill, mentioned=None):
     tpl = loop_templates.load(skill)
     if tpl:
         return team.resolve(tpl["bot"])
-    if skill in bots.SHARED_SKILLS and mentioned:
+    if mentioned and (skill in bots.SHARED_SKILLS or skill in team.skills_of(mentioned)):
         return mentioned
     return team.owner(skill)
 
 
-def _route_bot(team, user_msg, session, default_bot=bots.ROOT_BOT, dm=None, members=None):
+def _private_skill_recipient(team, entry, target, members=None):
+    allowed = [b for b in entry["members"] if team.get(b) and team.get(b).active
+               and (members is None or b in members)]
+    if target:
+        return target if target in allowed else None
+    return allowed[0] if entry["body"] and allowed else None
+
+
+def _route_bot(team, user_msg, session, default_bot=None, dm=None, members=None):
     """(bot, skill, explicit, handoff_from) for one turn.
 
     explicit /skill → its owner bot. @bot → that bot; the skill its wording
@@ -790,6 +800,14 @@ def _route_bot(team, user_msg, session, default_bot=bots.ROOT_BOT, dm=None, memb
     is a teammate's. A DM passes `dm` (its bot) and is routed by _route_dm.
     `members`: a topic room's members (kept for callers; untagged turns never move).
     """
+    if team.private_skills and not getattr(session, "shared", False):
+        for name in _PRIVATE_SKILL_TAG_RE.findall((user_msg or "").lower()):
+            entry = team.private_skills.get(name)
+            if not entry:
+                continue
+            target = _private_skill_recipient(team, entry, dm or team.mentioned(user_msg), members)
+            if target:
+                return target, name, True, None
     if dm:
         return _route_dm(team, user_msg, session, dm)
     tagged_skill = _explicit_skill(user_msg)
@@ -811,10 +829,15 @@ def _route_bot(team, user_msg, session, default_bot=bots.ROOT_BOT, dm=None, memb
             skill = b.default_skill if b.default_skill in own else (own[0] if own else None)
             return mentioned, skill, bool(skill), None
         return mentioned, None, False, None
-    if _continuation_allowed(session, user_msg):
-        return team.owner(session._last_skill), None, False, None
     last_bot = team.get(getattr(session, "_last_bot", None) or "")
-    candidate = last_bot.id if last_bot and last_bot.active else team.resolve(default_bot)
+    if _continuation_allowed(session, user_msg):
+        skill = session._last_skill
+        private = {} if getattr(session, "shared", False) else team.private_skills.get(skill, {})
+        if (last_bot and last_bot.active and (members is None or last_bot.id in members)
+                and (skill in last_bot.skills or last_bot.id in private.get("members", ()))):
+            return last_bot.id, None, False, None
+        return team.owner(skill), None, False, None
+    candidate = last_bot.id if last_bot and last_bot.active else team.resolve(default_bot or team.lead)
     return candidate, None, False, None
 
 
@@ -1098,7 +1121,8 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
                 name = None
             if name and name != ws:
                 shown = f"{name}. You are inside {name}: \"{name}\", \"this project\" and \"here\" all mean this workspace"
-        lines.append("Workspace: HQ, the holding's CEO office (sees every company)." if ws == bots.HQ
+        lines.append("Workspace: HQ, the owner's private overview. Prioritize decisions, failed jobs and deadlines "
+                     "across projects. Keep project details here, never in other projects." if ws == bots.HQ
                      else f"Workspace: {shown}. You work only for this company; other workspaces "
                           "are invisible except as busy time in the shared calendar.")
         menu = _skill_menu(team, bot_id)
@@ -1250,6 +1274,20 @@ def _skills_index():
         if name not in shipped and wf:
             out.append({"name": name, "description": wf.description, "kind": "workflow"})
     return sorted(out, key=lambda s: s["name"])
+
+
+def _private_skill_names(room_id, tags):
+    projects = db.tree()
+    ws = _known_ws(rooms.split_id(room_id)[0], projects)
+    if not ws:
+        return []
+    team = bots.team(ROOT, ws, next((p for p in projects if p["slug"] == ws), None))
+    room = rooms.get_room(room_id, team, ROOT)
+    if not room or room["kind"] == "self" or _shared_room(ws, room):
+        return []
+    target = room["lead"] if room["kind"] == "dm" else team.mentioned(tags)
+    return sorted(name for name, entry in team.private_skills.items() if entry["body"]
+                  and _private_skill_recipient(team, entry, target, room["members"]))
 
 
 def _someone_elses_notes(rec):
@@ -1772,7 +1810,7 @@ def _browser_view(ws=None):
                      for host, row in sorted(listed.items())],
            "default_gap": browser.DEFAULT_GAP, "max_gap": browser.MAX_GAP,
            **_chrome_view(),
-           "logins": [{"ws": w, "bot": b} for w, b in browser_upstream.POOL.logins()],
+           "logins": [{"ws": w, "bot": b} for w, b in browser_upstream.POOL.logins(ROOT)],
            "deployment": DEPLOYMENT}
     if ws is not None:
         out["ws"] = ws
@@ -1812,6 +1850,9 @@ def _browser_login(ws, bot_id, url):
     """Open a headed window for this bot's own browser (bot mode) on this machine. The epoch is
     made under browser.LOCK only while the workspace exists. Returns the view, raises ValueError
     (bad request) or _AppRefused (refused now) with a plain line."""
+    instance = browser_relay.bot_instance(bot_id, ROOT)
+    if instance is None:
+        raise LookupError("unknown bot")
     if not isinstance(url, str) or not browser.is_web_url(url) or not browser.host_of(url):
         raise ValueError("Give a web address that starts with http:// or https://")
     url = url.strip()
@@ -1822,7 +1863,8 @@ def _browser_login(ws, bot_id, url):
         raise _AppRefused(f"{site} opens in your Chrome, which has your own logins. Log in there instead.")
     if browser_engine.resolve() is None:
         raise _AppRefused("The browser engine is not installed. Install it first.")
-    begun = browser.with_epoch(ws, lambda: _workspace_exists(ws),
+    begun = browser.with_epoch(ws, lambda: _workspace_exists(ws) and
+                               browser_relay.bot_instance(bot_id, ROOT) == instance,
                                lambda e: (e, browser_upstream.POOL.begin_login(ws, bot_id, e, ROOT)), ROOT)
     if begun is None:
         raise LookupError("unknown workspace")
@@ -1830,7 +1872,7 @@ def _browser_login(ws, bot_id, url):
     if held is None:
         if browser_upstream.POOL.stopping():
             raise _AppRefused(browser_upstream.STOPPING_LOGIN)
-        if browser_upstream.POOL.login_session(ws, bot_id) is None:
+        if browser_upstream.POOL.login_session(ws, bot_id, ROOT) is None:
             raise _AppRefused(browser_upstream.MOVING)
         raise _AppRefused("A login window is already open for this bot. Press Done there first.")
     sess, up, token = held
@@ -1838,7 +1880,7 @@ def _browser_login(ws, bot_id, url):
         browser_upstream.POOL.open_login(sess, token, up, url, ROOT)
     except browser_upstream._Failed as e:
         raise _AppRefused(str(e)) from None
-    if browser.epochs(ROOT).get(ws) != epoch:  # the workspace was deleted meanwhile
+    if browser.epochs(ROOT).get(ws) != epoch or browser_relay.bot_instance(bot_id, ROOT) != instance:
         browser_upstream.POOL.close_login(sess, ROOT, token)
         raise LookupError("unknown workspace")
     return _browser_view(ws)
@@ -1861,6 +1903,9 @@ def _browser_send_login(ws, bot_id):
     the server through this computer's runner (dashboard/runner.send_login). The plain state
     stays in memory here; the server seals it with its own key."""
     from dashboard import runner
+    instance = browser_relay.bot_instance(bot_id, ROOT)
+    if instance is None:
+        raise _AppRefused("This bot no longer exists.")
     if browser.bot_setting(ws, bot_id, ROOT)["mode"] == "my_chrome":
         raise _AppRefused("This bot uses your Chrome, which has your own logins. Nothing to send.")
     try:  # before the export: no connection, nothing is held or closed
@@ -1868,7 +1913,10 @@ def _browser_send_login(ws, bot_id):
     except ValueError as e:
         raise _AppRefused(str(e)) from None
     try:
-        state, dropped = browser_upstream.export_login(ws, bot_id, ROOT, busy=_bot_in_turn(ws, bot_id))
+        state, dropped = browser_upstream.export_login(ws, bot_id, ROOT, busy=_bot_in_turn(ws, bot_id),
+                                                       instance=instance)
+        if browser_relay.bot_instance(bot_id, ROOT) != instance:
+            raise _AppRefused("This bot no longer exists.")
     except browser_upstream._Failed as e:
         raise _AppRefused(str(e)) from None
     try:
@@ -1898,6 +1946,9 @@ def _browser_receive_login(owner, body):
     except (ValueError, LookupError):
         return 404, {"error": "This server has no such workspace or bot. Use the same workspace and bot as on "
                               "your computer."}
+    instance = browser_relay.bot_instance(bot_id, ROOT)
+    if instance is None:
+        return 404, {"error": "This server has no such workspace or bot."}
     if not _workspace_exists(ws):
         return 404, {"error": "This server has no such workspace or bot. Use the same workspace and bot as on "
                               "your computer."}
@@ -1912,12 +1963,12 @@ def _browser_receive_login(owner, body):
         return 404, {"error": "This server has no such workspace or bot."}
     try:
         count, dropped = browser_upstream.import_login(ws, bot_id, state.encode(), ROOT, epoch,
-                                                       busy=_bot_in_turn(ws, bot_id))
+                                                       busy=_bot_in_turn(ws, bot_id), instance=instance)
     except browser_upstream._BadLogin as e:
         return 400, {"error": str(e)}
     except browser_upstream._Failed as e:
         return 409, {"error": str(e)}
-    if browser.epochs(ROOT).get(ws) != epoch:  # the workspace was deleted meanwhile: its tidy forgets it
+    if browser.epochs(ROOT).get(ws) != epoch or browser_relay.bot_instance(bot_id, ROOT) != instance:
         return 404, {"error": "This server has no such workspace or bot."}
     return 200, {"ok": True, "cookies": count, "dropped": dropped}
 
@@ -1994,15 +2045,16 @@ engine_api.set_backends(osctl=os_relay.run_osctl, osctl_clean=os_relay.clean_arg
 
 
 def _bots_on(projects, spaces):
-    """[(workspace, its switched-on bots as {id, name, icon, avatar})], leaving out one whose team file is broken."""
+    """[(workspace, its switched-on bots as {id, name, icon, avatar, lead})], leaving out one whose team file is broken."""
     out = []
     for w in spaces:
         project = next((p for p in projects if p.get("slug") == w["id"]), None)
         try:
-            roster = [b for b in bots.team(ROOT, w["id"], project).to_api() if b["active"]]
+            team = bots.team(ROOT, w["id"], project)
         except Exception:  # a broken team file must not hide the rest of the screen
             continue
-        out.append((w, [{"id": b["id"], "name": b["name"], "icon": b.get("icon"), "avatar": b.get("avatar")} for b in roster]))
+        out.append((w, [{"id": b["id"], "name": b["name"], "icon": b.get("icon"), "avatar": b.get("avatar"),
+                         "lead": b["id"] == team.lead} for b in team.to_api() if b["active"]]))
     return out
 
 
@@ -2013,7 +2065,7 @@ def _engines_view():
     every = [{"id": b.id, "name": b.name, "icon": b.icon} for b in bots.team(ROOT).ordered()]
     return {**engine_config.public(ROOT), "engines": engine_registry.statuses(ROOT), "deployment": DEPLOYMENT,
             "bot_list": bot_list, "every_bot": every,
-            "starting": {k: sorted(bots.default_active({"kind": k})) for k in ("venture", "brand")}, "instructions": bots.load_instructions(ROOT),
+            "instructions": bots.load_instructions(ROOT),
             "instructions_max": bots.INSTRUCTIONS_MAX}
 
 
@@ -2525,7 +2577,9 @@ def _costs(ws, projects, days=30):
 
 def _owner_rows(team):
     """Team rows for the owner: the shared rows plus each bot's role text (never sent to invited people)."""
-    return [{**row, "body": team.bots[row["id"]].body} for row in team.to_api()]
+    return [{**row, "body": team.bots[row["id"]].body, "lead": team.lead == row["id"],
+             "private_skills": [name for name, skill in team.private_skills.items()
+                                if row["id"] in skill["members"]]} for row in team.to_api()]
 
 
 def _bots_owner_write(path, body):
@@ -2554,19 +2608,11 @@ def _bots_owner_write(path, body):
                                  else str(v or "").strip() == (getattr(shipped, k, "") or "").strip())
             fields = {k: (None if k in bot_store.FIELDS and v is not None and same(k, v) else v)
                       for k, v in fields.items()}
-        moved = []
-        if "skills" in fields:
-            team = bots.team(ROOT, ws, record)
-            mine = set(team.bots[bot_id].skills) if bot_id in team.bots else set()
-            for skill in bot_store._skill_list(fields["skills"]):
-                old = team.owner(skill)
-                if skill not in mine and old != bot_id and skill in team.skills_of(old):
-                    moved.append({"skill": skill, "from": old,
-                                  "templates": bot_store.templates_broken_by_move(skill, old, ROOT)})
         before = bot_store.update(bot_id, fields, ROOT)
-        out.update(moved=moved, moved_from=moved[0]["from"] if moved else None,
-                   templates=moved[0]["templates"] if moved else [])
         ops = [{"op": "edit", "target": bot_id, "before": before, "after": fields}]
+    elif verb == "lead":
+        bots.set_lead(bot_id, ROOT, ws, record)
+        ops = [{"op": "lead", "target": bot_id, "after": ws}]
     elif verb == "reset":
         bot_store.reset(bot_id, ROOT)
         ops = [{"op": "reset", "target": bot_id}]
@@ -2577,9 +2623,17 @@ def _bots_owner_write(path, body):
         out["id"] = new_id
         ops = [{"op": "create", "target": new_id, "after": {"duplicate_of": bot_id}}]
     else:
-        bot_store.delete(bot_id, ROOT, [w["id"] for w in _workspaces(db.tree())])
-        ops = [{"op": "delete", "target": bot_id}]
-    bot_store.record("owner", ops, ROOT)
+        with bots.TEAM_LOCK:
+            instance = browser_relay.bot_instance(bot_id, ROOT)
+            bot_store.delete(bot_id, ROOT, record_owner=True)
+            BROWSER_TOKENS.revoke_where(bot=bot_id, bot_instance=instance)
+            epochs = browser.epochs(ROOT)
+        if epochs:
+            threading.Thread(target=browser_upstream.POOL.tidy_bot, args=(bot_id, instance, epochs, ROOT),
+                             name="browser-bot-tidy", daemon=True).start()
+        ops = []  # Deletion records history inside its rollback boundary.
+    if ops:
+        bot_store.record("owner", ops, ROOT)
     out["bots"] = _owner_rows(bots.team(ROOT, ws, record))
     return out
 
@@ -3055,6 +3109,10 @@ SELF_RULE = (
     "TEAM: <short title>\n"
     "1. update: {bot} | name: <...> | icon: <...> | title: <...> | model: auto, fast or strong | "
     "instructions+: <text added to your role text> (instructions: replaces it)")
+SKILL_RULE = ("When the owner asks, propose a private skill for this workspace on the same approval card. "
+              "No personal data, secrets or project facts. Give all recipients; first answers /name. "
+              "For a built-in or reassignment omit instructions. To revise, replace the whole text.\n"
+              "TEAM: <title>\n1. skill: <name> | members: <bot>, <bot> | instructions: <one line>")
 TEAM_NONE = "No team change here."
 TEAM_DONE = {"applied": "This team change was already applied.",
              "rejected": "This team change was rejected.",
@@ -3088,7 +3146,8 @@ def _team_card_lines(change, team, ws):
 
     out = []
     for op in change.ops:
-        f, row = op.fields, {"op": op.kind, "target": op.target, "rows": [], "marks": [], "diff": [],
+        f = op.fields
+        row: dict = {"op": op.kind, "target": op.target, "rows": [], "marks": [], "diff": [],
                              "full": "", "templates": []}
         old = team.get(op.target) if op.kind != "create" else None
         new = op.kind == "create"
@@ -3100,9 +3159,7 @@ def _team_card_lines(change, team, ws):
             for skill in f.get("skills") or ():
                 holder = team.owner(skill)
                 if holder != op.target and skill in team.skills_of(holder) and not (old and skill in old.skills):
-                    row["marks"].append(f"moves /{skill} from @{holder}")
-                    row["templates"] += [t for t in bot_store.templates_broken_by_move(skill, holder, ROOT)
-                                         if t not in row["templates"]]
+                    row["marks"].append(f"shares /{skill} with @{holder}")
             for key, table, unset in (("model", "models", "auto"), ("engine", "bots", "default")):
                 if key in f:
                     row["rows"].append(_team_row(key + every, setting(table, op) or unset, f[key], new))
@@ -3114,6 +3171,11 @@ def _team_card_lines(change, team, ws):
                 else:
                     diff = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=1))[2:]
                     row["diff"] = diff[:TEAM_DIFF_MAX - 1] + ["…"] if len(diff) > TEAM_DIFF_MAX else diff
+        elif op.kind == "skill":
+            previous = team.private_skills.get(op.target, {})
+            row["marks"].append(f"Private to {ws}")
+            row["rows"].append(_team_row("members", previous.get("members"), f["members"]))
+            row["full"] = f.get("body", previous.get("body")) or "Use built-in instructions"
         elif op.kind == "access":
             before = setting("access", op) or "ask"
             row["rows"].append(_team_row("access" + every, before, f.get("level")))
@@ -3172,7 +3234,7 @@ def _team_card_action(verb, chat, msg):
         if verb == "undo":
             if card is not None and status != "applied":
                 return 409, {"error": TEAM_DONE.get(status) if status in ("rejected", "undone") else TEAM_NOT_APPLIED}
-            # A thread deleted since still undoes from the history (the Team screen's Undo).
+            # A thread deleted since still undoes from the history (Settings, All bots).
             try:
                 why = team_changes.undo((card or {}).get("card") or f"{chat}:{msg}", ROOT)
             except Exception:
@@ -3199,7 +3261,9 @@ def _team_card_action(verb, chat, msg):
         card_id = f"{chat}:{msg}"
         done = team_changes.apply(change, str(card.get("bot") or ""), ws, ROOT,
                                   bool(card.get("outside")) or bool(rec.get("outside")),
-                                  lambda b: engine_config.access(ws, b, ROOT), card=card_id, project=record)
+                                  lambda b: engine_config.access(ws, b, ROOT), card=card_id, project=record,
+                                  skill_before=card.get("skill_before", {}),
+                                  skill_instances=card.get("skill_instances") or {})
         if isinstance(done, str):
             return 409, {"error": done}
         return 200, {"ok": True, "team": _set_team(chat, msg, status="applied", card=card_id)}
@@ -3295,10 +3359,15 @@ def _approve_contradiction_card(aid):
         raise LookupError("no such card")
     if rec.get("status") != "pending":
         raise _AppRefused(f"already {rec.get('status')}")
-    try:
-        claimed = approvals.claim(aid, ROOT)
-    except ValueError as e:
-        raise _AppRefused(str(e)) from None
+    with approvals.execution(ROOT) as track:
+        try:
+            claimed = approvals.claim(aid, ROOT, track=track)
+        except ValueError as e:
+            raise _AppRefused(str(e)) from None
+        return _apply_contradiction_card(aid, claimed)
+
+
+def _apply_contradiction_card(aid, claimed):
     reg = build_id_registry(db.tree(), db.posts(), root=ROOT)
     asm = reg.resolve((claimed.get("contra") or {}).get("assumption"))
     try:
@@ -3326,11 +3395,15 @@ def _approve_verdict_card(aid):
         raise LookupError("no such card")
     if rec.get("status") != "pending":
         raise _AppRefused(f"already {rec.get('status')}")
-    v = rec.get("verdict") or {}
-    try:
-        claimed = approvals.claim(aid, ROOT)
-    except ValueError as e:
-        raise _AppRefused(str(e)) from None
+    with approvals.execution(ROOT) as track:
+        try:
+            claimed = approvals.claim(aid, ROOT, track=track)
+        except ValueError as e:
+            raise _AppRefused(str(e)) from None
+        return _apply_verdict_card(aid, claimed.get("verdict") or {})
+
+
+def _apply_verdict_card(aid, v):
     try:
         body = fileops.read_experiment(v.get("project"), v.get("stem"))
         if body.get("metric") != v.get("metric"):
@@ -3364,6 +3437,14 @@ def _approve_job_card(aid, fields=None):
     if rec.get("status") != "pending":
         raise _AppRefused(f"already {rec.get('status')}")
     projects = db.tree()
+    with approvals.execution(ROOT) as track:
+        # Edits can retarget a create; deletion must see the old card or the new claim.
+        with bots.TEAM_LOCK:
+            rec, claimed = _claim_job_card(aid, rec, projects, fields, track)
+        return _apply_job_card(aid, rec, claimed, projects)
+
+
+def _claim_job_card(aid, rec, projects, fields, track):
     stored = rec.get("job") or {}
     try:  # still savable? A refusal leaves the card pending (switch the bot back on, approve again)
         ok = job_cards.proposal(ROOT, thread_ws=rec.get("ws") or bots.HQ, op=stored.get("op"),
@@ -3375,9 +3456,12 @@ def _approve_job_card(aid, fields=None):
         rec = approvals.edit_job(aid, {k: ok[k] for k in ("op", "job_id", "fields")}, ok["summary"],
                                  ok["preview"], ROOT)
     try:
-        claimed = approvals.claim(aid, ROOT)
+        return rec, approvals.claim(aid, ROOT, track=track)
     except ValueError as e:
         raise _AppRefused(str(e)) from None
+
+
+def _apply_job_card(aid, rec, claimed, projects):
     # Apply what was claimed, not the copy read before: a second edit in between must not slip through.
     if claimed.get("job") != rec.get("job"):
         return approvals.finish(aid, "failed", "Changed while it was being approved; nothing was saved.", ROOT)
@@ -3392,6 +3476,36 @@ def _approve_job_card(aid, fields=None):
 
 
 BROWSER_APPROVED = "Approved. The bot sends it on its next run."
+
+
+def _hq_briefing():
+    """Owner's calendar week ahead, without job instructions or held action arguments."""
+    today = date.today()
+    until = today + timedelta(days=7)
+    waiting = [{"ws": a["ws"], "room": a["room"], "chat": a["chat"], "bot": a["bot"],
+                "title": a.get("summary") or (a.get("preview") or {}).get("title") or "App action"}
+               for a in approvals.pending(ROOT, bots.HQ)]
+    failed = []
+    for job in jobs.load(ROOT):
+        if job.get("last_status") not in ("failed", "timeout", "interrupted", "refused"):
+            continue
+        ws = job.get("workspace") or bots.HQ
+        failed.append({"ws": ws, "room": f"{ws}/dm-{job['bot']}", "chat": job.get("last_chat"),
+                       "title": job["name"], "status": job["last_status"], "last_run": job.get("last_run")})
+    failed.sort(key=lambda j: j["last_run"] or 0, reverse=True)
+    deadlines = []
+    for row in db.timeline():
+        # Experiments appear on their start date, not a deadline.
+        if row["kind"] == "experiment" or row.get("status") in ("done", "published", "shipped"):
+            continue
+        try:
+            due = date.fromisoformat(row.get("date_end") or row.get("date") or "")
+        except ValueError:
+            continue
+        if today <= due < until:
+            deadlines.append({**row, "due": due.isoformat()})
+    deadlines.sort(key=lambda r: (r["due"], r.get("time") or ""))
+    return {"today": today.isoformat(), "approvals": waiting, "failed": failed, "deadlines": deadlines}
 
 
 def approvals_view(ws):
@@ -3409,8 +3523,13 @@ def _approve_browser_send(rec, arguments=None):
     level = browser.bot_setting(rec.get("ws"), rec.get("bot"), ROOT)["level"]
     if level not in ("write", "act"):
         raise _AppRefused(f"{rec.get('bot')} may no longer send from the browser")
+    with approvals.execution(ROOT) as track:
+        return _record_browser_approval(rec, track)
+
+
+def _record_browser_approval(rec, track):
     try:
-        out = approvals.approve_send(rec["id"], ROOT)
+        out = approvals.approve_send(rec["id"], ROOT, track=track)
     except ValueError as e:
         raise _AppRefused(str(e)) from None
     # The owner approved this page's site as a place the bot sends to (core/destinations.py).
@@ -3454,8 +3573,13 @@ def _approve_app_action(aid, arguments=None):
     if account not in live:
         raise _AppRefused(f"that {toolkit} account is not connected")
     daily = integrations.send_cap(account, ROOT)
+    with approvals.execution(ROOT) as track:
+        return _run_approved_app_action(aid, rec, action, account, daily, track)
+
+
+def _run_approved_app_action(aid, rec, action, account, daily, track):
     try:
-        claimed = approvals.claim(aid, ROOT, daily=daily, account=account)
+        claimed = approvals.claim(aid, ROOT, daily=daily, account=account, track=track)
     except ValueError as e:
         if str(e) == "capped":
             label = (integrations.known(ROOT).get(account) or {}).get("label") or account
@@ -4417,7 +4541,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(403, {"error": "forbidden"})
                 team = bots.team(ROOT, ws, next((p for p in projects if p.get("slug") == ws), None))
                 if path == "/api/bots":
-                    return self._send(200, {"ws": ws, "bots": team.to_api()})
+                    rows = [row for row in team.to_api() if row["active"]]
+                    visible = {row["id"] for row in rows} | {bots.CEO}
+                    for row in rows:
+                        row["about"] = row["title"]  # The owner view falls back to private role text.
+                        row["covering"] = []
+                        row["effective_skills"] = row["skills"]
+                        for key in ("manager", "reports_to"):
+                            if row[key] not in visible:
+                                row[key] = None
+                    return self._send(200, {"ws": ws, "bots": rows})
                 if path == "/api/people":
                     return self._send(200, _people_view(ws, person))
                 listed = rooms.list_rooms(team, ws, ROOT)
@@ -4716,6 +4849,12 @@ class Handler(BaseHTTPRequestHandler):
         linked = set(folders.all_paths(ws, ROOT))
         chat_id = body.get("chat_id") or None
         prior = chat_store.load(chat_id) if chat_id else None
+        if body.get("reply_in_thread") is True and (
+            not prior or _chat_workspace(prior) != ws or not room
+            or prior.get("room") != body.get("room_id") or room.get("id") != body.get("room_id")
+            or room.get("kind") == "self"
+        ):
+            return self._send(409, {"error": "The original conversation is not available here."})
         if chat_id and _chat_workspace(prior) not in (None, ws):
             chat_id = None  # a thread never leaves its workspace: start a fresh one here
         if prior and str(prior.get("room") or "").endswith("/dm-self"):
@@ -4765,6 +4904,8 @@ class Handler(BaseHTTPRequestHandler):
             viewer["drive_sess"].append(sess)
         else:
             sess = get_chat_session(project_scope, chat_id, new=not chat_id, linked=linked)
+        if body.get("reply_in_thread") is True and sess.session_id != chat_id:
+            return self._send(409, {"error": "The original conversation is not available here."})
         if chat_id:
             _STOP_ASKED.discard(chat_id)  # a Stop pressed before this turn began is not this turn's
         # A job-started run's step: osctl runs the job's mode (Approval and Report only save nothing).
@@ -4792,7 +4933,7 @@ class Handler(BaseHTTPRequestHandler):
         dm_room = bool(room and room.get("kind") == "dm" and not job)
         route = _route_bot(
             team, user_msg, sess,
-            default_bot=(room or {}).get("lead") or bots.ROOT_BOT,
+            default_bot=(room or {}).get("lead") or team.lead,
             dm=(room or {}).get("lead") if (room or {}).get("kind") == "dm" else None,
             members=members)
         # Approve or Reject on a card answers the bot that asked (a handed-off teammate too),
@@ -5055,6 +5196,15 @@ class Handler(BaseHTTPRequestHandler):
         lead_context = context
         if team_turn:
             rule = TEAM_RULE if bot_id == bots.ROOT_BOT else SELF_RULE.format(bot=bot_id)
+            if bot_id == team.lead and bot_id != bots.ROOT_BOT:
+                rule += ("\nAs project lead you may also propose new teammates for owner approval. "
+                         + NEW_BOT_RULE + "TEAM: <title>\n1. create: <id> | name: <name> | instructions: <role>")
+            rule += "\n\n" + SKILL_RULE
+            assigned = {k: v for k, v in team.private_skills.items() if bot_id in v["members"]}
+            if assigned:
+                rule += "\nPrivate skills here: " + ", ".join("/" + name for name in assigned)
+                if skill in assigned and assigned[skill]["body"]:
+                    rule += f"\n## Private skill: /{skill}\n" + assigned[skill]["body"]
             lb = team.get(bot_id)
             # A bot with no role text yet, or a DM that starts with /setup, asks its setup questions.
             if lb and (not (lb.body or "").strip() or (setup_asked and bot_id == (room or {}).get("lead"))):
@@ -5363,7 +5513,9 @@ class Handler(BaseHTTPRequestHandler):
         def _mint(st_):
             """The tokens one bot's run gets: the apps relay (its own grant), plus the osctl relay
             on a locked or full-disk engine (a locked turn has no apps). Revoked in the finally below."""
-            kw = {}
+            # Use the definition already routed for this turn, never a fresh lookup by slug.
+            memory_actor = f"{st_.bot_id}:{team.get(st_.bot_id).instance}"
+            kw = {"memory_actor": memory_actor}
             minted.append(kw)  # listed before any token exists: the finally revokes what was made
             if st_.mount and _workspace_exists(ws):  # a workspace deleted since setup gets no token
                 kw.update({"apps_token": apps_relay.TOKENS.mint(
@@ -5378,8 +5530,12 @@ class Handler(BaseHTTPRequestHandler):
                 # The epoch and the token are made under browser.LOCK while the workspace still
                 # exists: a delete (forget_workspace takes that lock) between setup and here gives
                 # neither, so no live epoch is ever made for a deleted slug.
-                tok = browser.with_epoch(ws, lambda: _workspace_exists(ws), lambda _e: BROWSER_TOKENS.mint(
+                definition = team.get(st_.bot_id)
+                tok = browser.with_epoch(ws, lambda: definition is not None and _workspace_exists(ws) and
+                                         browser_relay.bot_instance(st_.bot_id, ROOT) == definition.instance,
+                                         lambda _e: BROWSER_TOKENS.mint(
                           {"ws": ws, "bot": st_.bot_id, "chat": getattr(sess, "session_id", None),
+                           "bot_instance": definition.instance,
                            "room": (room or {}).get("id"), "person": bots.CEO,
                            "report": job_mode == "report" or wf_advice, "hold_sends": hold_sends,
                            # On a server, My Chrome is this sender's own Chrome via their runner only.
@@ -5399,7 +5555,7 @@ class Handler(BaseHTTPRequestHandler):
                                   unwalled=unwalled)
             if st_.locked or st_.engine.full_disk:  # a full-disk engine's own private turn: osctl unshared
                 kw.update({"os_token": os_relay.TOKENS.mint({"ws": ws, "readonly": bool(getattr(sess, "readonly", False)),
-                                                        "apps_used": st_.apps_used,
+                                                        "apps_used": st_.apps_used, "memory_actor": memory_actor,
                                                         "engine": st_.engine.id, "runner_owner": sender,
                                                         "shared": shared, "chat": getattr(sess, "session_id", None),
                                                         "job": job["id"] if job else None,
@@ -5746,7 +5902,7 @@ class Handler(BaseHTTPRequestHandler):
                                                 lambda b: engine_config.access(ws, b, ROOT), root=ROOT)
                 except ValueError as e:
                     change, bad = None, [str(e)]
-                if bad:
+                if bad or change is None:
                     note = team_changes.NOTICE.format(why="; ".join(bad[:3]))
                     m.setdefault("notices", []).append(note)
                     emit({"notice": note, "msg": i})
@@ -5755,9 +5911,16 @@ class Handler(BaseHTTPRequestHandler):
                     lines = _team_card_lines(change, team, ws)
                 except Exception:  # noqa: BLE001 - the card shows without its rows; the turn still saves
                     traceback.print_exc()
+                    if any(o.kind == "skill" for o in change.ops):
+                        emit({"notice": "Cannot preview this skill. Request a new proposal.", "msg": i})
+                        continue
                     lines = []
                 m["team"] = {"title": change.title, "why": change.why, "block": block, "bot": bot_id,
                              "status": "offered", "outside": seen_outside, "card": None, "lines": lines}
+                if any(o.kind == "skill" for o in change.ops):
+                    m["team"]["skill_before"] = {o.target: team.private_skills.get(o.target)
+                                                  for o in change.ops if o.kind == "skill"}
+                    m["team"]["skill_instances"] = team_changes.skill_bot_instances(change, bot_id, team)
                 emit({"team": m["team"], "msg": i})
             # A PLAN block is cut from every reply; only the turn's own bot's first one, on a turn
             # that is not a workflow step, becomes a card (or a notice when it does not hold up).
@@ -6193,6 +6356,14 @@ class Handler(BaseHTTPRequestHandler):
                 if rec is None or _someone_elses_notes(rec):
                     return self._send(404, {"error": "chat not found"})
                 return self._send(200, rec)
+            if path == "/api/hq/briefing":
+                payload = json.dumps(_hq_briefing()).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                return self.wfile.write(payload)
             if path == "/api/timeline":
                 return self._send(200, db.timeline())
             if path == "/api/tree":
@@ -6201,6 +6372,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, db.posts())
             if path == "/api/skills-index":
                 return self._send(200, _skills_index())
+            if path == "/api/private-skills":
+                q = parse_qs(urlparse(self.path).query)
+                return self._send(200, _private_skill_names(q.get("room", [""])[0], q.get("tags", [""])[0]))
             if path == "/api/workspaces":
                 return self._send(200, {"workspaces": _workspaces(db.tree())})
             if path in ("/api/outside-content", "/api/outside-content/preview"):  # owner only (checked above)
@@ -6870,13 +7044,17 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/rooms", "/api/rooms/delete"):
                 return self._rooms_post(path, body, OWNER)
             if path == "/api/bots/new" or (path.startswith("/api/bots/") and path.rsplit("/", 1)[1] in (
-                    "edit", "reset", "delete", "duplicate")):
+                    "edit", "reset", "delete", "duplicate", "lead")):
                 if not self._authorized(require_origin=True):
                     return self._send(403, {"error": "forbidden"})
                 return self._send(200, _bots_owner_write(path, body))
             if path.startswith("/api/bots/") and path.endswith("/active"):
                 bot_id = path[len("/api/bots/"):-len("/active")]
-                ws, record = _resolve_workspace(body.get("ws"), db.tree())
+                projects = db.tree()
+                ws = _known_ws(body.get("ws"), projects)
+                if not ws:
+                    raise ValueError("unknown workspace")
+                ws, record = _resolve_workspace(ws, projects)
                 team = bots.set_active(bot_id, bool(body.get("active")), ROOT, ws, record)
                 return self._send(200, {"ws": ws, "bots": _owner_rows(team)})
             if path in ("/api/workspace-logo", "/api/workspace-logo/remove"):
@@ -7041,6 +7219,7 @@ def main():
     acquire_pid_lock(args.port)  # before the move and re-index: a second start must not touch the data
     try:
         datadir.prepare()  # one-time move out of a clone, marker, data migrations
+        bot_store.recover_deletions(ROOT)
     except SystemExit as e:
         release_pid_lock()
         if isinstance(e.code, str):  # refused (two data folders, newer data): the owner must act

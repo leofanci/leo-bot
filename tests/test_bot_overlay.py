@@ -66,14 +66,14 @@ class Overlay(unittest.TestCase):
         self.custom()
         t = bots.Team(bots.load_defs(data=self.root), {"data-analyst": True, "research": True})
         self.assertEqual(t.owner("market-sizing"), "data-analyst")
-        self.assertNotIn("market-sizing", t.skills_of("research"))
+        self.assertIn("market-sizing", t.skills_of("research"))
         self.assertIn("market-sizing", t.skills_of("data-analyst"))
 
     def test_overlay_skill_wins_over_shipped_owner(self):
         self.write("team/bots/cmo.md", "---\nskills: market-sizing, positioning\n---\n")
         t = bots.Team(bots.load_defs(data=self.root), {"cmo": True, "research": True})
         self.assertEqual(t.owner("market-sizing"), "cmo")
-        self.assertNotIn("market-sizing", t.skills_of("research"))
+        self.assertIn("market-sizing", t.skills_of("research"))
 
     def test_two_data_bots_one_skill_lowest_id_wins(self):
         self.custom("data-analyst")

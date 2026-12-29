@@ -206,15 +206,39 @@ _EPOCH = re.compile(r"[0-9a-f]{6}")
 _PLAIN = re.compile(r"(?P<ws>[a-z0-9]+(?:-[a-z0-9]+)*)-(?P<epoch>[0-9a-f]{6})--(?P<bot>[a-z0-9]+(?:-[a-z0-9]+)*)"
                     r"(?P<chrome>--chrome)?")
 _LONG = re.compile(r"x(?P<epoch>[0-9a-f]{6})[0-9a-f]{10}(?P<chrome>c?)")
+_INSTANCE = re.compile(r"y(?P<epoch>[0-9a-f]{6})[0-9a-f]{16}(?P<chrome>c?)")
 
 
-def session_name(ws, bot, mode, epoch=None):
+def bot_instance(bot, root):
+    """None for a missing bot; empty for shipped or legacy definitions."""
+    definition = bots.load_defs(data=root).get(bot)
+    return definition.instance if definition is not None else None
+
+
+def runner_bot(bot, instance):
+    """Use an instance-scoped runner key even with runners that only understand bot slugs."""
+    if not instance:
+        return bot
+    digest = hashlib.sha256(json.dumps([bot, instance]).encode()).hexdigest()
+    return "instance-" + digest
+
+
+def instance_prefix(ws, epoch):
+    workspace = hashlib.sha256(json.dumps(ws).encode()).hexdigest()[:6]
+    return f"y{epoch}{workspace}"
+
+
+def session_name(ws, bot, mode, epoch=None, instance=""):
     """bot: "<ws>-<epoch>--<bot>"; my_chrome: "<ws>-<epoch>--<bot>--chrome". The epoch is the
     workspace's (core/browser.py), so a recreated slug gets new names. A name over MAX_SESSION
     characters becomes "x" + epoch + 10 hex of its sha256 (+ "c" for my_chrome): no "--" in it,
     so it never equals a plain name, the two modes still differ, and its epoch stays readable.
     The name does not depend on HOME. Without an epoch (tests, old names): "<ws>--<bot>", and a
-    long one is "x" + 16 hex."""
+    long one is "x" + 16 hex. Instance-bound names use a separate prefix so they can never
+    equal a legacy name, and keep their epoch readable for cleanup."""
+    if instance and epoch is not None:
+        digest = hashlib.sha256(json.dumps([ws, bot, instance]).encode()).hexdigest()[:10]
+        return instance_prefix(ws, epoch) + digest + ("c" if mode == "my_chrome" else "")
     head = session_part(ws) if epoch is None else f"{session_part(ws)}-{epoch}"
     base = f"{head}--{session_part(bot)}"
     name = base if mode == "bot" else base + "--chrome"
@@ -231,7 +255,7 @@ def parse_session(name):
     m = _PLAIN.fullmatch(name) if isinstance(name, str) and len(name) <= MAX_SESSION else None
     if m:
         return m["ws"], m["epoch"], "my_chrome" if m["chrome"] else "bot"
-    m = _LONG.fullmatch(name) if isinstance(name, str) else None
+    m = (_LONG.fullmatch(name) or _INSTANCE.fullmatch(name)) if isinstance(name, str) else None
     if m:
         return None, m["epoch"], "my_chrome" if m["chrome"] else "bot"
     return None
@@ -302,10 +326,12 @@ def live_frame(ws, bot, root=bots.ROOT):
     """Cached bytes only, scoped to this data root, browser mode and workspace incarnation."""
     with browser.LOCK:
         epoch = browser.epochs(root).get(ws)
+        instance = bot_instance(bot, root) or ""
         mode = browser.bot_setting(ws, bot, root)["mode"]
         with _LOCK:
             frame = LIVE.get((ws, bot))
-            if frame and (frame["root"], frame["epoch"], frame["mode"]) == (str(Path(root).resolve()), epoch, mode):
+            if frame and (frame["root"], frame["epoch"], frame["mode"], frame.get("instance", "")) == (
+                    str(Path(root).resolve()), epoch, mode, instance):
                 return dict(frame)
             LIVE.pop((ws, bot), None)
     return None
@@ -350,7 +376,9 @@ def _capture_live(upstream, rid, sid, ctx, root, mode):
     if not all(n in schemas for n in names):
         return  # No screenshot support was advertised by this upstream.
     epoch = browser.epochs(root).get(ctx["ws"])
-    if epoch is None or getattr(upstream, "epoch", epoch) != epoch:
+    instance = bot_instance(ctx["bot"], root) or ""
+    if (epoch is None or getattr(upstream, "epoch", epoch) != epoch
+            or getattr(upstream, "instance", instance) != instance):
         return
     try:
         # Only the keys the engine's own schema declares travel, as for every bot call.
@@ -375,13 +403,14 @@ def _capture_live(upstream, rid, sid, ctx, root, mode):
         if _url_refusal(url, mode, root):
             return
         with browser.LOCK:
-            if browser.epochs(root).get(ctx["ws"]) != epoch or browser.bot_setting(
-                    ctx["ws"], ctx["bot"], root)["mode"] != mode:
+            if (browser.epochs(root).get(ctx["ws"]) != epoch
+                    or (bot_instance(ctx["bot"], root) or "") != instance
+                    or browser.bot_setting(ctx["ws"], ctx["bot"], root)["mode"] != mode):
                 return
             with _LOCK:
                 LIVE[(ctx["ws"], ctx["bot"])] = {
                     "png": png, "url": url, "title": title, "at": time.time(),
-                    "root": str(Path(root).resolve()), "epoch": epoch, "mode": mode}
+                    "root": str(Path(root).resolve()), "epoch": epoch, "mode": mode, "instance": instance}
     except Exception:
         pass  # A missing frame never changes the bot's result.
 
@@ -408,10 +437,15 @@ def _keys_of(upstream, mode, ctx, root=bots.ROOT):
     def given(name):
         key = getattr(upstream, name, None)
         return key if isinstance(key, str) and key else None
+    lock = given("lock_key") or given("browser_key")
+    typed = given("typed_key")
+    if lock and (typed or mode != "my_chrome"):
+        return lock, typed or lock
     epoch = browser.epochs(root).get(ctx["ws"])  # the upstream's own keys carry it; this is the fallback
-    session = session_name(ctx["ws"], ctx["bot"], mode, epoch) if epoch else None
-    lock = given("lock_key") or given("browser_key") or browser_key_for(mode, ctx["ws"], ctx["bot"], session)
-    typed = given("typed_key") or (lock if mode != "my_chrome" else typed_key_for(mode, ctx["ws"], ctx["bot"], session))
+    session = session_name(ctx["ws"], ctx["bot"], mode, epoch,
+                           bot_instance(ctx["bot"], root) or "") if epoch else None
+    lock = lock or browser_key_for(mode, ctx["ws"], ctx["bot"], session)
+    typed = typed or (lock if mode != "my_chrome" else typed_key_for(mode, ctx["ws"], ctx["bot"], session))
     return lock, typed
 
 
@@ -724,36 +758,37 @@ def _send(rid, name, arguments, sid, ctx, upstream, bkey, tt, typed, url, settin
     # steer the bot anywhere, so a new site waits for one approved plan.
     new_site = not planned and not site and bool(destinations.unknown(ctx["ws"], destinations.site(url), root))
     gap = browser.gap_of(site, root)
-    for attempt in (0, 1):
-        status, rec = approvals.claim_send(root, ws=ctx["ws"], room=ctx.get("room"), chat=ctx.get("chat"),
-                                           bot=ctx["bot"], person=ctx.get("person"), url=url, text=typed,
-                                           daily=daily, planned=planned or new_site, gap=gap)
-        if status != "wait":
-            break
-        if attempt or rec > MAX_WAIT:
-            at = time.strftime("%H:%M", time.localtime(time.time() + rec))
-            return _text(rid, TOO_SOON.format(site=site or browser.host_of(url) or url, gap=gap, at=at)), sid
-        # Paced: wait out this site's gap, then claim once more. The send counts (approvals.LOCK)
-        # are free meanwhile; this browser's lock stays held, so nothing else types or clicks here.
-        time.sleep(rec)
-        if _current(upstream) != url:  # the owner moved the tab (My Chrome) while it waited
-            return _text(rid, MOVED_WHILE_WAITING), sid
-    if status == "capped":
-        return _text(rid, CAPPED.format(site=site, daily=daily)), sid
-    if status != "ok":
-        return _text(rid, NEW_SITE.format(host=browser.host_of(url) or url) if new_site else no_plan), sid
-    # From here the click is sent: whatever comes back, the typed text may have gone out.
-    tt["typed"] = tt["aside"] = ""
-    tt["by"] = {}
-    _save_typed(bkey, tt, root)
-    try:
-        reply, sid = _forward(upstream, name, arguments, rid, sid, ctx)
-    except Exception:
-        reply = None
-    approvals.end_send(rec["id"], _ok(reply), root)
-    action_log.record(root, "browser_send", ws=ctx["ws"], bot=ctx["bot"], person=ctx.get("person"),
-                      chat=ctx.get("chat"), url=url, text=typed, planned=planned or new_site,
-                      status="done" if _ok(reply) else "failed")
+    with approvals.execution(root) as track:
+        for attempt in (0, 1):
+            status, rec = approvals.claim_send(root, ws=ctx["ws"], room=ctx.get("room"), chat=ctx.get("chat"),
+                                               bot=ctx["bot"], person=ctx.get("person"), url=url, text=typed,
+                                               daily=daily, planned=planned or new_site, gap=gap, track=track)
+            if status != "wait":
+                break
+            if attempt or rec > MAX_WAIT:
+                at = time.strftime("%H:%M", time.localtime(time.time() + rec))
+                return _text(rid, TOO_SOON.format(site=site or browser.host_of(url) or url, gap=gap, at=at)), sid
+            # Paced: wait out this site's gap, then claim once more. The send counts (approvals.LOCK)
+            # are free meanwhile; this browser's lock stays held, so nothing else types or clicks here.
+            time.sleep(rec)
+            if _current(upstream) != url:  # the owner moved the tab (My Chrome) while it waited
+                return _text(rid, MOVED_WHILE_WAITING), sid
+        if status == "capped":
+            return _text(rid, CAPPED.format(site=site, daily=daily)), sid
+        if status != "ok":
+            return _text(rid, NEW_SITE.format(host=browser.host_of(url) or url) if new_site else no_plan), sid
+        # From here the click is sent: whatever comes back, the typed text may have gone out.
+        tt["typed"] = tt["aside"] = ""
+        tt["by"] = {}
+        _save_typed(bkey, tt, root)
+        try:
+            reply, sid = _forward(upstream, name, arguments, rid, sid, ctx)
+        except Exception:
+            reply = None
+        approvals.end_send(rec["id"], _ok(reply), root)
+        action_log.record(root, "browser_send", ws=ctx["ws"], bot=ctx["bot"], person=ctx.get("person"),
+                          chat=ctx.get("chat"), url=url, text=typed, planned=planned or new_site,
+                          status="done" if _ok(reply) else "failed")
     if reply is None:
         return _text(rid, SEND_BROKE), sid
     return reply, sid

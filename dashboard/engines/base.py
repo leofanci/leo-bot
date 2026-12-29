@@ -39,6 +39,7 @@ class TurnPolicy:
     code_folder: str = None        # LEOBOT_CODE_FOLDER: this turn's indexed folder (osctl code-context)
     shell: bool = False            # a shell level: shell commands in the edit folders, each checked by the gate
     level: str = "ask"             # the bot's access level this turn: ask, edits, approve or full
+    memory_actor: str | None = None  # server-bound bot ID and instance, including empty legacy IDs
 
 
 # A cache write that lives an hour costs 2x input, one that lives 5 minutes 1.25x. Every Claude Code
@@ -66,7 +67,8 @@ def system_prompt(rail, policy, notes):
 
 
 # osctl reads these from its environment; a child never inherits the server's own copy.
-TURN_ENV = ("LEOBOT_READONLY", "LEOBOT_CHAT", "LEOBOT_JOB", "LEOBOT_JOB_MODE", "LEOBOT_CODE_FOLDER",
+MEMORY_ACTOR_ENV = "LEOBOT_MEMORY_ACTOR"
+TURN_ENV = ("LEOBOT_READONLY", "LEOBOT_CHAT", "LEOBOT_JOB", "LEOBOT_JOB_MODE", "LEOBOT_CODE_FOLDER", MEMORY_ACTOR_ENV,
             "LEOBOT_GATE_TOKEN", "LEOBOT_GATE_URL", "LEOBOT_CANVAS_TOKEN", "LEOBOT_CANVAS_URL")
 
 
@@ -89,6 +91,7 @@ def canvas_vars(tokens):
 def turn_vars(policy):
     """The osctl variables this turn sets (TURN_ENV), from its policy."""
     return {**({"LEOBOT_READONLY": "1"} if policy.readonly else {}),
+            **({MEMORY_ACTOR_ENV: policy.memory_actor} if policy.memory_actor is not None else {}),
             **({"LEOBOT_CHAT": policy.chat} if policy.chat else {}),
             **({"LEOBOT_JOB": policy.job} if policy.job else {}),
             **({"LEOBOT_JOB_MODE": policy.job_mode} if policy.job and policy.job_mode else {}),

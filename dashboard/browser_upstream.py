@@ -131,6 +131,7 @@ CLOSED = "This browser was closed after a while without use. Ask again to start 
 STOPPING = "Leo Bot is stopping, so the browser did not start."
 STOPPING_LOGIN = "Leo Bot is stopping, so no login window was opened. Try again once it has started again."
 WS_DELETED = "This workspace was deleted, so its browser is closed."
+BOT_DELETED = "This bot was deleted, so its browser is closed."
 LOGGING_IN = ("The owner is logging in to a site in this browser right now, so it is not available. Try again "
               "in a few minutes.")
 LOGIN_SECONDS = 1800  # a login window still open after this long is closed (its logins are saved)
@@ -448,14 +449,16 @@ class BrowserUpstream(browser_relay.Upstream):
     """The engine child of one bot in one mode. Calls run one at a time. `after` is the
     upstream it replaces for the same bot: no child starts before that one has closed."""
 
-    def __init__(self, ws, bot, mode, root, after=None, stopped=False, stopped_line=STOPPING, epoch=None):
+    def __init__(self, ws, bot, mode, root, after=None, stopped=False, stopped_line=STOPPING, epoch=None,
+                 instance=""):
         if mode not in ("bot", "my_chrome"):
             raise ValueError(f"unknown browser mode: {mode}")
         self.ws, self.bot, self.mode, self.root = ws, bot, mode, root
         # The workspace's epoch is part of the name: a recreated slug never reaches this session.
         # A stopped upstream starts nothing, so it never needs (or makes) one.
         self.epoch = epoch or browser.epochs(root).get(ws) or (None if stopped else browser.epoch(ws, root))
-        self.session = session_name(ws, bot, mode, self.epoch)
+        self.instance = instance
+        self.session = session_name(ws, bot, mode, self.epoch, instance)
         # One lock per real browser (all my_chrome bots share the owner's Chrome); typed text
         # per tab (each my_chrome bot has its own pinned tab).
         self.lock_key = self.browser_key = browser_relay.browser_key_for(mode, ws, bot, self.session)
@@ -876,26 +879,30 @@ class Pool:
         old = None
         if mode == "bot" and not self._ready.wait(STARTUP_SECONDS):
             return BrowserUpstream(ws, bot, mode, root, stopped=True, stopped_line=NO_START)
-        # Read on every frame, never made here (a turn's mint makes it): a recreated slug has a
-        # new one, and a deleted workspace has none, so a late frame starts nothing.
-        e = browser.epochs(root).get(ws)
-        if e is None:
-            return BrowserUpstream(ws, bot, mode, root, stopped=True, stopped_line=WS_DELETED)
-        with self._lock:
+        # Publish under the deletion lock so cleanup cannot miss a late acquisition.
+        with browser.LOCK, self._lock:
+            e = browser.epochs(root).get(ws)  # only a turn's mint can create it
+            if e is None:
+                return BrowserUpstream(ws, bot, mode, root, stopped=True, stopped_line=WS_DELETED)
+            instance = browser_relay.bot_instance(bot, root)
+            if ctx is not None and "bot_instance" in ctx and (instance is None or ctx["bot_instance"] != instance):
+                return BrowserUpstream(ws, bot, mode, root, stopped=True, stopped_line=BOT_DELETED, epoch=e)
+            instance = instance or ""
             if self._stopping:
                 return BrowserUpstream(ws, bot, mode, root, stopped=True, epoch=e)
             if mode == "my_chrome" and deployment.mode() == "server":
-                return self._lent_get(ws, bot, root, e, ctx or {})
-            held = self._logins.get(session_name(ws, bot, "bot", e)) if mode == "bot" else None
+                return self._lent_get(ws, bot, root, e, ctx or {}, instance)
+            held = self._logins.get(session_name(ws, bot, "bot", e, instance)) if mode == "bot" else None
             if held is not None:
                 # The owner's login window drives this session (the bot never sees that page),
                 # or its login is being moved.
                 return BrowserUpstream(ws, bot, mode, root, stopped=True, stopped_line=held.line, epoch=e)
             up = self._items.get((ws, bot))
-            if up is not None and (up.mode != mode or str(up.root) != str(root) or up.closed or up.epoch != e):
+            if up is not None and (up.mode != mode or str(up.root) != str(root) or up.closed
+                                   or up.epoch != e or up.instance != instance):
                 old, up = up, None
             if up is None:
-                up = BrowserUpstream(ws, bot, mode, root, after=old, epoch=e)
+                up = BrowserUpstream(ws, bot, mode, root, after=old, epoch=e, instance=instance)
                 self._items[(ws, bot)] = up
         if old is not None:
             old.close()
@@ -916,15 +923,16 @@ class Pool:
                     and (people is None or k[2] in people)]
         for remote in lent:
             remote.close(STOPPING)
-        told = {(up.hub, up.owner, up.epoch) for up in lent}
+        told = {(up.hub, up.owner, up.epoch, up.instance) for up in lent}
         epoch = browser.epochs(root).get(ws)
         if deployment.mode() == "server" and epoch is not None and (people is None or "owner" in people):
             # As kill_where: a restart since the tab was lent keeps no lent row here, and the
             # owner's runners still close that bot's tab of this epoch (the note is bot-scoped).
-            told.add((runners.HUB, "owner", epoch))
-        for hub, owner, epoch in told:
+            told.add((runners.HUB, "owner", epoch, browser_relay.bot_instance(bot, root) or ""))
+        for hub, owner, epoch, instance in told:
             for rid in hub.lenders(owner):
-                hub.notify(owner, {"op": "close", "ws": ws, "bot": bot, "epoch": epoch, "runner": rid})
+                hub.notify(owner, {"op": "close", "ws": ws, "bot": browser_relay.runner_bot(bot, instance),
+                                   "epoch": epoch, "runner": rid})
         if up is not None:
             up.kill()
             up.close()
@@ -934,16 +942,18 @@ class Pool:
         epoch = browser.epochs(root).get(ws)
         if epoch is None:
             return False
+        instance = browser_relay.bot_instance(bot, root) or ""
         with self._lock:
             if self._stopping:
                 return False
-            if mode == "bot" and session_name(ws, bot, mode, epoch) in self._logins:
+            if mode == "bot" and session_name(ws, bot, mode, epoch, instance) in self._logins:
                 return False
             local = self._items.get((ws, bot))
             lent = [up for (w, b, owner), up in self._lent.items() if (w, b, owner) == (ws, bot, "owner")]
             ups = ([local] if local is not None else []) + lent
         for up in ups:
-            if up.closed or up.mode != mode or str(up.root) != str(root) or up.epoch != epoch:
+            if (up.closed or up.mode != mode or str(up.root) != str(root) or up.epoch != epoch
+                    or getattr(up, "instance", "") != instance):
                 continue
             if isinstance(up, BrowserUpstream):
                 child = up._child
@@ -953,16 +963,47 @@ class Pool:
                 return True
         return False
 
-    def _lent_get(self, ws, bot, root, epoch, ctx):
+    def tidy_bot(self, bot, instance, epochs, root, home=None):
+        """Close and forget exact names from a deleted bot, never the reused slug's new names."""
+        sessions = {session_name(ws, bot, mode, epoch, instance): mode
+                    for ws, epoch in epochs.items() for mode in browser.MODES}
+        with self._lock:
+            items = [self._items.pop(k) for k, up in list(self._items.items())
+                     if str(up.root) == str(root) and up.session in sessions]
+            lent = [self._lent.pop(k) for k, up in list(self._lent.items())
+                    if str(up.root) == str(root) and up.session in sessions]
+            for name in sessions.keys() & self._logins.keys():
+                if str(self._logins[name].root) == str(root):
+                    self._logins.pop(name).stop.set()
+        for up in items:
+            up.kill()
+        for up in lent:
+            up.close(STOPPING)
+        told = {(up.hub, up.owner, up.ws, up.epoch) for up in lent}
+        if deployment.mode() == "server":
+            told.update((runners.HUB, "owner", ws, epoch) for ws, epoch in epochs.items())
+        for hub, owner, ws, epoch in told:
+            for rid in hub.lenders(owner):
+                hub.notify(owner, {"op": "close", "ws": ws, "bot": browser_relay.runner_bot(bot, instance),
+                                   "epoch": epoch, "runner": rid})
+        _parallel([lambda up=up: up.close() for up in items], CLOSE_SECONDS + 5)
+        settle_sessions(sessions, root, home)
+        forget_sessions(sessions, home)
+        forget_run_files(sessions, home)
+        browser_relay.forget_typed(sessions, root)
+
+    def _lent_get(self, ws, bot, root, epoch, ctx, instance):
         """Under the pool lock: the kept RunnerChromeUpstream of (ws, bot, person)."""
         from dashboard.browser_lent import RunnerChromeUpstream
         owner, shared = ctx.get("runner_owner"), bool(ctx.get("shared"))
         if shared or not (isinstance(owner, str) and owner):
-            return RunnerChromeUpstream(ws, bot, root, owner, epoch, shared=True)
+            return RunnerChromeUpstream(ws, bot, root, owner, epoch, shared=True, instance=instance)
         key = (ws, bot, owner)
         up = self._lent.get(key)
-        if up is None or up.closed or up.epoch != epoch or str(up.root) != str(root):
-            up = self._lent[key] = RunnerChromeUpstream(ws, bot, root, owner, epoch)
+        if up is None or up.closed or up.epoch != epoch or up.instance != instance or str(up.root) != str(root):
+            if up is not None:
+                up.close(CLOSED)
+            up = self._lent[key] = RunnerChromeUpstream(ws, bot, root, owner, epoch, instance=instance)
         return up
 
     def kill_where(self, ws, epoch):
@@ -1011,8 +1052,9 @@ class Pool:
         so a recreated slug is never reached. True when everything is gone now."""
         if not (isinstance(epoch, str) and browser.EPOCH_RE.fullmatch(epoch)):
             return True  # no epoch: this workspace never browsed
-        self.close_where(ws, epoch, bound, ups)
-        sessions = sessions_of(ws, epoch, bot_ids, home)
+        closed = self.close_where(ws, epoch, bound, ups)
+        sessions = sessions_of(ws, epoch, bot_ids, home, root=root)
+        sessions.update((up.session, up.mode) for up in closed)
         forget_sessions(sessions, home)
         browser_relay.forget_typed(sessions, root)
         if settle_sessions(sessions, root, home, bound):
@@ -1069,26 +1111,37 @@ class Pool:
         this login's token), or None when a login window is open for it already or the server is
         stopping. From now on every call of the bot in bot mode answers LOGGING_IN, until this
         login ends. Only its own token ends it: a later login of the same session has another."""
-        sess = session_name(ws, bot, "bot", epoch)
+        instance = browser_relay.bot_instance(bot, root) or ""
+        sess = session_name(ws, bot, "bot", epoch, instance)
         with self._lock:
             if self._stopping or sess in self._logins:
                 return None
             login = _Login(ws, bot, epoch, root)
             self._logins[sess] = login
-            up = self._items.pop((ws, bot), None)
+            up = self._take_instance(ws, bot, root, epoch, instance)
         return sess, up, login.token
 
     def stopping(self):
         return self._stopping
 
-    def hold(self, ws, bot, epoch, root, busy=None):
+    def _take_instance(self, ws, bot, root, epoch, instance):
+        up = self._items.get((ws, bot))
+        if up is not None and (str(up.root), up.epoch, up.instance) == (str(root), epoch, instance):
+            return self._items.pop((ws, bot))
+        return None
+
+    def hold(self, ws, bot, epoch, root, busy=None, instance=None):
         """Hold this bot's bot-mode session for a login move (export or import): like
         begin_login, every call of the bot in bot mode answers MOVING meanwhile. Refused (raises
         _Failed) while a login window is open, while the bot is in a turn (`busy()`: the server
         asks its live browser tokens, so between calls too), or while a call of it is in flight.
         Returns (session, the bot's upstream to close, token); end it with end_login."""
-        sess = session_name(ws, bot, "bot", epoch)
-        with self._lock:
+        with browser.LOCK, self._lock:
+            current = browser_relay.bot_instance(bot, root)
+            if instance is not None and current != instance:
+                raise _Failed(BOT_DELETED)
+            current = current or ""
+            sess = session_name(ws, bot, "bot", epoch, current)
             if self._stopping:
                 raise _Failed(STOPPING)
             if sess in self._logins:
@@ -1096,11 +1149,12 @@ class Pool:
             if busy is not None and busy():
                 raise _Failed(TURN_BUSY)
             up = self._items.get((ws, bot))
-            if up is not None and up._lock.locked():
+            if (up is not None and (str(up.root), up.epoch, up.instance) == (str(root), epoch, current)
+                    and up._lock.locked()):
                 raise _Failed(BUSY)
             login = _Login(ws, bot, epoch, root, line=MOVING)
             self._logins[sess] = login
-            self._items.pop((ws, bot), None)
+            up = self._take_instance(ws, bot, root, epoch, current)
         return sess, up, login.token
 
     def end_login(self, sess, token):
@@ -1117,16 +1171,27 @@ class Pool:
             login = self._logins.get(sess)
             return login if login is not None and login.token == token else None
 
-    def logins(self):
+    def logins(self, root=None):
         """[(ws, bot)] with a login window open now."""
         with self._lock:
-            return sorted((x.ws, x.bot) for x in self._logins.values() if x.line == LOGGING_IN)
+            rows = [(s, x) for s, x in self._logins.items() if x.line == LOGGING_IN]
+        return sorted((x.ws, x.bot) for s, x in rows if root is None or (
+            str(x.root) == str(root) and s == self._current_session(x.ws, x.bot, root)))
 
-    def login_session(self, ws, bot):
+    def _current_session(self, ws, bot, root):
+        epoch = browser.epochs(root).get(ws)
+        instance = browser_relay.bot_instance(bot, root)
+        if epoch is not None and instance is not None:
+            return session_name(ws, bot, "bot", epoch, instance)
+        return None
+
+    def login_session(self, ws, bot, root=None):
         """(session, token) of this bot's open login window, or None."""
+        session = self._current_session(ws, bot, root) if root is not None else None
         with self._lock:
             return next(((s, x.token) for s, x in self._logins.items()
-                         if (x.ws, x.bot) == (ws, bot) and x.line == LOGGING_IN), None)
+                         if (x.ws, x.bot) == (ws, bot) and x.line == LOGGING_IN
+                         and (root is None or s == session and str(x.root) == str(root))), None)
 
     def open_login(self, sess, token, up, url, root, home=None):
         """Close the bot's own child (`up`, from begin_login) and any daemon left of its session,
@@ -1200,7 +1265,7 @@ class Pool:
 
     def finish_login(self, ws, bot, root, home=None):
         """Done: close the login window (the engine saves its logins). True when it is gone."""
-        found = self.login_session(ws, bot)
+        found = self.login_session(ws, bot, root)
         return True if found is None else self.close_login(found[0], root, found[1], home)
 
     def close_login(self, sess, root, token, home=None):
@@ -1280,9 +1345,9 @@ def state_names(session):
     return [f"{key}-{session}{ext}" for key in (session, NAMESPACE) for ext in (".json.enc", ".json")]
 
 
-def state_files(ws, bot, epoch=None):
+def state_files(ws, bot, epoch=None, instance=""):
     """The state file names of one bot's sessions in `ws` and that epoch, both modes."""
-    return [n for mode in browser.MODES for n in state_names(session_name(ws, bot, mode, epoch))]
+    return [n for mode in browser.MODES for n in state_names(session_name(ws, bot, mode, epoch, instance))]
 
 
 def _session_of_state(name):
@@ -1324,18 +1389,22 @@ def found_sessions(home=None):
     return out
 
 
-def sessions_of(ws, epoch, bot_ids, home=None):
+def sessions_of(ws, epoch, bot_ids, home=None, root=None):
     """{session name: mode} of `ws` in that epoch: each known bot's names in both modes, plus any
-    plain-named session of that exact ws part and epoch found on disk (a bot no list knows).
+    plain-named session of that exact ws part or instance-bound session of that epoch on disk.
     Exact matches only: "acme" never reaches "acme-2", and another epoch is never listed."""
     out = {}
+    defs = bots.load_defs(data=root) if root is not None else {}
     for bot in {b for b in bot_ids if isinstance(b, str) and b}:
         for mode in browser.MODES:
             out[session_name(ws, bot, mode, epoch)] = mode
+            if bot in defs and defs[bot].instance:
+                out[session_name(ws, bot, mode, epoch, defs[bot].instance)] = mode
     wsp = session_part(ws)
+    prefix = browser_relay.instance_prefix(ws, epoch)
     for sess, mode in found_sessions(home).items():
         parsed = parse_session(sess)
-        if parsed[0] == wsp and parsed[1] == epoch:
+        if parsed[1] == epoch and (parsed[0] == wsp or sess.startswith(prefix)):
             out.setdefault(sess, mode)
     return out
 
@@ -1637,7 +1706,7 @@ def _held_close(up):
         up._done.set()
 
 
-def export_login(ws, bot, root, home=None, pool=None, busy=None):
+def export_login(ws, bot, root, home=None, pool=None, busy=None, instance=None):
     """This bot's saved bot-browser logins as plain state JSON (bytes), to move to a server.
     The session is held and closed first (refused while the bot is in a turn: `busy`, see
     Pool.hold). Nothing of a site bound to My Chrome is in it. Returns (bytes, dropped sites).
@@ -1646,7 +1715,7 @@ def export_login(ws, bot, root, home=None, pool=None, busy=None):
     epoch = browser.epochs(root).get(ws)
     if epoch is None:
         raise _Failed(NO_LOGIN)
-    sess, up, token = pool.hold(ws, bot, epoch, root, busy)
+    sess, up, token = pool.hold(ws, bot, epoch, root, busy, instance)
     try:
         _held_close(up)
         if not _settle_one(sess, "bot", root, home):
@@ -1679,7 +1748,7 @@ def export_login(ws, bot, root, home=None, pool=None, busy=None):
         pool.end_login(sess, token)
 
 
-def import_login(ws, bot, blob, root, epoch, home=None, pool=None, busy=None):
+def import_login(ws, bot, blob, root, epoch, home=None, pool=None, busy=None, instance=None):
     """Replace this bot's saved bot-browser logins with `blob` (plain state JSON from
     export_login), sealed with this data root's key straight into the engine's state file: no
     plain copy is written. The session is held and closed first; a turn of the bot (`busy`), a
@@ -1696,7 +1765,7 @@ def import_login(ws, bot, blob, root, epoch, home=None, pool=None, busy=None):
     key = _read_key(root)
     if key is None:
         raise _Failed(NO_KEY)
-    sess, up, token = pool.hold(ws, bot, epoch, root, busy)
+    sess, up, token = pool.hold(ws, bot, epoch, root, busy, instance)
     try:
         _held_close(up)
         if not _settle_one(sess, "bot", root, home):
@@ -1715,13 +1784,17 @@ def import_login(ws, bot, blob, root, epoch, home=None, pool=None, busy=None):
         try:
             with os.fdopen(fd, "wb") as f:
                 f.write(sealed)
-            os.replace(tmp, dest)
+            with browser.LOCK:
+                if instance is not None and browser_relay.bot_instance(bot, root) != instance:
+                    raise _Failed(BOT_DELETED)
+                os.replace(tmp, dest)
         except OSError:
+            raise _Failed("The login could not be saved here.") from None
+        finally:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-            raise _Failed("The login could not be saved here.") from None
         for name in state_names(sess):  # only now: any other file of this session is never restored
             if name != target:
                 try:

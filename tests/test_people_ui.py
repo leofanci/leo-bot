@@ -18,7 +18,7 @@ class PersonView(unittest.TestCase):
 
     def test_rail_skips_owner_reads_for_a_person(self):
         self.assertIn('person ? [] : api("/api/tree")', JS)
-        self.assertIn('person ? [] : api("/api/approvals" + q)', JS)
+        self.assertIn('person ? {} : api("/api/approvals" + q)', JS)
 
     def test_terminal_never_opens_for_a_person(self):
         self.assertIn("if (isPerson()) return;   // the terminal is the owner's", JS)

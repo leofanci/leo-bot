@@ -233,6 +233,17 @@ class SettingsScreen(unittest.TestCase):
         self.assertIn('projectSettings(w.id, "team", b.id)', team)
         self.assertNotIn('botSetupHtml(', APP_JS.split('async function renderEngines(', 1)[1].split('\n}\n', 1)[0])
 
+    def test_create_blank_or_from_template_and_pick_project_lead(self):
+        team = APP_JS.split('async function renderTeam(){', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('Start from scratch', team)
+        self.assertIn('My bots', team)
+        self.assertIn('id="bot-template"', team)
+        self.assertIn('id="project-lead"', team)
+        self.assertIn('Private skills', team)
+        # A project's own page and the one for every project offer the same form.
+        self.assertEqual(team.count('${newBotHtml()}'), 2)
+        self.assertNotIn('Each skill has one owner', team)
+
     def test_picture_picker_saves_only_the_picture_and_marks_the_selection(self):
         self.assertIn('function botPicturePicker(', APP_JS)
         picker = APP_JS.split('function botPicturePicker(', 1)[1].split('\n}\n', 1)[0]
@@ -372,7 +383,7 @@ class SettingsScreen(unittest.TestCase):
         console.log(JSON.stringify([...seen, c.f.value, note2.textContent]));'''
         self.assertEqual(json.loads(subprocess.check_output(['node', '-e', script], text=True)),
                          ['Unsaved changes', 'new', 'Unsaved changes', 'old', ''])
-        for key in ('keepDraft("about"', 'keepDraft(`project:${slug}`', 'keepDraft("new-bot"'):
+        for key in ('keepDraft("about"', 'keepDraft(`project:${slug}`'):   # a new bot's draft: test_hq_audit_ui
             self.assertIn(key, APP_JS)
 
     def test_loops_page_names_the_mode_new_loops_start_in(self):
