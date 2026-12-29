@@ -81,7 +81,7 @@ class Api(unittest.TestCase):
         self.assertEqual(code, 400)
         self.assertTrue(body["error"])
 
-    def test_edit_skill_moves_and_lists_broken_templates(self):
+    def test_edit_skill_preserves_existing_workflows(self):
         wf = self.root / "team" / "workflows"
         wf.mkdir(parents=True)
         (wf / "launch-x.md").write_text(
@@ -91,19 +91,26 @@ class Api(unittest.TestCase):
         code, body = request("POST", "/api/bots/data-analyst/edit",
                              {"ws": "acme", "fields": {"skills": ["market-sizing"]}})
         self.assertEqual(code, 200, body)
-        self.assertEqual(body["moved_from"], "research")
-        self.assertEqual(body["templates"], ["launch-x"])
-        self.assertEqual(body["moved"], [{"skill": "market-sizing", "from": "research",
-                                          "templates": ["launch-x"]}])
+        self.assertIn("market-sizing", self.bots("acme")["research"]["effective_skills"])
         self.assertIn("market-sizing", self.bots("acme")["data-analyst"]["skills"])
 
-    def test_edit_without_move_has_no_moved_from(self):
+    def test_project_lead_is_local_and_owner_only(self):
         self.new()
-        code, body = request("POST", "/api/bots/data-analyst/edit",
-                             {"ws": "acme", "fields": {"title": "Numbers"}})
-        self.assertEqual(code, 200, body)
-        self.assertIsNone(body["moved_from"])
-        self.assertEqual(body["moved"], [])
+        path = "/api/bots/data-analyst/lead"
+        self.assertNotEqual(request("POST", path, {"ws": "acme"}, owner=False)[0], 200)
+        for ws in ("hq", "demo", "missing"):
+            self.assertEqual(request("POST", path, {"ws": ws})[0], 400)
+        self.assertEqual(request("POST", path, {"ws": "acme"})[0], 200)
+        self.assertTrue(self.bots("acme")["data-analyst"]["lead"])
+        self.assertTrue(self.bots("demo")["cos"]["lead"])
+        self.assertEqual(self.bots("hq")["cos"]["name"], "Leo")
+        self.assertEqual(request("POST", "/api/bots/cos/active", {"ws": "acme", "active": False})[0], 200)
+        self.assertFalse(self.bots("acme")["cos"]["active"])
+        self.assertEqual(request("GET", "/api/rooms?ws=acme")[1]["rooms"][0]["lead"], "data-analyst")
+        self.assertEqual(request("POST", "/api/bots/data-analyst/active", {"ws": "acme", "active": False})[0], 400)
+        self.assertEqual(request("POST", "/api/bots/data-analyst/delete", {"ws": "acme"})[0], 200)
+        self.assertTrue(self.bots("acme")["cos"]["active"])
+        self.assertTrue(self.bots("acme")["cos"]["lead"])
 
     def test_invited_person_refused(self):
         for method, path in (("POST", "/api/bots/new"), ("POST", "/api/bots/cmo/edit"),
@@ -183,6 +190,8 @@ class Api(unittest.TestCase):
 
     def test_invited_person_rows_omit_body(self):
         from core import people
+        self.new(body="Private demo instructions")
+        self.new("other-bot", ws="demo", name="Off-project bot")
         people.set_public_url(self.root, "https://mac.tail1.example")
         _, code = people.create_invite(self.root, ws="acme", role="member", by="ceo")
         _, tok = people.join(self.root, code, "Pat")
@@ -190,6 +199,11 @@ class Api(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(body["bots"])
         self.assertTrue(all("body" not in b for b in body["bots"]))
+        self.assertNotIn("Private demo instructions", json.dumps(body))
+        self.assertNotIn("Off-project bot", json.dumps(body))
+        self.assertNotIn("private_skills", json.dumps(body))
+        self.assertEqual(request("POST", "/api/bots/data-analyst/lead", {"ws": "acme"},
+                                 owner=False, member=tok)[0], 403)
         self.assertNotIn("warnings", body)
 
 

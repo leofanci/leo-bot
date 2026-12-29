@@ -13,8 +13,10 @@ switches its own bots on/off and keeps its own memory. User data, gitignored:
   team/bot_instructions.json        the owner's standing instructions per bot: "*/bot" for every
                                     workspace, "slug/bot" for one (owner-only: bots never write it)
 
-Every skill always has exactly one owner: a switched-off bot's skills roll up
-to its nearest active manager. `cos` is the root and is always on. An add-on bot
+Several bots may list a skill; each one has exactly one default bot, which answers a bare
+/skill. A switched-off bot's skills roll up to its nearest active manager. `cos` is the root
+and leads every workspace until the owner picks another lead (`state.json` `lead`); the lead
+is always on. An add-on bot
 (`addon: yes`: a domain like sales or finance) starts off everywhere and, while off,
 its skills stay off every card: only an explicit /skill reaches them, run by `cos`.
 """
@@ -43,7 +45,8 @@ AVATAR_DIR = Path(paths.CODE) / "dashboard" / "vendor" / "avatars"
 def avatar_names():
     """The pictures a bot can wear: file stems under dashboard/vendor/avatars."""
     return frozenset(p.stem for p in AVATAR_DIR.glob("*.webp"))
-_MENTION_RE = re.compile(r"(?<![\w@/])@([a-z][a-z0-9-]*)\b")
+# A trailing hyphen is part of the handle, not a word boundary.
+_MENTION_RE = re.compile(r"(?<![\w@/])@([a-z0-9][a-z0-9-]*)(?![\w-])")
 
 
 @dataclass
@@ -64,11 +67,13 @@ class Bot:
     custom: bool = False  # a full record in the data folder (team/bots/<id>.md with `custom: yes`)
     edited: bool = False  # a shipped bot with an overlay in the data folder
     data_skills: bool = False  # its skills come from the data folder, so they beat a shipped card's
+    instance: str = ""  # immutable ID for a custom bot created by bot_store
 
 
 BOTS_DIR = "team/bots"  # under the data root: custom bots and overlays of shipped bots
 # Ids a custom bot never takes (skill and workflow names are checked on top of these).
 RESERVED_IDS = frozenset({CEO, HQ, ROOT_BOT, "all", "everyone", "here", "plan", "setup"})
+RESERVED_NEW_NAMES = RESERVED_IDS | {"self", "web"}
 
 
 def _parse(text):
@@ -180,6 +185,7 @@ def load_defs(root=paths.CODE, data=None):
             else (skills[0] if skills else ""),
             body=body, addon=fm.get("addon", "").lower() in ("yes", "true"),
             title=fm.get("title", ""), avatar=fm.get("avatar", ""), custom=True, data_skills=bool(skills),
+            instance=fm.get("instance", ""),
         )
     return out
 
@@ -208,7 +214,7 @@ def skill_clashes(defs):
         if b.data_skills:
             for s in b.skills:
                 by.setdefault(s, []).append(b.id)
-    return [f"skill {s} is on {', '.join('@' + i for i in sorted(ids))}: @{min(ids)} keeps it"
+    return [f"/{s} shared by {', '.join('@' + i for i in sorted(ids))}: @{min(ids)} is the default"
             for s, ids in sorted(by.items()) if len(ids) > 1]
 
 
@@ -242,16 +248,22 @@ def default_active(project=None):
     return on
 
 
-def load_state(root=ROOT, ws=HQ, project=None):
-    """{bot_id: on} for a workspace: saved choices over the smart defaults."""
-    defaults = default_active(project)
-    state = {b: b in defaults for b in load_defs(data=root)}
+def _settings(root, ws):
     try:
         data = json.loads((ws_dir(ws, root) / "state.json").read_text())
-        saved = data.get("active") if isinstance(data, dict) else None
-        state.update({k: bool(v) for k, v in (saved or {}).items() if k in state})
     except (OSError, ValueError):
-        pass
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_state(root=ROOT, ws=HQ, project=None, *, settings=None, defs=None):
+    """{bot_id: on} for a workspace: saved choices over the smart defaults."""
+    data = _settings(root, ws) if settings is None else settings
+    defaults = {ROOT_BOT} if data.get("templates") else default_active(project)
+    state = {b: b in defaults for b in (defs if defs is not None else load_defs(data=root))}
+    saved = data.get("active")
+    if isinstance(saved, dict):
+        state.update({k: bool(v) for k, v in saved.items() if k in state})
     return state
 
 
@@ -263,34 +275,62 @@ def _atomic_write(path, text):
     os.replace(tmp, path)
 
 
-def set_active(bot_id, active, root=ROOT, ws=HQ, project=None):
-    if bot_id not in load_defs(data=root):
-        raise ValueError(f"unknown bot: {bot_id}")
-    if bot_id == ROOT_BOT and not active:
-        raise ValueError("Chief of Staff is always on (other bots roll up to it)")
+def set_lead(bot_id, root, ws, project):
+    if not ws or ws == HQ:
+        raise ValueError("Leo leads HQ")
     with TEAM_LOCK:
-        state = load_state(root, ws, project)
-        state[bot_id] = bool(active)
-        _atomic_write(ws_dir(ws, root) / "state.json", json.dumps({"active": state}, indent=2) + "\n")
+        current = team(root, ws, project)
+        if not current.get(bot_id) or not current.bots[bot_id].active:
+            raise ValueError("Choose an active project bot")
+        data = _settings(root, ws)
+        data["lead"] = bot_id
+        _write_private(ws_dir(ws, root) / "state.json", data)
+
+
+def set_active(bot_id, active, root=ROOT, ws=HQ, project=None):
+    with TEAM_LOCK:
+        current = team(root, ws, project)
+        if bot_id not in current.bots:
+            raise ValueError(f"unknown bot: {bot_id}")
+        if bot_id == current.lead and not active:
+            raise ValueError("Leo leads HQ" if ws == HQ else "Choose a different lead first")
+        data = _settings(root, ws)
+        data["active"] = {b.id: b.active for b in current.bots.values()}
+        data["active"][bot_id] = bool(active)
+        _write_private(ws_dir(ws, root) / "state.json", data)
     return team(root, ws, project)
 
 
 class Team:
-    def __init__(self, defs, state):
+    def __init__(self, defs, state, *, lead=ROOT_BOT, templates=False):
+        self.ws = HQ
+        self.recommended = set()
+        self.private_skills = {}
+        self.lead = lead if isinstance(lead, str) and lead in defs and state.get(lead) else ROOT_BOT
         self.bots = defs
         for b in defs.values():
-            b.active = b.id == ROOT_BOT or state.get(b.id, True)
+            b.active = b.id == self.lead or state.get(b.id, True)
+            if not b.active and (templates or b.custom or b.id == ROOT_BOT):
+                b.addon = True
         self._owner = {}
         self._held = _holders(defs)
+        for b in defs.values():
+            if b.active:
+                for skill in b.skills:
+                    if not defs[self._held[skill]].active:
+                        self._held[skill] = b.id
         for s, bid in self._held.items():
             b = defs[bid]
             if b.addon and not b.active:  # off add-on: no menu carries its skills (owner() → cos)
                 continue
             self._owner[s] = self._roll_up(bid)
         for b in defs.values():
-            b.covering = [o.id for o in defs.values()
-                          if not o.active and not o.addon and self._own(o)
-                          and self._roll_up(o.id) == b.id]
+            b.covering = []
+        for b in defs.values():
+            if not b.active and not b.addon and self._own(b):
+                manager = self.get(self._roll_up(b.id))
+                if manager:
+                    manager.covering.append(b.id)
 
     def _own(self, b):
         """The skills on b's card that b actually holds (a data bot may have taken some)."""
@@ -311,7 +351,7 @@ class Team:
             if b and b.active:
                 return bot_id
             bot_id = self.manager(bot_id)
-        return ROOT_BOT
+        return self.lead
 
     def get(self, bot_id):
         return self.bots.get(bot_id)
@@ -322,7 +362,7 @@ class Team:
 
     def owner(self, skill):
         """Active bot that answers for this skill (unknown skills → cos)."""
-        return self._owner.get(skill, ROOT_BOT)
+        return self._owner.get(skill, self.lead)
 
     def hidden_skills(self):
         """Skills of switched-off add-on bots: on no card, matched by no wording."""
@@ -333,7 +373,7 @@ class Team:
         b = self.bots.get(bot_id)
         if not b or not b.active:
             return []
-        own = self._own(b)
+        own = list(b.skills)
         extra = [s for s, o in self._owner.items() if o == bot_id and s not in own]
         return own + extra
 
@@ -359,7 +399,7 @@ class Team:
         pics = avatar_names()
         return [{
             "id": b.id, "name": b.name, "handle": b.handle, "icon": b.icon,
-            "reports_to": b.reports_to, "manager": self.manager(b.id),
+            "reports_to": b.reports_to, "manager": b.reports_to,
             "active": b.active, "locked": b.id == ROOT_BOT,
             "skills": list(b.skills), "effective_skills": self.skills_of(b.id),
             "covering": b.covering, "default_skill": b.default_skill,
@@ -388,12 +428,46 @@ class Team:
         return out
 
 
+def private_skills(ws, root):
+    path = ws_dir(ws, root) / "skills.json"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError("invalid workspace skill path")
+    try:
+        skills = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(skills, dict) or not all(
+            isinstance(s, dict) and isinstance(s.get("body"), str)
+            and isinstance(s.get("members"), list) and all(isinstance(m, str) for m in s["members"])
+            for s in skills.values()):
+        raise ValueError("invalid workspace skills")
+    return skills
+
+
+def has_private_skill(name, root):
+    if name in private_skills(HQ, root):
+        return True
+    projects = Path(root) / "projects"
+    if not projects.is_dir():
+        return False
+    return any(name in private_skills(p.name, root) for p in projects.iterdir()
+               if _SLUG_RE.fullmatch(p.name) and not p.is_symlink() and p.is_dir())
+
+
 def team(root=ROOT, ws=HQ, project=None):
     """One workspace's team: on/off read from data `root` (smart defaults
     from the `project` record until the user changes them)."""
-    t = Team(load_defs(data=root), load_state(root, ws, project))
+    settings = _settings(root, ws)
+    defs = load_defs(data=root)
+    state = load_state(root, ws, project, settings=settings, defs=defs)
+    t = Team(defs, state, lead=settings.get("lead") if ws != HQ else ROOT_BOT,
+             templates=bool(settings.get("templates")))
     t.ws = ws or HQ
-    t.recommended = default_active(project)
+    try:
+        t.private_skills = private_skills(t.ws, root)
+    except (OSError, ValueError):
+        pass  # Never fall back to another workspace's skills.
+    t.recommended = {t.lead} if settings.get("templates") else default_active(project)
     return t
 
 

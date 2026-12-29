@@ -81,13 +81,15 @@ Five domain bots ship switched off in every workspace. Switch one on in the work
 | @ops, Operations Lead | weekly-plan, process-doc, vendor-compare |
 | @people, People Lead | role-scope, interview-plan, onboarding-plan |
 
-- While an add-on bot is off, its skills are on no bot's card, so they cost nothing per message. Typing `/<skill>` still runs it, as @cos.
+- When a template is off, its skills are not added to the lead's menu. You can still type `/<skill>` to run it with the default responder.
 - They draft and recommend. Sending, paying, signing, buying and posting stay your actions, or wait for your approval.
 - *contract-check*, *runway-plan* and *unit-economics* are not legal, tax or investment advice. They flag what to confirm with a professional.
 
 ## Changing your team
 
-You can change your team yourself, or ask @cos to propose the change in chat. Nothing changes until you approve.
+HQ is your private space with Leo, your Chief of Staff (`@cos`). Open **Daily briefing** to review pending decisions, failed jobs and upcoming deadlines across projects. Nobody else joins HQ.
+
+New projects start with Leo, plus any bot you tick when you create them. Existing projects keep their teams. Under **Settings, Projects**, open a project to switch bots on and to choose its lead. The lead answers new #general threads and can propose new bots. You can switch Leo off in that project after choosing another lead. DMs and topic channels keep their own routing.
 
 ### Settings
 
@@ -107,9 +109,10 @@ The settings button on top of a bot's chat opens its page for that project.
 - The lines below say what the bot can do there right now, in plain words.
 - **Only in** a project: what to do there (it saves itself while you type), a level for each connected account, and its browser. Engine, file access, memory, skills and usage are under More. These instructions are added to the ones for every project. The first choice of each engine, model or file access list follows the wider setting and names it.
 - **Every project**: where it works, picture, name, what it does, extra instructions, skills, engine and file access.
-- **Add a bot**, under each project: switch on one you have, or make a new one. A name and what it does are enough. The @handle comes from the name, and the new bot changes files only when you tag it.
-- A skill has one owner, so ticking a skill another bot holds moves it here. The screen warns you first and names any workflow that uses it.
-- **Reset to the original** undoes your edits to a bot that came with Leo Bot. **Duplicate** copies any bot. **Delete** is on bots you made yourself.
+- **Add a bot**, under each project: switch on one you have, or make a new one. Start from scratch, or from a template to copy its role and skills. A name is enough: leave the job empty and the bot asks about it in its chat. The @handle comes from the name, and the new bot changes files only when you tag it. Memory, access and connected accounts are never copied. Keep project facts out of its shared profile.
+- **Project lead**, on top of a project's bots: who answers new #general threads. The lead cannot be switched off until you choose another one.
+- Several bots can use the same skill. Tag a bot to choose it, or type `/skill` alone for the one that answers by default.
+- **Reset to the original** undoes your edits to a bot that came with Leo Bot. **Duplicate** copies any bot without its skills: tick the ones the copy should use. **Delete** is on bots you made yourself.
 - **History** lists the applied changes per bot. Changes you asked a bot for, in chat, can be undone from here.
 
 ### Apps: accounts and permissions
@@ -126,22 +129,24 @@ Each account has its own level, also when one bot uses two accounts of the same 
 
 ### Changes proposed in chat
 
-Ask @cos in your own private thread, for example "add a data analyst bot that reports to research". For a new bot @cos asks up to three short questions first (what it is for, who it reports to, what it may touch), unless your request already answers them. Then it shows one card.
+In a private thread, ask Leo or your project lead to create a bot. Describe its job, who it reports to and what it may touch. Review the proposal before approving it.
+
+Ask any active bot to propose a private skill, revise one or assign it to several bots. Check the full instructions and recipients on the card. Approval replaces the recipient list for that skill in this workspace only. Type `/skill-name` to run a custom skill with its first active recipient, or `@handle /skill-name` to choose another recipient. A built-in skill keeps its normal default responder. Give a modified version a new name. Private skills are for your private chats, not shared conversations or scheduled jobs.
 
 - One card holds the whole change: new bots, edits to a bot, access levels, switching a bot on or off in this workspace, and a channel with its lead and members. A card holds at most 12 changes and 4 new bots.
-- Each change shows a before and after line. A new bot shows its full role text. Access raises and skill moves are marked.
+- Each change shows a before and after line. A new bot shows its full role text. Access raises and shared skills are marked.
 - **Approve** applies every change together. If a bot was deleted since the draft, or a check now fails (access above the proposer's level, an engine or skill no longer valid), nothing is applied and the card says so. A plain field someone else changed in between is not checked for and gets overwritten. The card works once, then shows "Applied" with **Undo**.
 - **Reject** takes an optional note. It goes to the bot as your next message.
-- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete in Settings, Bots. A new channel with messages stays, and the rest is undone.
+- **Undo** puts the old values back, but only while each one still holds the value the card set. Otherwise it says what changed since and does nothing. Undo on a new bot deletes it only while it has no memory and no turns; after that, use Delete in Settings, All bots. A new channel with messages stays, and the rest is undone.
 - A block that fails its checks shows "The team change did not hold up" with the reason, and no card.
 - Models are the tiers Auto, Fast and Strong. A card never names a raw model id.
 
 ### Limits
 
-- Only @cos proposes changes to other bots or to channels.
-- Any bot can propose changes to itself, but only its name, icon, title, role text and model. Never its access, skills or who it reports to.
+- Only Leo can propose changes to existing teammates or channels. Project leads can propose new teammates but cannot grant access.
+- Any bot can propose changes to its own name, icon, title, role text and model. Private skill proposals are separate from global profile edits.
 - Access never goes above the level of the bot that proposed it.
-- After a conversation has read outside content (a web page, mail, app data), no card may raise access, create a bot, change role text, move a skill to another bot, or change who a bot reports to. The card says to start a fresh thread. Model changes, switching bots on or off and channel changes still work.
+- After a conversation has read outside content (a web page, mail, app data), no card may raise access, create a bot, change role text, write or assign skills, or change who a bot reports to. The card says to start a fresh thread. Model changes, switching bots on or off and channel changes still work.
 - Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
 
 ### A bot that sets itself up

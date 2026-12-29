@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core import bot_store
 from dashboard import browser_relay
 from dashboard import browser_upstream as bu
 
@@ -109,6 +110,79 @@ class Base(unittest.TestCase):
 
 
 class Children(Base):
+    def test_legacy_custom_bot_keeps_its_session_until_recreated(self):
+        profile = bot_store._file(self.root, "profile-a")
+        profile.parent.mkdir(parents=True)
+        profile.write_text(bot_store._render({"name": "Demo", "custom": "yes"}, ""))
+        old = self.pool.get("acme", "profile-a", "bot", self.root)
+        self.assertEqual(old.session, "acme-aaaaaa--profile-a")
+        bot_store.update("profile-a", {"body": "Demo"}, self.root)
+        self.assertIs(self.pool.get("acme", "profile-a", "bot", self.root), old)
+        bot_store.delete("profile-a", self.root)
+        bot_store.create("profile-a", {"name": "Demo"}, self.root)
+        new = self.pool.get("acme", "profile-a", "bot", self.root)
+        self.assertNotEqual(new.session, old.session)
+
+    def test_recreated_bot_gets_a_new_engine_session(self):
+        fields = {"name": "Demo"}
+        bot_store.create("profile-a", fields, self.root)
+        old = self.pool.get("acme", "profile-a", "bot", self.root)
+        old.forward({"id": 1, "method": "tools/list"}, None)
+
+        bot_store.delete("profile-a", self.root)
+        bot_store.create("profile-a", fields, self.root)
+        new = self.pool.get("acme", "profile-a", "bot", self.root)
+        new.forward({"id": 2, "method": "tools/list"}, None)
+
+        self.assertNotEqual(old.session, new.session)
+        self.assertTrue(old.closed)
+        self.assertEqual([row["env"]["AGENT_BROWSER_SESSION"] for row in self.log("start")],
+                         [old.session, new.session])
+
+    def test_login_hold_and_workspace_cleanup_use_current_engine_session(self):
+        bot_store.create("profile-a", {"name": "Demo"}, self.root)
+        up = self.pool.get("acme", "profile-a", "bot", self.root)
+        sess, held, token = self.pool.begin_login("acme", "profile-a", up.epoch, self.root)
+        self.assertEqual(sess, up.session)
+        self.assertIs(held, up)
+        self.assertTrue(self.pool.get("acme", "profile-a", "bot", self.root).closed)
+        self.pool.end_login(sess, token)
+
+        saved = bu.state_dir(self.home) / bu.state_names(sess)[0]
+        saved.parent.mkdir(parents=True)
+        saved.write_text("synthetic state")
+        self.assertIn(sess, bu.sessions_of("acme", up.epoch, [], self.home))
+        self.assertNotIn(sess, bu.sessions_of("demo", up.epoch, [], self.home))
+        self.assertNotIn(sess, bu.sessions_of("acme", "bbbbbb", [], self.home))
+
+    def test_replaced_bot_refuses_a_frame_bound_to_the_old_instance(self):
+        fields = {"name": "Demo"}
+        instance = bot_store.create("profile-a", fields, self.root)
+        bot_store.delete("profile-a", self.root)
+        bot_store.create("profile-a", fields, self.root)
+        self.assertTrue(self.pool.get("acme", "profile-a", "bot", self.root,
+                                      ctx={"bot_instance": instance}).closed)
+        self.assertFalse(self.pool.get("acme", "profile-a", "bot", self.root).closed)
+
+    def test_delayed_delete_cleanup_never_touches_replacement_state(self):
+        fields = {"name": "Demo"}
+        instance = bot_store.create("profile-a", fields, self.root)
+        old = self.pool.get("acme", "profile-a", "bot", self.root)
+        bot_store.delete("profile-a", self.root)
+        bot_store.create("profile-a", fields, self.root)
+        new = self.pool.get("acme", "profile-a", "bot", self.root)
+        folder = bu.state_dir(self.home)
+        folder.mkdir(parents=True)
+        old_file, new_file = (folder / bu.state_names(up.session)[0] for up in (old, new))
+        old_file.write_text("old synthetic state")
+        new_file.write_text("new synthetic state")
+
+        self.pool.tidy_bot("profile-a", instance, {"acme": old.epoch}, self.root, home=self.home)
+
+        self.assertFalse(old_file.exists())
+        self.assertEqual(new_file.read_text(), "new synthetic state")
+        self.assertFalse(new.closed)
+
     def test_one_child_per_bot(self):
         a = self.pool.get("acme", "b1", "bot", self.root)
         self.assertIs(self.pool.get("acme", "b1", "bot", self.root), a)

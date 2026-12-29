@@ -39,10 +39,11 @@ import secrets
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from core import app_preview, app_rules, bots, browser, integrations
+from core import app_preview, app_rules, bots, browser, integrations, jobs
 
 MARKER_RE = re.compile(r"^[ \t>*_-]*APPROVAL:[*_ \t]*(.+?)[ \t*_]*$", re.M)
 SUMMARY_MAX = 200
@@ -67,6 +68,31 @@ STALE_NOTE = "May or may not have gone out. Check the app."
 JOB_STALE_NOTE = "May or may not be saved. Check Team, Scheduled jobs."
 # Every read-modify-write holds this: the relay thread writes here too.
 LOCK = threading.RLock()
+_LIVE = {}  # (store path, approval id) -> executions; guarded by LOCK
+
+
+@contextmanager
+def execution(root):
+    """Track claims through the operation and its follow-up writes, without holding LOCK."""
+    path = _path(root).resolve()
+    registered = []
+
+    def track(rec):  # called under LOCK with the committed claim
+        key = (path, rec["id"])
+        job = rec.get("job") or {}
+        target = (jobs.get(root, job["job_id"]) or {}) if job.get("job_id") else {}
+        involved = {rec.get("bot"), (job.get("fields") or {}).get("bot"), target.get("bot")}
+        _LIVE.setdefault(key, []).append(involved)
+        registered.append((key, involved))
+
+    try:
+        yield track
+    finally:
+        with LOCK:
+            for key, involved in registered:
+                _LIVE[key].remove(involved)
+                if not _LIVE[key]:
+                    del _LIVE[key]
 
 
 def extract(reply):
@@ -225,16 +251,17 @@ def pending(root=bots.ROOT, ws=None):
     """Open approvals, newest first; `ws` other than HQ narrows to one workspace."""
     with LOCK:
         rows = load(root)
-        if _housekeep(rows):
+        if _housekeep(rows, root):
             _save(root, rows)
     rows = [r for r in rows if r.get("status") == "pending"
             and (not ws or ws == bots.HQ or r.get("ws") == ws)]
     return sorted(rows, key=lambda r: r.get("created") or 0, reverse=True)
 
 
-def _housekeep(rows):
+def _housekeep(rows, root):
     """Expire week-old held rows; a run cut off by a restart is failed, never re-run."""
     now, changed = time.time(), False
+    path = _path(root).resolve()
     for r in rows:
         if not _is_held(r):
             continue
@@ -242,7 +269,8 @@ def _housekeep(rows):
             r["status"], r["resolved"], changed = "expired", now, True
         elif r.get("status") == "approved" and _is_send(r) and now - (r.get("approved_at") or 0) > PLAN_TTL:
             r["status"], r["resolved"], changed = "expired", now, True
-        elif r.get("status") == "running" and now - (r.get("started") or 0) > RUNNING_STALE:
+        elif (r.get("status") == "running" and now - (r.get("started") or 0) > RUNNING_STALE
+              and (path, r.get("id")) not in _LIVE):
             r.update(status="failed", result=JOB_STALE_NOTE if r.get("kind") in (JOB, CONTRA, VERDICT) else STALE_NOTE,
                      resolved=now)
             changed = True
@@ -298,7 +326,7 @@ def start_app_run(root=bots.ROOT, *, ws, room, chat, bot, person, toolkit, slug,
     rec.update(status="running", started=now, auto=True)
     with LOCK:
         rows = load(root)
-        _housekeep(rows)
+        _housekeep(rows, root)
         if daily and _is_app_send(rec) and count_app_sends(rows, account, now) >= daily:
             return None
         rows.append(rec)
@@ -373,14 +401,14 @@ def withdraw_send(aid, root=bots.ROOT):
     return _mutate_held(aid, root, fn, kinds=(APP,))
 
 
-def approve_send(aid, root=bots.ROOT):
+def approve_send(aid, root=bots.ROOT, *, track=None):
     """pending -> approved for one planned browser send, once."""
     def fn(r):
         if not _is_send(r):
             raise ValueError("not a browser send")
         _need(r, "pending")
         r.update(status="approved", approved_at=time.time())
-    return _mutate_held(aid, root, fn, kinds=(APP,))
+    return _mutate_held(aid, root, fn, kinds=(APP,), track=track)
 
 
 def _send_site(r, root, listed):
@@ -397,7 +425,7 @@ def _count_sends(rows, site, root, now):
 
 
 def claim_send(root=bots.ROOT, *, ws, room=None, chat=None, bot, person=None, url, text, daily=None,
-               planned, now=None, gap=None):
+               planned, now=None, gap=None, track=None):
     """Start one browser send, atomically with the daily cap: ("capped" | "no_plan" | "ok", record),
     or ("wait", seconds left) when the newest send on the page's site (every bot, every
     workspace) started less than `gap` seconds ago. Nothing is written for "wait".
@@ -412,7 +440,7 @@ def claim_send(root=bots.ROOT, *, ws, room=None, chat=None, bot, person=None, ur
     place, want = _place(url), _norm(text)
     with LOCK:
         rows = load(root)
-        _housekeep(rows)
+        _housekeep(rows, root)
         if daily and _count_sends(rows, site, root, now) >= daily:
             return "capped", None
         if gap:
@@ -439,6 +467,8 @@ def claim_send(root=bots.ROOT, *, ws, room=None, chat=None, bot, person=None, ur
             rows.append(rec)
         rec.update(status="running", started=now)
         _save(root, rows)
+        if track is not None:
+            track(rec)
         return "ok", dict(rec)
 
 
@@ -522,8 +552,43 @@ def receipts(root=bots.ROOT, ws=None, now=None):
     """Job receipts that still offer Undo, newest first; `ws` other than HQ narrows."""
     now = time.time() if now is None else now
     rows = [r for r in load(root) if r.get("kind") == JOB and r.get("receipt") and r.get("status") == "done"
+            and r.get("undo")
             and now - (r.get("created") or 0) <= RECEIPT_TTL and (not ws or ws == bots.HQ or r.get("ws") == ws)]
     return sorted(rows, key=lambda r: r.get("created") or 0, reverse=True)
+
+
+def _after_bot_delete(root, bot, job_ids):
+    """Replacement contents, or None if unchanged. Caller holds LOCK through commit."""
+    refusal = f"@{bot} has an approval still running. Try deleting it again when it finishes."
+    path = _path(root).resolve()
+    if any(path == store and any(bot in involved for involved in runs)
+           for (store, _), runs in _LIVE.items()):
+        raise ValueError(refusal)
+    try:
+        data = json.loads(_path(root).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    rows = data.get("approvals") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("invalid bot approvals")
+    changed = False
+    now = time.time()
+    for row in rows:
+        job = row.get("job") or {}
+        undo = row.get("undo") or {}
+        targets_bot = (row.get("bot") == bot or job.get("job_id") in job_ids
+                       or (job.get("fields") or {}).get("bot") == bot)
+        if targets_bot and row.get("status") == "running":
+            if now - (row.get("started") or 0) <= RUNNING_STALE:
+                raise ValueError(refusal)
+            changed |= _housekeep([row], root)
+        if targets_bot and row.get("status") in ("pending", "approved"):
+            row.update(status="rejected", resolved=now, result="Bot deleted.")
+            changed = True
+        if undo and (targets_bot or row.get("job_id") in job_ids or (undo.get("job") or {}).get("bot") == bot):
+            row.pop("undo")
+            changed = True
+    return data if changed else None
 
 
 SENT_LIMIT = 50
@@ -561,6 +626,8 @@ def undo_receipt(aid, apply, root=bots.ROOT, now=None):
         if not r.get("receipt"):
             raise ValueError("no such receipt")
         _need(r, "done")
+        if not r.get("undo"):
+            raise ValueError("This change can no longer be undone.")
         if now - (r.get("created") or 0) > RECEIPT_TTL:
             raise ValueError("too old to undo: change it in Settings, All bots")
         line = apply(r.get("undo") or {})
@@ -621,15 +688,17 @@ def get(aid, root=bots.ROOT):
     return next((r for r in load(root) if r.get("id") == aid), None)
 
 
-def _mutate_held(aid, root, fn, kinds=HELD):
+def _mutate_held(aid, root, fn, kinds=HELD, *, track=None):
     with LOCK:
         rows = load(root)
-        _housekeep(rows)
+        _housekeep(rows, root)
         rec = next((r for r in rows if r.get("id") == aid and r.get("kind") in kinds), None)
         if rec is None:
             raise ValueError("no such app action" if kinds == (APP,) else "no such card")
         fn(rec)
         _save(root, rows)
+        if track is not None:
+            track(rec)
         return dict(rec)
 
 
@@ -638,7 +707,7 @@ def _need(rec, status):
         raise ValueError(f"not {status}")
 
 
-def claim(aid, root=bots.ROOT, daily=None, account=None):
+def claim(aid, root=bots.ROOT, daily=None, account=None, *, track=None):
     """pending -> running, once: a double click or a second tab cannot run it twice. With
     `daily`, a send whose account (`account`, the one it runs as, else the row's) already made
     that many sends today raises ValueError("capped") and stays pending. `account` is written on
@@ -656,7 +725,7 @@ def claim(aid, root=bots.ROOT, daily=None, account=None):
             if account and action is not None:
                 action["account"] = account
             r.update(status="running", started=now)
-        return _mutate_held(aid, root, fn)
+        return _mutate_held(aid, root, fn, track=track)
 
 
 def finish(aid, status, result, root=bots.ROOT):

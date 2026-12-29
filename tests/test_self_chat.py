@@ -19,6 +19,7 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
 class _Team:
     ws = "acme"
+    lead = "cos"
 
     def ordered(self):
         return []

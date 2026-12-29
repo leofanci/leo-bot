@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # repo root
 from dashboard import chat_session, db, fileops, job_cards, tokensave_bridge  # noqa: E402
+from dashboard.engines.base import MEMORY_ACTOR_ENV  # noqa: E402
 from core import bots, canvases, folders, jobs, memory, paths, skill_loads  # noqa: E402
 from core.ids import (  # noqa: E402
     bare_slug,
@@ -406,8 +407,18 @@ def _build_parser():
     p.add_argument("--text", required=True)
     p.add_argument("--type", choices=memory.TYPES, default="fact",
                    help="decision and preference are pinned: always on the bot's card, never dropped")
-    p.set_defaults(_run=lambda a: {"path": memory.remember(a.bot, a.text, a.project, root=bots.ROOT,
-                                                           type=a.type)})
+
+    def _remember(a):
+        actor = os.environ.get(MEMORY_ACTOR_ENV)
+        instance = None
+        if actor is not None:
+            bot, sep, instance = actor.partition(":")
+            if not sep or bot != a.bot:
+                raise fileops.ActionError("a bot turn can only write its own memory")
+        return {"path": memory.remember(a.bot, a.text, a.project, root=bots.ROOT, type=a.type,
+                                        expected_instance=instance)}
+
+    p.set_defaults(_run=_remember)
 
     p = sub.add_parser("get-memory", help="Read a bot's memory (per project, or HQ)")
     p.add_argument("--bot", required=True)

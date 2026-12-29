@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from core import runners
+from core import bot_store, runners
 from dashboard import browser_lent, browser_relay
 from dashboard import browser_upstream as bu
 from dashboard import runner as runner_client
@@ -92,6 +92,30 @@ class Base(unittest.TestCase):
 
 
 class Lent(Base):
+    def test_recreated_bot_uses_a_different_lent_tab_key(self):
+        br = self.runner("rn-a", "owner")
+        ctx = {"runner_owner": "owner"}
+        pool = bu.Pool()
+        fields = {"name": "Demo"}
+        with mock.patch.object(bu.browser, "epochs", return_value={"demo": EPOCH}), \
+                mock.patch.object(bu.runners, "HUB", self.hub), \
+                mock.patch.dict(os.environ, {"LEOBOT_DEPLOYMENT": "server"}):
+            bot_store.create("profile-a", fields, self.root)
+            old = pool.get("demo", "profile-a", "my_chrome", self.root, ctx=ctx)
+            old.POLL = 0.05
+            old.forward(call(1, P + "get_title"), None)
+            bot_store.delete("profile-a", self.root)
+            bot_store.create("profile-a", fields, self.root)
+            new = pool.get("demo", "profile-a", "my_chrome", self.root, ctx=ctx)
+            new.POLL = 0.05
+            new.forward(call(2, P + "get_title"), None)
+
+        self.assertTrue(old.closed)
+        self.assertNotEqual(old.typed_key, new.typed_key)
+        jobs = [j for j in br.jobs if j["op"] == "call"]
+        self.assertEqual(len(jobs), 2)
+        self.assertNotEqual(jobs[0]["bot"], jobs[1]["bot"])
+
     def test_frames_go_to_owner_runner_only(self):
         a = self.runner("rn-a", "profile-a")
         b = self.runner("rn-b", "profile-b")

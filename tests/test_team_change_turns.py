@@ -118,6 +118,18 @@ class _TurnBase(unittest.TestCase):
 
 
 class TeamTurns(_TurnBase):
+    def test_owner_chosen_lead_can_propose_but_not_grant_access(self):
+        server.bots.set_lead("research", self.root, "acme", self.tree[0])
+        idx = self.offer("TEAM: Helper\n1. create: demo | name: Demo | instructions: Check assumptions.")
+        self.assertEqual(self.sess._last_bot, "research")
+        self.assertIn("As project lead", self.runs[-1]["text"])
+        self.assertNotIn("demo", server.bots.load_defs(data=self.root))
+        self.assertEqual(self.post("approve", msg=idx)[0], 200)
+        self.assertTrue(server.bots.team(self.root, "acme", {}).get("demo").active)
+        self.assertFalse(server.bots.team(self.root).get("demo").active)
+        _, rec = self.ask("@research change access", ["TEAM: Access\n1. access: demo | level: full"])
+        self.assertNotIn("team", self.bot_msgs(rec)[-1])
+
     def test_cos_block_becomes_card(self):
         out, rec = self.ask("make cmo faster", [GOOD])
         ev = [e for e in events(out) if "team" in e][-1]

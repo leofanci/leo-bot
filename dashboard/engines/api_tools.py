@@ -19,6 +19,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import stat
@@ -550,6 +551,9 @@ def run_command(command, folder, policy, turn, review=None, box=None):
         ok, why = review(command, cwd)
         if not ok:
             return f"Your reviewer refused this command: {why}", True
+    if box is not None and run and run == shell_rules.osctl_command(command):
+        # Keep the turn binding without passing it to a general-purpose shell.
+        return box.run("osctl", {"args": shlex.split(command)[3:]})
     env = {k: v for k, v in os.environ.items() if not k.startswith("LEOBOT_")}
     argv = ["/bin/bash", "-c", run] if run else ["/bin/bash", "-lc", command]
     # Output goes to files, not pipes: a server the command leaves running in the background
@@ -672,6 +676,7 @@ class ToolBox:
         t = self.tokens
         return {"ws": p.workspace or "hq", "readonly": p.readonly, "apps_used": p.apps_used,
                 "shared": p.shared, "engine": self.engine_id,
+                "memory_actor": p.memory_actor,
                 "chat": p.chat, "job": p.job, "job_mode": p.job_mode, "code_folder": p.code_folder,
                 "gate_token": getattr(t, "gate_token", None), "gate_port": getattr(t, "gate_port", None),
                 "canvas_token": getattr(t, "canvas_token", None), "canvas_port": getattr(t, "canvas_port", None)}

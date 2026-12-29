@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from core import bot_store, bots, memory, rooms
+from core import bot_store, bots, memory, rooms, skill_loads
 from dashboard.engines import config
 
 MAX_OPS = 12
@@ -31,7 +31,7 @@ WHY_MAX = 300
 NOTICE = "The team change did not hold up: {why}"
 FRESH_THREAD = "Start a fresh thread for this change: this one has read outside content."
 
-KINDS = ("create", "update", "access", "switch", "channel")
+KINDS = ("create", "update", "access", "switch", "channel", "skill")
 _BOT_KEYS = ("name", "icon", "title", "reports_to", "skills", "default_skill", "model", "engine", "scope")
 _KEYS = {
     "create": _BOT_KEYS + ("instructions",),
@@ -39,6 +39,7 @@ _KEYS = {
     "access": ("level", "scope"),
     "switch": ("on",),
     "channel": ("lead", "members"),
+    "skill": ("members", "instructions"),
 }
 _TEXT_KEYS = ("instructions", "instructions+")
 # What a bot may change about itself.
@@ -259,13 +260,14 @@ def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str
         out.append(f"at most {MAX_OPS} operations in one block")
     if sum(o.kind == "create" for o in ops) > MAX_CREATE:
         out.append(f"at most {MAX_CREATE} new bots in one block")
-    if outside and any(o.kind in ("access", "create")
+    if outside and any(o.kind in ("access", "create", "skill")
                        or {"body", "body_append", "skills", "reports_to"} & o.fields.keys()
                        for o in ops):
         out.append(FRESH_THREAD)
     defs = {k: dataclasses.replace(b) for k, b in team.bots.items()}
     active = {k: b.active for k, b in defs.items()}
-    active[bots.ROOT_BOT] = True
+    if not active.get(proposer) and proposer == bots.ROOT_BOT:
+        out.append("Leo is off in this project")
     stored_def = {}
     level = access_of(proposer)
     cap = config.ACCESS.index(level) if level in config.ACCESS else 0
@@ -275,15 +277,47 @@ def problems(change, proposer, team, ws, outside, access_of: Callable[[str], str
         except ValueError:
             out.append(f"unknown workspace: {ws}")
     caps = (cap, _every_cap(proposer, cap, root))
+    skills = [op.target for op in ops if op.kind == "skill"]
+    new_bots = {op.target for op in ops if op.kind == "create"}
+    if len(skills) != len(set(skills)):
+        out.append("give each skill only once")
     for n, op in enumerate(ops, 1):
-        found = _op_problems(op, proposer, defs, active, stored_def, caps, ws, root, engine_status)
+        if op.kind == "switch" and op.target == team.lead and not op.fields["on"] and team.lead != bots.ROOT_BOT:
+            found = ["choose a different project lead first"]
+        elif op.kind == "skill":
+            found = (["invalid or reserved skill name"] if op.target in new_bots
+                     else _skill_problems(op, proposer, active, ws, root))
+        elif op.kind == "create" and proposer != bots.ROOT_BOT and proposer == team.lead and active.get(proposer):
+            found = _create(op, defs, active, stored_def, root, engine_status)
+        else:
+            found = _op_problems(op, proposer, defs, active, stored_def, caps, ws, root, engine_status)
         out += [f"op {n}: {p}" for p in found]
     return out
 
 
+def _skill_problems(op, proposer, active, ws, root):
+    name, members = op.target, op.fields.get("members")
+    if not active.get(proposer) or not members or not all(active.get(b) for b in members):
+        return ["skill needs an active proposer and active members here"]
+    if (not re.fullmatch(r"[a-z][a-z0-9-]{1,49}", name) or name in active
+            or name in bots.RESERVED_NEW_NAMES or name in bot_store._workflow_names(root)):
+        return ["invalid or reserved skill name"]
+    try:
+        old = bots.private_skills(ws, root).get(name, {})
+    except (ValueError, OSError):
+        return ["cannot read workspace skills"]
+    body = op.fields.get("body", old.get("body", ""))
+    if name in skill_loads.names():
+        if body:
+            return ["use a new name for a variant of a built-in skill"]
+    elif not body or len(body) > 8000:
+        return ["skill needs instructions of 1 to 8000 characters"]
+    return []
+
+
 def _writes_ws(op):
     """Whether the op writes a per-workspace value (so the workspace must exist)."""
-    if op.kind in ("switch", "channel", "create"):
+    if op.kind in ("switch", "channel", "create", "skill"):
         return True
     scoped = "scope" not in op.fields
     return scoped and (op.kind == "access" or bool({"model", "engine"} & op.fields.keys()))
@@ -480,6 +514,8 @@ def _setting(table, scope, root):
 
 def _snapshot(root, ws, change):
     paths = {config._file(root), bots.ws_dir(ws, root) / "state.json", bots.ws_dir(ws, root) / "rooms.json"}
+    if any(op.kind == "skill" for op in change.ops):
+        paths.add(bots.ws_dir(ws, root) / "skills.json")
     paths |= {bot_store._file(root, o.target) for o in change.ops if o.kind in ("create", "update")}
     out = {}
     for p in paths:
@@ -519,13 +555,27 @@ def _do_setting(root, kind, bot, ws, fields, name, scope_key):
 
 def _do_op(op, ws, root):
     out = []
+    if op.kind == "skill":
+        path = bots.ws_dir(ws, root) / "skills.json"
+        catalog = bots.private_skills(ws, root)
+        before = catalog.get(op.target)
+        after = {"body": op.fields.get("body", (before or {}).get("body", "")),
+                 "members": op.fields["members"]}
+        catalog[op.target] = after
+        bots._write_private(path, catalog)
+        entry = _entry(root, "skill", op.target, path, "skill", before, after)
+        removed = _skill_members_removed(entry)
+        if removed:
+            entry["removed_instances"] = _bot_instances(bots.load_defs(data=root).get, removed)
+        return [entry]
     if op.kind in ("create", "update"):
         defs = bots.load_defs(data=root)
         fields = _store_fields(op.fields, defs.get(op.target))
         path = bot_store._file(root, op.target)
         if op.kind == "create":
-            bot_store.create(op.target, fields, root)
-            out.append(_entry(root, "create", op.target, path, "create", None, "created"))
+            instance = bot_store.create(op.target, fields, root)
+            out.append(dict(_entry(root, "create", op.target, path, "create", None, "created"),
+                            instance=instance))
             state_path = bots.ws_dir(ws, root) / "state.json"
             before_active = _state_value(state_path, op.target)
             _set_state(state_path, op.target, True)
@@ -577,7 +627,30 @@ def _do_channel(op, ws, root):
     return out
 
 
-def apply(change, proposer, ws, root, outside, access_of, card="", project=None):
+def _skill_members_removed(entry):
+    return set((entry.get("before") or {}).get("members", [])) - set(entry["after"]["members"])
+
+
+def _bot_instances(lookup, ids):
+    # Legacy custom profiles need no migration: any replacement created by the store has a UUID.
+    return {bid: bot.instance or ("legacy-custom" if bot.custom else "shipped")
+            for bid in sorted(ids) if (bot := lookup(bid)) is not None}
+
+
+def skill_bot_instances(change, proposer, team):
+    """Bind a skill offer to its proposer and old/new members from the turn's team snapshot."""
+    skill_ops = [op for op in change.ops if op.kind == "skill"]
+    if not skill_ops:
+        return {}
+    ids = {proposer}
+    for op in skill_ops:
+        ids.update(op.fields["members"])
+        ids.update(team.private_skills.get(op.target, {}).get("members", []))
+    return _bot_instances(team.get, ids)
+
+
+def apply(change, proposer, ws, root, outside, access_of, card="", project=None, skill_before=None,
+          skill_instances=None):
     """Write the change. Returns the history ops, or a refusal line (nothing written). It re-checks
     first, writes under one lock, and restores every file it touched when a write fails. `card`: the
     history key ("<chat>:<msg>"); `project`: the workspace's project record (decides which bots are
@@ -589,6 +662,11 @@ def apply(change, proposer, ws, root, outside, access_of, card="", project=None)
     engine_status = {e: engine_ready(e, root) for e in engines}
     with bot_store._LOCK, config._LOCK:
         team = bots.team(root, ws, project if project is not None else ({} if _project(ws) else None))
+        if skill_before is not None and skill_before != {op.target: team.private_skills.get(op.target)
+                                                         for op in change.ops if op.kind == "skill"}:
+            return "Not applied: workspace skills changed. Request a new proposal."
+        if skill_instances is not None and skill_instances != skill_bot_instances(change, proposer, team):
+            return "Not applied: cannot verify the original workspace skill bots. Request a new proposal."
         found = problems(change, proposer, team, ws, outside, access_of, root=root,
                          engine_status=engine_status)
         if found:
@@ -654,8 +732,19 @@ def _channel_row(ws, name, root):
 def _still_holds(e, root, created, later=None):
     """Whether this history op's `after` is still what is stored; a line naming the change if not."""
     kind, target, key, after = e["op"], e["target"], e["key"], e["after"]
+    if kind == "skill":
+        now = bots.private_skills(_ws_of_file(e["file"]), root).get(target)
+        return None if now == after else f"/{target} was changed"
     if kind == "create" and key == "create":
-        return None if bot_store._file(root, target).is_file() else f"@{target} was deleted"
+        path = bot_store._file(root, target)
+        if not path.is_file():
+            return f"@{target} was deleted"
+        if not e.get("instance"):
+            return f"original @{target} cannot be verified"
+        fm, _ = bot_store._read(path) or ({}, "")
+        if fm.get("custom") != "yes" or fm.get("instance") != e["instance"]:
+            return f"@{target} was replaced or cannot be verified"
+        return None
     if target in created and kind != "channel":
         return None  # deleting the new bot takes all of it
     if _is_setting(key):
@@ -694,9 +783,18 @@ def undo(card, root):
         row = rows[-1]
         if row.get("undone"):
             return "This team change was already undone."
+        if row.get("skill_undo_invalid"):
+            return "Cannot undo: a workspace skill member was deleted."
         ops = [e for e in row.get("ops") or [] if isinstance(e, dict)]
         created = {e["target"] for e in ops if e["op"] == "create"}
         try:
+            defs = bots.load_defs(data=root)
+            for entry in (e for e in ops if e["op"] == "skill"):
+                removed = _skill_members_removed(entry)
+                if removed:
+                    current = _bot_instances(defs.get, removed)
+                    if current.keys() != removed or current != entry.get("removed_instances"):
+                        return "Cannot undo: an original workspace skill member cannot be verified."
             changed = [w for w in _all_hold(ops, root, created) if w]
         except (KeyError, ValueError):
             return "Cannot undo: the history for this change is malformed."
@@ -713,10 +811,10 @@ def undo(card, root):
             return "Cannot undo: the history for this change is malformed."
         try:
             _undo_ops(ops, created, root, skipped)
+            bot_store.mark_undone(card, root)
         except Exception as e:
             _restore(snap)
             return f"Not undone, nothing changed: {e}"
-        bot_store.mark_undone(card, root)
         if skipped:
             return "Undone, except " + ", ".join(f"#{n} (it has messages: delete it from the sidebar)"
                                                  for n in skipped) + "."
@@ -748,8 +846,8 @@ def _is_setting(key):
 
 
 def _undo_snapshot(root, ops):
-    paths = {config._file(root), bots._instructions_file(root)} | {_history_path(root, e["file"])
-                                                                     for e in ops}
+    paths = {config._file(root), bots._instructions_file(root), bot_store._history_file(root)}
+    paths |= {_history_path(root, e["file"]) for e in ops}
     created = [e["target"] for e in ops if e["op"] == "create" and e["key"] == "create"]
     paths |= {bot_store._file(root, b) for b in created}
     if created:  # bot_store.delete rewrites these
@@ -758,7 +856,7 @@ def _undo_snapshot(root, ops):
                 folder = bots.ws_dir(ws, root)
             except ValueError:
                 continue
-            paths |= {folder / "state.json", folder / "rooms.json"}
+            paths |= {folder / "state.json", folder / "rooms.json", folder / "skills.json"}
             for b in created:
                 for shared in (False, True):
                     try:
@@ -781,6 +879,15 @@ def _undo_ops(ops, created, root, skipped):
     new_ch = {(e["file"], e["target"]) for e in ops if e["op"] == "channel" and e["key"] == "create"}
     for e in reversed(ops):
         kind, target, key = e["op"], e["target"], e["key"]
+        if kind == "skill":
+            ws = _ws_of_file(e["file"])
+            catalog = bots.private_skills(ws, root)
+            if e["before"] is None:
+                catalog.pop(target, None)
+            else:
+                catalog[target] = e["before"]
+            bots._write_private(bots.ws_dir(ws, root) / "skills.json", catalog)
+            continue
         if kind == "channel" and key != "create" and (e["file"], target) in new_ch:
             continue
         if (kind == "create" and key == "create") or (target in created and kind != "channel"):
@@ -797,7 +904,7 @@ def _undo_ops(ops, created, root, skipped):
     for bot, fields in bot_fields.items():
         bot_store.update(bot, fields, root)
     for bot in sorted(created):
-        bot_store.delete(bot, root, _workspaces(root))
+        bot_store.delete(bot, root, unused_only=True)
 
 
 def _undo_channel(e, root, skipped):

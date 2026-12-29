@@ -802,7 +802,7 @@ def save_plan(root, ws, chat, msg, name):
         return NO_PLAN
     name = name.strip().lower() if isinstance(name, str) else name
     with _PLAN_LOCK:
-        why = workflows.save_template(wf, name)
+        why = workflows.save_template(wf, name, root=root)
         if why:
             return why
         _set_plan(chat, msg, saved_as=name)

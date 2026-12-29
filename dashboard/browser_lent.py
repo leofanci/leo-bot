@@ -94,10 +94,11 @@ class RunnerChromeUpstream(browser_relay.Upstream):
     remote = True  # Its engine files are on the person's computer, never this one's.
     POLL = 0.5
 
-    def __init__(self, ws, bot, root, owner, epoch, shared=False, hub=None):
+    def __init__(self, ws, bot, root, owner, epoch, shared=False, hub=None, instance=""):
         self.ws, self.bot, self.root, self.owner, self.epoch = ws, bot, root, owner, epoch
+        self.instance = instance
         self.shared = bool(shared) or not (isinstance(owner, str) and owner)
-        self.session = browser_relay.session_name(ws, bot, "my_chrome", epoch)
+        self.session = browser_relay.session_name(ws, bot, "my_chrome", epoch, instance)
         # One lock per person's Chrome; typed text per bot tab, as in a local my_chrome.
         self.lock_key = self.browser_key = f"lent:{browser_relay.session_part(str(owner))}"
         self.typed_key = browser_relay.typed_key_for("my_chrome", ws, bot, self.session)
@@ -121,7 +122,8 @@ class RunnerChromeUpstream(browser_relay.Upstream):
             self._runner = rid
         if moved:
             browser_relay.set_aside(self.typed_key, self.root)
-        job = {"op": op, "ws": self.ws, "bot": self.bot, "epoch": self.epoch, "runner": rid,
+        job = {"op": op, "ws": self.ws, "bot": browser_relay.runner_bot(self.bot, self.instance),
+               "epoch": self.epoch, "runner": rid,
                "policy": {"workspace": self.ws}}
         if frame is not None:
             job["frame"] = frame

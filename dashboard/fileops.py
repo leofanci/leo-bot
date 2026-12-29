@@ -1002,6 +1002,9 @@ def create_project(slug: str, fields: dict) -> dict:
     md = (f"---\nname: {name}\nkind: {kind}\npriority: {priority}\n"
           f"hours_per_week: {hours}\nstatus: {status}\n---\n{voice}\n")
     (project_dir / "project.md").write_text(md, encoding="utf-8")
+    # Only new workspaces opt in. Older teams can depend on the implicit department defaults.
+    from core import bots
+    bots._write_private(project_dir / "team" / "state.json", {"templates": True, "active": {bots.ROOT_BOT: True}})
     ensure_config(ROOT, slug)
     if local_folder:
         _link_folder(slug, local_folder)

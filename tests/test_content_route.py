@@ -31,8 +31,9 @@ class ContentRoute(unittest.TestCase):
 
     def test_workspace_switch_lands_on_content(self):
         js = APP_JS.read_text(encoding="utf-8")
-        # the owner lands on Content (HQ: Calendar); an invited person on Team
-        assert 'navigate(isPerson() ? "#/team" : ws === "hq" ? "#/calendar" : "#/content")' in js
+        # The owner lands on Content (HQ: Daily briefing); an invited person on Team.
+        assert 'const defaultRoute = () => (isPerson() ? "#/team" : _WS === "hq" ? "#/briefing" : "#/content")' in js
+        assert 'navigate(defaultRoute())' in js.split('async function switchWorkspace(ws){')[1].split('\n}')[0]
 
     def test_content_view_has_empty_states(self):
         js = APP_JS.read_text(encoding="utf-8")

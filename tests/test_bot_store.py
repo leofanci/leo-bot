@@ -125,10 +125,12 @@ class Store(unittest.TestCase):
     def test_delete_failure_leaves_bot_present(self):
         from unittest import mock
         self.make()
+        config.set_choice("access", "edits", "*/data-analyst", self.root)
         with mock.patch.object(config, "save", side_effect=OSError("disk")):
             with self.assertRaises(OSError):
                 bot_store.delete("data-analyst", self.root, [])
         self.assertIn("data-analyst", self.defs())
+        self.assertEqual(config.load(self.root)["access"]["*/data-analyst"], "edits")
 
     def test_create_refuses_bad_id(self):
         with self.assertRaises(ValueError):
@@ -146,7 +148,7 @@ class Store(unittest.TestCase):
     def test_skill_rules(self):
         self.make(skills=["market-sizing"])
         d = self.defs()
-        self.assertTrue(bot_store.field_problems("other", {"skills": ["market-sizing"]}, d))  # data owner
+        self.assertFalse(bot_store.field_problems("other", {"skills": ["market-sizing"]}, d))  # data owner
         self.assertTrue(bot_store.field_problems("other", {"skills": ["no-such-skill"]}, d))
         self.assertFalse(bot_store.field_problems("cmo", {"skills": ["positioning"]}, d))
         self.assertTrue(bot_store.field_problems("cmo", {"default_skill": "icp-research"}, d))
@@ -281,21 +283,6 @@ class Store(unittest.TestCase):
         for rel in ("data-analyst.md", "cmo.md", "history.jsonl"):
             mode = stat.S_IMODE((self.root / "team/bots" / rel).stat().st_mode)
             self.assertEqual(mode, 0o600, rel)
-
-    def test_templates_broken_by_move(self):
-        wf = self.root / "team" / "workflows"
-        wf.mkdir(parents=True)
-        (wf / "launch-x.md").write_text(
-            "---\nname: launch-x\nkind: workflow\n---\n\n## Steps\n"
-            "1. skill: market-sizing | bot: research | output: size | gate: no\n")
-        (wf / "other-x.md").write_text(
-            "---\nname: other-x\nkind: workflow\n---\n\n## Steps\n"
-            "1. skill: positioning | bot: cmo | output: pos | gate: no\n"
-            "2. bot: research | output: notes | gate: no\n")
-        (wf / "broken.md").write_text("not a workflow")
-        self.assertEqual(bot_store.templates_broken_by_move("market-sizing", "research", self.root), ["launch-x"])
-        self.assertEqual(bot_store.templates_broken_by_move("market-sizing", "cmo", self.root), [])
-        self.assertEqual(bot_store.templates_broken_by_move("positioning", "cmo", self.root), ["other-x"])
 
 
 if __name__ == "__main__":

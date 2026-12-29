@@ -207,6 +207,7 @@ const ROUTES = [
   [/^\/loops$/,                                 ()       => { setState("loops"); renderLoops(); }],
   [/^\/team$/,                                  ()       => { if (!isPerson()) return location.replace(projectSettings(_WS, "team")); setState("team"); renderTeam(); }],
   [/^\/approvals$/,                             ()       => { setState("approvals"); renderApprovals(); }],
+  [/^\/briefing$/,                              ()       => { if (_WS === "hq" && !isPerson()) window.ChatRooms?.showCanvas(); setState("briefing"); renderBriefing(); }],
   [/^\/settings\/folders$/,                     ()       => location.replace("#/folders")],
   [/^\/settings\/(?:integrations|projects\/[^/]+\/integrations)$/, () => location.replace("#/settings/apps")],
   [/^\/settings\/defaults$/,                    ()       => location.replace("#/settings/engines")],
@@ -291,7 +292,7 @@ function parseRoute(hash){
   navigate(defaultRoute());
 }
 // Where the canvas opens when nothing else is asked for.
-const defaultRoute = () => (isPerson() ? "#/team" : wsProject() ? "#/content" : "#/calendar");
+const defaultRoute = () => (isPerson() ? "#/team" : _WS === "hq" ? "#/briefing" : "#/content");
 function setState(view, extra={}){
   STATE={view, project:extra.project||null, section:extra.section||null,
          profile:extra.profile||null, channelGuidelines:extra.channelGuidelines||null,
@@ -398,6 +399,7 @@ let _POSTS = [];   // flat post index for @-mentions, refreshed in renderRail
 let _SKILLS = [];  // [{name, description}] for the manual skill picker (/ and +)
 let _BOTS = [];    // team roster from /api/bots (@handle teammates that own skills)
 const botById = id => _BOTS.find(b => b.id === id);
+const botDisplayLabel = b => b.handle ? `${b.name} (@${b.handle})` : b.name;
 // Identity hues shared by bots, profiles and project tiles (--ui-id-<hue>-*).
 const ID_HUES = ["ocean", "clay", "plum", "ochre", "slate", "rose"];
 const hueFor = key => ID_HUES[[...String(key)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % ID_HUES.length];
@@ -558,6 +560,7 @@ function schemaFields(kind, memoType=null){
 // bots in one never see another. The calendar is the one shared thing.
 let _WORKSPACES = [];  // [{id, name, kind}] from /api/workspaces
 let _WS = "hq";
+let workspaceEpoch = 0;
 try { _WS = localStorage.getItem("wsId") || "hq"; } catch {}
 let _ROOMS = [];   // current workspace's rooms: [{id, kind, name, members, lead}]
 let _APPROVALS = [];  // pending approvals visible here (HQ: every workspace)
@@ -658,14 +661,19 @@ function closeSettings(){
 
 async function switchWorkspace(ws){
   if (window.ChatRooms?.busy()) return toast("Reply in progress · Esc to stop");
+  const stillOn = routeGuard();
   const changed = ws !== _WS;
+  if (changed) workspaceEpoch++;
   _WS = ws;
   try { localStorage.setItem("wsId", ws); } catch {}
   await renderRail();
+  if (_WS !== ws) return;
   await window.ChatRooms?.enterWorkspace();
+  if (_WS !== ws || !stillOn()) return;
   if (changed) {   // new company: back to the conversation, canvas closed but ready on its content
-    window.ChatRooms?.hideCanvas();
-    navigate(isPerson() ? "#/team" : ws === "hq" ? "#/calendar" : "#/content");
+    if (ws === "hq" && !isPerson()) window.ChatRooms?.showCanvas();
+    else window.ChatRooms?.hideCanvas();
+    navigate(defaultRoute());
   } else if (STATE.view === "settings") closeSettings();
 }
 window.Workspaces = { switchTo: switchWorkspace, current: () => _WS };
@@ -709,27 +717,34 @@ function menuKeys(e){
 document.addEventListener("keydown", menuKeys);
 
 async function renderRail(){
+  const epoch = workspaceEpoch;
   const skillsP = _SKILLS.length ? Promise.resolve(_SKILLS) : api("/api/skills-index").catch(() => []);
   const person = isPerson();   // an invited person: no ids, tree, posts or approvals (owner-only)
   const regP = person ? Promise.resolve(IdReg.load({})) : api("/api/id-registry").then(d => { IdReg.load(d); }).catch(() => IdReg.load({}));
   const schP = ensureSchemas();
   const wsP = api("/api/workspaces").then(d => d.workspaces || []).catch(() => [{ id: "hq", name: "HQ", kind: "hq" }]);
-  [_TREE, _POSTS, _SKILLS, , , _WORKSPACES] = await Promise.all([
+  const snapshot = await Promise.all([
     person ? [] : api("/api/tree"), person ? [] : api("/api/posts-index").catch(() => []),
     skillsP, regP, schP, wsP]);
+  if (epoch !== workspaceEpoch) return;
+  [_TREE, _POSTS, _SKILLS, , , _WORKSPACES] = snapshot;
   if (!wsById(_WS)) { _WS = _WORKSPACES[0]?.id || "hq"; try { localStorage.setItem("wsId", _WS); } catch {} }
-  const q = `?ws=${encodeURIComponent(_WS)}`;
-  [_BOTS, _ROOMS, _APPROVALS] = await Promise.all([
+  const ws = _WS, q = `?ws=${encodeURIComponent(ws)}`;
+  const [bots, rooms, approvals] = await Promise.all([
     api("/api/bots" + q).then(d => d.bots || []).catch(() => []),
     api("/api/rooms" + q).then(d => d.rooms || []).catch(() => []),
-    person ? [] : api("/api/approvals" + q).then(d => { _RECEIPTS = d.receipts || []; _SENT = d.sent || []; _APPROVED = d.approved || []; return d.approvals || []; }).catch(() => []),
+    person ? {} : api("/api/approvals" + q).catch(() => ({})),
   ]);
+  if (epoch !== workspaceEpoch || ws !== _WS) return;
+  [_BOTS, _ROOMS, _APPROVALS] = [bots, rooms, approvals.approvals || []];
+  [_RECEIPTS, _SENT, _APPROVED] = [approvals.receipts || [], approvals.sent || [], approvals.approved || []];
   renderWsBar();
   const w = wsById(_WS) || { id: "hq", name: "HQ", kind: "hq" };
   const roomRow = r => {
     const b = r.kind === "dm" ? botById(r.lead) : null;
     const lead = r.kind === "self" ? userAvatar(myAvatarId(), _ME.name || "You") : b ? botAvatar(b) : icon(r.private ? "lock" : "hash");
-    return `<a class="room-row" data-room="${esc(r.id)}"${r.private ? ' title="Private channel"' : ""}>${lead}<span class="rail-name">${esc(r.name)}</span>${r.kind === "self" ? '<span class="rail-note">you</span>' : ""}</a>`;
+    const note = r.kind === "self" ? "you" : b?.handle ? `@${b.handle}` : "";
+    return `<a class="room-row" href="#" data-room="${esc(r.id)}"${r.private ? ' title="Private channel"' : ""}>${lead}<span class="rail-name">${esc(r.name)}</span>${note ? `<span class="rail-note">${esc(note)}</span>` : ""}</a>`;
   };
   const section = (key, title, rows, add = "") => `<section class="rail-sec${RAIL_COLLAPSED.has(key) ? " collapsed" : ""}">
       <div class="rail-hdr"><button class="rail-tg" data-rail-tg="${key}" aria-expanded="${!RAIL_COLLAPSED.has(key)}">${icon("chevron")}<span>${title}</span></button>${add}</div>
@@ -745,6 +760,7 @@ async function renderRail(){
     </div>
     <div class="rail-scroll">
       <nav class="nav">
+        ${_ME.kind === "owner" && _WS === "hq" ? `<a href="#/briefing" data-view="briefing">${icon("lock")}<span class="rail-name">Daily briefing</span></a>` : ""}
         ${person ? "" : `<a data-view="approvals">${icon("inbox")}<span class="rail-name">Approvals</span>${_APPROVALS.length ? `<span class="badge">${_APPROVALS.length}</span>` : ""}</a>
         ${w.id !== "hq" ? `<a data-view="files">${icon("folder")}<span class="rail-name">Files</span></a>` : ""}
         <a data-view="folders">${icon("link")}<span class="rail-name">Linked folders</span></a>
@@ -765,7 +781,7 @@ async function renderRail(){
     window.ChatRooms?.showCanvas();
     selectGlobal(a.dataset.view);
   });
-  $("#rail").querySelectorAll("[data-room]").forEach(a => a.onclick = () => { closeNav(); window.ChatRooms?.select(a.dataset.room); });
+  $("#rail").querySelectorAll("[data-room]").forEach(a => a.onclick = e => { e.preventDefault(); closeNav(); window.ChatRooms?.select(a.dataset.room); });
   $("#rail").querySelectorAll("[data-rail-tg]").forEach(b => b.onclick = () => {
     const key = b.dataset.railTg;
     RAIL_COLLAPSED.has(key) ? RAIL_COLLAPSED.delete(key) : RAIL_COLLAPSED.add(key);
@@ -802,7 +818,7 @@ const KIND_META = {
   content: ["calendar", "Content", "Content plan"], brief: ["compose", "Post briefs", "Post brief"], voice: ["mic", "Voice", "Voice"],
   canvas: ["layers", "Canvases", "Canvas"],
 };
-const VIEW_LABEL = { content: "Content", files: "Files", team: "Team", approvals: "Approvals", folders: "Linked folders", calendar: "Calendar", needs: "Today", operations: "Operations" };
+const VIEW_LABEL = { briefing: "Daily briefing", content: "Content", files: "Files", team: "Team", approvals: "Approvals", folders: "Linked folders", calendar: "Calendar", needs: "Today", operations: "Operations" };
 const profileName = slug => _TREE.flatMap(p => p.profiles).find(x => x.slug === slug)?.name || slug;
 // "Instagram, TikTok": the channels of a deliverable's profile.
 const delivChannels = d => (_TREE.flatMap(p => p.profiles).find(x => x.slug === d.profile)?.channels || [])
@@ -2000,7 +2016,7 @@ async function renderRoomForm(name){
   const inRoom = new Set(existing?.people || []);
   const active = _BOTS.filter(b => b.active);
   const members = new Set(existing ? existing.members : []);
-  const lead = existing ? existing.lead : "cos";
+  const lead = existing ? existing.lead : roomById(`${_WS}/general`)?.lead || "cos";
   $("#main").innerHTML = `
     ${pageHeader(existing ? `#${existing.name}` : "New channel", "Back", existing ? `<button class="btn" id="room-del">Delete channel</button>` : "")}
     <div class="scroll"><form class="form fpage" id="room-form">
@@ -2008,8 +2024,8 @@ async function renderRoomForm(name){
       <p class="field-help">Lowercase, digits, dashes. Shows as #name.</p>
       <p class="field-help">In ${esc(wsById(_WS)?.name || "HQ")}: bots here only see this workspace.</p>
       ${flabel("Members")}
-      <div class="chan-checks">${active.map(b => `<label class="chan-check"><input type="checkbox" class="room-member" value="${esc(b.id)}"${members.has(b.id) ? " checked" : ""}> ${botAvatar(b)} ${esc(b.name)}</label>`).join("")}</div>
-      ${flabel("Lead")}${fsel("lead", active.map(b => [b.id, b.name]), lead)}
+      <div class="chan-checks">${active.map(b => `<label class="chan-check"><input type="checkbox" class="room-member" value="${esc(b.id)}"${members.has(b.id) ? " checked" : ""}> ${botAvatar(b)} ${esc(botDisplayLabel(b))}</label>`).join("")}</div>
+      ${flabel("Lead")}${fsel("lead", active.map(b => [b.id, botDisplayLabel(b)]), lead)}
       <p class="field-help">An untagged message goes to the bot that spoke last, else the lead. Bots hand work to each other; @tag one to ask it directly.</p>
       ${_WS === "hq" ? "" : `<label class="chan-check"><input type="checkbox" id="room-private"${existing?.private ? " checked" : ""}> Private channel</label>
       <p class="field-help">Everyone in the workspace sees an open channel. A private one shows only to the owner and the people ticked below.</p>
@@ -2191,6 +2207,7 @@ async function refreshViews(){
   if (v === "team") return renderTeam();
   if (v === "loops") return renderLoops();
   if (v === "approvals") return renderApprovals();
+  if (v === "briefing") return renderBriefing();
   // A background chat turn must not replace an owner's in-progress form.
   if (v === "settings") return;
   if (v === "folders") return renderFolders();
@@ -2203,6 +2220,56 @@ async function refreshViews(){
   if (v === "canvases") return renderCanvasList();
   if (v === "needs") return renderNeeds();
   // Any other page (a form, the picture page) is left alone: a redraw would lose what is typed.
+}
+
+async function renderBriefing(){
+  const inHQ = () => _ME.kind === "owner" && _WS === "hq";
+  if (!inHQ()) return navigate(_ME.kind === "owner" ? "#/content" : "#/team");
+  const stillOn = routeGuard();
+  if (!$("#brief-list")) {
+    $("#main").innerHTML = `<div class="topbar"><div><div class="crumbs">HQ · Only you · All projects</div>
+      <h1 class="title">Daily briefing</h1></div><button class="btn" type="button" id="brief-refresh">Refresh</button></div>
+      <div class="scroll" id="brief-list" aria-live="polite">Loading briefing…</div>`;
+  }
+  const box = $("#brief-list");
+  const refresh = $("#brief-refresh");
+  refresh.onclick = renderBriefing;
+  const request = box.briefRequest = Symbol();
+  let data;
+  try { data = await api("/api/hq/briefing"); } catch {}
+  if (!stillOn() || !inHQ() || !box.isConnected || box.briefRequest !== request) return;
+  if (box.contains(document.activeElement)) refresh.focus();
+  if (![data?.approvals, data?.failed, data?.deadlines].every(Array.isArray)) {
+    box.innerHTML = `<p role="alert">Could not load the briefing. Select Refresh to try again.</p>`;
+    return;
+  }
+  // Keep thread IDs out of the markup. Only escaped labels go into each button.
+  const actions = [];
+  const row = (title, meta, label, go) => {
+    actions.push(go);
+    return `<button class="arow" type="button"><span class="body"><span class="t">${esc(title)}</span>
+      <span class="m">${esc(meta.filter(Boolean).join(" · "))}</span></span><span class="act">${esc(label)}</span></button>`;
+  };
+  const section = (title, items, empty) => `<section class="wk"><h2 class="label">${title} (${items.length})</h2>
+    ${items.length ? `<div class="list">${items.join("")}</div>` : `<p class="help">${empty}</p>`}</section>`;
+  const thread = (r, meta, label, fallback) => row(r.title, [wsById(r.ws)?.name || r.ws, ...meta],
+    r.chat ? label : fallback, () => r.chat ? window.ChatRooms.openThread(r) : navigate(`#/${fallback.toLowerCase()}`));
+  const waiting = data.approvals.map(a => thread(a, [a.bot && `@${a.bot}`], "Review", "Approvals"));
+  const failed = data.failed.map(j => thread(j, [j.status, j.last_run && relAge(j.last_run)], "Open run", "Loops"));
+  const deadlines = data.deadlines.map(r => {
+    const project = _TREE.find(p => p.products?.some(x => x.slug === r.entity_slug) || p.profiles?.some(x => x.slug === r.entity_slug));
+    const meta = [r.due === data.today ? "Today" : r.due, r.time, project?.name, r.entity_name || r.entity_slug, KIND_NAME[r.kind]];
+    let [label, go] = ["Open day", () => navigate(`#/day/${r.date || r.due}`)];
+    if (r.kind === "milestone" && r.ref_id) [label, go] = ["Edit", () => navigate(`#/milestone/${r.ref_id}/edit`, r)];
+    if (r.kind === "feature" && project) [label, go] = ["Roadmap", () => navigate(`#/project/${project.slug}/product`)];
+    if (r.kind === "activity" || (r.kind === "post" && r.ref_id)) [label, go] = [r.kind === "post" ? "Open post" : "Operations", dayItemGo(r)];
+    return row(r.title || KIND_NAME[r.kind], meta, label, go);
+  });
+  box.innerHTML = `<p class="lead">${esc(new Date(data.today + "T00:00:00").toLocaleDateString(undefined, {dateStyle:"full"}))}</p>`
+    + section("Pending approvals", waiting, "No pending approvals.")
+    + section("Failed jobs", failed, "No jobs failed on their last run.")
+    + section("Deadlines in the next 7 days", deadlines, "Nothing due in the next 7 days.");
+  box.querySelectorAll(".arow").forEach((b, i) => b.onclick = actions[i]);
 }
 
 async function renderNeeds(){
@@ -2337,6 +2404,82 @@ function workspaceEngine(d, ws){
       ${engines.map(e => `<option value="${esc(e.id)}"${e.id === current ? " selected" : ""}>${esc(e.label)}</option>`).join("")}
     </select></label></div><p class="help">For every bot here that has no engine of its own in this project.</p>`;
 }
+const botCreationDraft = {};  // In-memory only: role text can be private.
+function wireBotCreation(box, findBot, after){
+  const form = box.querySelector("#bot-create");
+  if (!form) return;
+  const fields = Object.fromEntries(["id", "name", "role", "ws"].map(key => [key, form.querySelector(`#bot-new-${key}`)]));
+  const template = form.querySelector("#bot-template");
+  fields.template = template;
+  const details = form.closest("details");
+  const skillNote = () => {
+    const skills = findBot(template.value)?.skills || [];
+    form.querySelector("#bot-template-skills").textContent = skills.length ? `Skills: ${skills.join(", ")}` : "";
+  };
+  const status = (target, focus = false) => {
+    if (!target) return;
+    target.querySelector("fieldset").disabled = !!botCreationDraft.pending;
+    const note = target.querySelector("#bot-new-error");
+    note.textContent = botCreationDraft.error || "";
+    for (const key of ["id", "name", "role", "ws"]) {
+      target.querySelector(`#bot-new-${key}`).setAttribute("aria-invalid", String(botCreationDraft.invalid === key));
+    }
+    if (focus && botCreationDraft.error) (fields[botCreationDraft.invalid] || note).focus();
+  };
+  for (const [key, value] of Object.entries(botCreationDraft.values || {})) {
+    if (fields[key].type !== "hidden") fields[key].value = value;   // a project's Add page always creates in that project
+  }
+  for (const key of ["name", "role"]) fields[key].dataset.prefill = botCreationDraft.prefill?.[key] || "";
+  if (botCreationDraft.values && details) details.open = true;
+  skillNote();
+  status(form);
+  const remember = () => {
+    botCreationDraft.values = Object.fromEntries(Object.entries(fields).map(([key, el]) => [key, el.value]));
+    botCreationDraft.prefill = { name: fields.name.dataset.prefill, role: fields.role.dataset.prefill };
+    botCreationDraft.error = botCreationDraft.invalid = "";
+    status(form);
+  };
+  form.oninput = remember;
+  template.onchange = () => {
+    const source = findBot(template.value);
+    for (const [field, value] of [[fields.role, source?.body], [fields.name, source?.name]]) {
+      if (!field.value || field.value === field.dataset.prefill) field.value = value || "";
+      field.dataset.prefill = value || "";
+    }
+    skillNote();
+    remember();
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (botCreationDraft.pending) return;
+    remember();
+    const name = fields.name.value.trim(), body = fields.role.value.trim(), ws = fields.ws.value;
+    const id = fields.id.value.trim() || slugify(name).slice(0, 32).replace(/-+$/, "");
+    const problems = {
+      name: (!name || [...name].length > 60) && "Enter a name of 1 to 60 characters.",
+      id: !/^[a-z0-9][a-z0-9-]{0,31}$/.test(id) && "Enter a handle: 1 to 32 lowercase letters, digits or dashes, starting with a letter or digit.",
+      role: [...body].length > 8000 && "Use at most 8,000 characters for the role.",
+      ws: !ws && "Choose a project to switch this bot on in.",
+    };
+    const invalid = Object.keys(problems).find(key => problems[key]);
+    if (invalid) {
+      Object.assign(botCreationDraft, { error: problems[invalid], invalid });
+      return status(form, true);
+    }
+    botCreationDraft.pending = true;
+    status(form);
+    let made;
+    try {
+      made = await jpost("/api/bots/new", { ws, id, name, body, skills: findBot(template.value)?.skills || [] });
+    } catch (e) {
+      Object.assign(botCreationDraft, { pending: false, error: e.message });
+      return status($("#bot-create"), form.isConnected);
+    }
+    Object.assign(botCreationDraft, { pending: false, values: null, prefill: null });
+    if (!form.isConnected && $("#bot-create")) renderTeam();
+    after({ id, name, ws, bots: made.bots });
+  };
+}
 async function renderTeam(){
   const stillOn = routeGuard();
   const person = isPerson();
@@ -2394,9 +2537,12 @@ async function renderTeam(){
     const at = (eng?.bot_list || []).filter(g => g.bots.some(x => x.id === b.id)).map(g => g.ws);
     return !globalBots || !at.length || at.includes(ws) ? ws : at[0];
   };
+  // Who it reports to. A bot an invited person cannot see stays unnamed.
+  const bossOf = b => b.reports_to === "ceo" ? (person ? "Project owner" : "You") : findBot(b.reports_to)?.name;
+  const leadLabel = ws === "hq" ? "Leads HQ" : "Project lead";   // the lead is always on
   const botHeader = b => `${botAvatar(b)}<div class="t"><h2>${esc(b.name)}</h2>
-      <small>@${esc(b.handle)}${b.title ? ` · ${esc(b.title)}` : ""}</small></div>
-      ${globalBots ? "" : b.locked ? `<span class="team-fixed">Always on</span>`
+      <small>@${esc(b.handle)}${b.title ? ` · ${esc(b.title)}` : ""}${bossOf(b) ? ` · Reports to ${esc(bossOf(b))}` : ""}</small></div>
+      ${globalBots ? "" : b.lead ? `<span class="team-fixed">${leadLabel}</span>`
         : b.active ? `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off here</button>` : `<span class="eng-state">Off here</span>`}
       <div class="scope"><nav aria-label="What you are editing">
           <a href="${esc(projectSettings(scopeWs(b), "team", b.id))}"${globalBots ? "" : ' class="on" aria-current="page"'}>Only in ${esc(wsById(scopeWs(b))?.name || scopeWs(b))}</a>
@@ -2413,13 +2559,13 @@ async function renderTeam(){
   };
   // Every project with this bot's state there: on or off, its instructions, the accounts it uses.
   const whereHtml = b => eng ? _WORKSPACES.map(w => {
-    const on = !!eng.bot_list.find(g => g.ws === w.id)?.bots.some(x => x.id === b.id);
+    const here = eng.bot_list.find(g => g.ws === w.id)?.bots.find(x => x.id === b.id), on = !!here;
     const href = esc(projectSettings(w.id, "team", b.id)), text = eng.instructions?.[`${w.id}/${b.id}`];
     const uses = appUses(integ, { ws: w.id, bot: b.id }).map(u => `${appName(integ, u.a.toolkit)} (${u.a.label || u.account}): ${levelLabel(u.scope).toLowerCase()}`);
     return { on, html: `<div class="where-row${on ? "" : " off"}"><div class="t"><a href="${href}"><b>${esc(w.name)}</b></a> <span class="eng-state${on ? " on" : ""}">${on ? "On" : "Off"}</span>
         ${text ? `<small class="where-text">${esc(text)}</small>` : on ? `<small>No instructions for this project</small>` : ""}${on && uses.length ? `<small>${esc(uses.join(" · "))}</small>` : ""}</div>
         ${on ? `<a class="btn sm" href="${href}" aria-label="Customize ${esc(b.name)} in ${esc(w.name)}">Customize</a>` : ""}
-        ${b.locked ? "" : `<button class="btn sm${on ? " ghost" : ""}" data-where="${esc(w.id)}" data-on="${on ? 1 : 0}" aria-label="Switch ${on ? "off" : "on"} in ${esc(w.name)}">Switch ${on ? "off" : "on"}</button>`}</div>` };
+        ${here?.lead ? `<span class="team-fixed">${w.id === "hq" ? "Leads HQ" : "Project lead"}</span>` : `<button class="btn sm${on ? " ghost" : ""}" data-where="${esc(w.id)}" data-on="${on ? 1 : 0}" aria-label="Switch ${on ? "off" : "on"} in ${esc(w.name)}">Switch ${on ? "off" : "on"}</button>`}</div>` };
   }).sort((a, z) => z.on - a.on).map(x => x.html).join("") : `<p class="help">Could not load its projects. Reload to retry.</p>`;
   const paintWhere = () => {
     const box = list.querySelector(".where-list"), b = findBot(page.bot);
@@ -2467,10 +2613,10 @@ async function renderTeam(){
       <details class="bot-extra"><summary>Skills, reporting line and text icon</summary>
       <div class="eng-choice"><label><span>Skills (${b.skills.length})</span> <select data-f="skills" multiple size="6">
         ${skills.map(x => `<option value="${esc(x.name)}"${mine.has(x.name) ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
-        <small>Each skill has one owner. Selecting another bot’s skill moves it here when you save.</small></div>
+        <small>Several bots can use a skill. Tag a bot to choose who answers. Otherwise one bot answers by default.</small></div>
       ${b.locked ? "" : `<div class="eng-choice"><label><span>Reports to</span> <select data-f="reports_to">
         <option value="ceo"${b.reports_to === "ceo" ? " selected" : ""}>You (CEO)</option>
-        ${roster.filter(x => x.id !== b.id && x.id !== "cos").map(x => `<option value="${esc(x.id)}"${b.reports_to === x.id ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label></div>`}
+        ${roster.filter(x => x.id !== b.id).map(x => `<option value="${esc(x.id)}"${b.reports_to === x.id ? " selected" : ""}>${esc(botDisplayLabel(x))}</option>`).join("")}</select></label></div>`}
       <div class="eng-choice"><label><span>Text icon</span> <input data-f="icon" maxlength="8" value="${esc(b.icon || "")}"></label><small>Shown where there is no picture.</small></div></details>
       <div class="bot-save"><button class="btn primary" data-edit-save>Save</button>
         <span class="edit-note" aria-live="polite"></span></div></div>`;
@@ -2614,10 +2760,7 @@ async function renderTeam(){
           note.textContent = more ? "Saved" : "No changes";
           return;
         }
-        act("edit", { fields }, d => {
-          const moved = (d.moved || []).map(m => `${m.skill} moved from @${m.from}${m.templates?.length ? `; templates that use it: ${m.templates.join(", ")}` : ""}`);
-          toast(moved.length ? "Saved ✓ " + moved.join(" | ") : "Saved ✓");
-        });
+        act("edit", { fields }, () => toast("Saved ✓"));
       };
       const reset = sec.querySelector("[data-edit-reset]");
       if (reset) twoClicks(reset, "Click again: your edits are lost", () => act("reset", {}, () => toast("Reset to the original ✓")));
@@ -2630,41 +2773,40 @@ async function renderTeam(){
       if (del) twoClicks(del, "Click again to delete", () =>
         act("delete", {}, () => { if (stillOn()) navigate("#/settings/bots"); toast("Deleted ✓"); }));
     });
-    const form = $("#bot-new");
-    if (form) {
-      const saved = keepDraft("new-bot", form);
-      if (formDrafts.has("new-bot") && !page.add) form.closest("details").open = true;
-      form.onsubmit = async e => {
-        e.preventDefault();
-        const name = form.name.value.trim(), body = form.role.value.trim(), at = form.ws.value;
-        const id = form.handle.value.trim() || slugify(name).slice(0, 30).replace(/-+$/, "");
-        if (!name || !body) return toast("Give it a name and say what it does first");
-        const go = form.querySelector("[type=submit]");
-        go.disabled = true;
-        try { showTeam(at, (await jpost("/api/bots/new", { ws: at, id, name, body })).bots); }
-        catch (err) { go.disabled = false; return toast("✗ " + err.message); }
-        form.reset(); saved();
-        formDrafts.delete("new-bot");
-        renderRail().catch(() => {});
-        toast(`${name} created, on in ${wsById(at)?.name || at} ✓`);
-        if (stillOn()) navigate(page.add ? projectSettings(at, "team", id) : botSettings(id));
-      };
-    }
+    wireBotCreation(box, findBot, made => {
+      showTeam(made.ws, made.bots);
+      renderRail().catch(() => {});
+      toast(`${made.name} created, on in ${wsById(made.ws)?.name || made.ws} ✓`);
+      if (stillOn()) navigate(page.add ? projectSettings(made.ws, "team", made.id) : botSettings(made.id));
+    });
   };
-  const newBotForm = () => `<form id="bot-new">
-      <div class="eng-choice"><label><span>Name</span> <input name="name" maxlength="60" placeholder="Data Analyst" autocomplete="off"></label></div>
-      <div class="eng-choice bot-new-role"><label><span>What it does</span> <textarea name="role" rows="4" maxlength="8000" placeholder="What this bot does and how"></textarea></label></div>
-      ${page.add ? `<input type="hidden" name="ws" value="${esc(ws)}">` : `<div class="eng-choice"><label><span>Switch it on in</span> <select name="ws">${workspaceOptions(ws)}</select></label></div>`}
-      <div class="eng-choice"><label><span>@handle (optional)</span> <input name="handle" maxlength="30" placeholder="from its name" autocomplete="off"></label></div>
-      <button class="btn primary" type="submit">Create bot</button></form>`;
+  // On a project's Add page the bot is switched on there; under All bots you choose where.
+  const newBotHtml = () => `<form id="bot-create" novalidate><fieldset>
+      <div class="eng-choice"><label><span>Template</span> <select id="bot-template"><option value="">Start from scratch</option>
+        ${roster.filter(b => !b.custom && !b.locked && !b.edited).map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}
+      </select></label><small id="bot-template-skills" aria-live="polite"></small></div>
+      <div class="eng-choice"><label><span>Name</span> <input id="bot-new-name" required placeholder="Data Analyst" autocomplete="off" aria-describedby="bot-new-error"></label></div>
+      <div class="eng-choice bot-new-role"><label><span>What it does</span> <textarea id="bot-new-role" rows="4" placeholder="What this bot does and how" aria-describedby="bot-new-role-help bot-new-error"></textarea></label>
+        <small id="bot-new-role-help">Leave it empty to set the bot up in its chat.</small></div>
+      ${page.add ? `<input type="hidden" id="bot-new-ws" value="${esc(ws)}">` : `<div class="eng-choice"><label><span>Switch it on in</span> <select id="bot-new-ws" required aria-describedby="bot-new-error">${workspaceOptions(ws)}</select></label></div>`}
+      <div class="eng-choice"><label><span>@handle (optional)</span> <input id="bot-new-id" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="from its name" aria-describedby="bot-new-id-help bot-new-error"></label>
+        <small id="bot-new-id-help">Lowercase letters, digits or dashes. It cannot change later.</small></div>
+      <button class="btn primary" id="bot-new-go" type="submit">Create bot</button> <small>Reports to ${esc(findBot("cos")?.name || "the Chief of Staff")}. Changes files only when you tag it.</small>
+      </fieldset><p id="bot-new-error" role="alert" tabindex="-1"></p></form>`;
   const globalPage = () => {
     const notes = warnings.map(w => `<div class="help">${esc(w)}</div>`).join("");
-    if (!page.bot) return `<p class="help">Who each bot is, the same in every project. To say what a bot does in one project, open it under that project in the menu.</p>
-      ${notes}<details class="team-spend"><summary>New bot</summary>${newBotForm()}</details><div class="rowc">${roster.map(b => {
-        const at = (eng?.bot_list || []).filter(g => g.bots.some(x => x.id === b.id)).map(g => g.ws_name);
-        return `<a class="post team-row" href="${esc(botSettings(b.id))}">
+    if (!page.bot) {
+      const at = b => (eng?.bot_list || []).filter(g => g.bots.some(x => x.id === b.id)).map(g => g.ws_name);
+      const rows = bots => bots.map(b => `<a class="post team-row" href="${esc(botSettings(b.id))}">
         ${botAvatar(b)}<div class="t"><b>${esc(b.name)}</b> <span class="bot-handle">@${esc(b.handle)}</span>
-        <small class="team-about">${esc(b.about)}</small>${eng ? `<small class="team-meta">${at.length ? `On in ${esc(at.join(", "))}` : "Off everywhere"}</small>` : ""}</div></a>`; }).join("") || "No bots yet."}</div>`;
+        <small class="team-about">${esc(b.about)}</small>${eng ? `<small class="team-meta">${at(b).length ? `On in ${esc(at(b).join(", "))}` : "Off everywhere"}</small>` : ""}</div></a>`).join("");
+      const mine = b => b.custom || b.locked || b.edited || (eng ? at(b).length > 0 : b.active);
+      const others = roster.filter(b => !mine(b));
+      return `<p class="help">Who each bot is, the same in every project. To say what a bot does in one project, open it under that project in the menu.</p>
+        ${notes}<details class="team-spend"><summary>New bot</summary><p class="help">You can also describe the bot you need in a private chat with ${esc(findBot("cos")?.name || "the Chief of Staff")} or your project lead.</p>${newBotHtml()}</details>
+        <h3>My bots</h3><div class="rowc">${rows(roster.filter(mine)) || "No bots yet."}</div>
+        ${others.length ? `<h3>Ready to use</h3><p class="help">Built-in bots that are off everywhere.</p><div class="rowc">${rows(others)}</div>` : ""}`;
+    }
     const b = findBot(page.bot);
     if (!b) return `<p class="empty">Bot not found.</p>`;
     const usage = costs.bots[b.id];
@@ -2688,9 +2830,9 @@ async function renderTeam(){
       return;
     }
     const metaOf = b => {
-      const boss = b.reports_to === "ceo" ? "You" : (findBot(b.reports_to)?.name || b.reports_to);
       const can = botCan(appsLoading || appsFailed ? null : appUses(integ, { ws, bot: b.id }), brw?.bots?.[b.id], u => appName(integ, u.a.toolkit));
-      return person ? `Reports to ${esc(boss)}` : esc(can.join(" · "));
+      if (person) return bossOf(b) ? `Reports to ${esc(bossOf(b))}` : "";
+      return esc(can.join(" · "));
     };
     const skillsHtml = b => {
       const own = new Set(b.skills), covered = b.effective_skills.filter(s => !own.has(s));
@@ -2701,9 +2843,9 @@ async function renderTeam(){
     const onRow = b => {
       const open = opened.has(b.id);
       if (!person) return `<div class="post team-row" data-bot="${esc(b.id)}">${botAvatar(b)}
-        <div class="t"><a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a>
+        <div class="t"><a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a> <span class="bot-handle">@${esc(b.handle)}</span>
         <small class="team-about">${esc(eng?.instructions?.[`${ws}/${b.id}`] || b.about)}</small><small class="team-meta">${metaOf(b)}</small></div>
-        ${b.locked ? `<span class="team-fixed">Always on</span>` : `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off</button>`}</div>`;
+        ${b.lead ? `<span class="team-fixed">${leadLabel}</span>` : `<button class="more" data-bot-toggle="${esc(b.id)}" data-on="1">Switch off</button>`}</div>`;
       return `<div class="post team-row" data-bot="${esc(b.id)}">
         ${botAvatar(b)}<div class="t"><b>${esc(b.name)}</b> <span class="bot-handle">@${esc(b.handle)}</span>
           <small class="team-about">${esc(b.about)}</small><small class="team-meta">${metaOf(b)}</small></div>
@@ -2724,25 +2866,32 @@ async function renderTeam(){
         <section class="td-sec"><h3>Engine and file access</h3>${eng ? botSetupHtml(eng, ws, b.id) : `<p class="help">Could not load. Reload to retry.</p>`}
           <small><a href="${esc(projectSettings(ws, "folders"))}">Choose the folders it may open</a></small></section>
         <section class="td-sec"><h3>What it remembers here</h3><div class="mem-box" hidden></div></section>
-        <section class="td-sec"><h3>Skills</h3>${skillsHtml(b)}</section>
+        <section class="td-sec"><h3>Skills</h3>${skillsHtml(b)}
+          <h4>Private skills in ${esc(projectName)}</h4><p>${esc((b.private_skills || []).map(s => "/" + s).join(", ") || "None yet.")}</p>
+          <small>Ask this bot in a private chat to create, change or share one. You approve it on a card.</small></section>
         <section class="td-sec"><h3>Usage</h3><p>${ws === "hq" ? "All projects, last" : "Last"} ${costs.days} days: ${c ? tsLine(c) : "No replies"}</p></section></details>
       </div></div>`;
     };
+    // The bot that answers for a switched-off one. Nobody does for an add-on.
+    const coverOf = b => roster.find(x => x.covering?.includes(b.id));
     const offPage = b => `<div class="post team-row bot-page" data-bot="${esc(b.id)}">${botHeader(b)}<div class="team-detail">
         <p>${esc(b.about)}</p>
-        <p class="help">While it is off, ${esc(findBot(b.manager)?.name || "Chief of Staff")} does its work in ${esc(projectName)}.</p>
+        <p class="help">${coverOf(b) ? `While it is off, ${esc(coverOf(b).name)} does its work in ${esc(projectName)}.` : `While it is off, no other bot does its work in ${esc(projectName)}.`}</p>
         ${eng ? botInstrHtml(eng, ws, b.id, { save: false }) : ""}
         <button class="btn primary" data-switch-on="${esc(b.id)}">Switch on in ${esc(projectName)}</button></div></div>`;
     const offRow = b => `<div class="post team-row off">
         ${botAvatar(b)}
-        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a>`} <small class="team-about">${esc(b.about)}</small><small class="team-meta">${esc(findBot(b.manager)?.name || "Chief of Staff")} covers for it${b.recommended ? " · recommended here" : ""}</small></div>
+        <div class="t">${person ? `<b>${esc(b.name)}</b>` : `<a href="${esc(projectSettings(ws, "team", b.id))}"><b>${esc(b.name)}</b></a>`} <span class="bot-handle">@${esc(b.handle)}</span> <small class="team-about">${esc(b.about)}</small><small class="team-meta">${[coverOf(b) && `${esc(coverOf(b).name)} covers for it`, b.recommended && "recommended here"].filter(Boolean).join(" · ")}</small></div>
         ${person ? "" : `<button class="go" data-bot-toggle="${esc(b.id)}" data-on="0">Switch on</button>`}
       </div>`;
     const on = roster.filter(b => b.active), off = roster.filter(b => !b.active);
     const t = costs.total || {};
     const addPage = () => `${off.length ? `<h4 class="team-sub">Ready to switch on</h4><div class="rowc">${off.map(offRow).join("")}</div>` : `<p class="help">Every bot is already on in ${esc(projectName)}.</p>`}
-      <h4 class="team-sub">Or make a new one</h4><div class="post bot-new-card">${newBotForm()}</div>`;
-    const bots = () => `<div class="rowc">${on.map(onRow).join("")}</div>
+      <h4 class="team-sub">Or make a new one</h4><div class="post bot-new-card">${newBotHtml()}</div>`;
+    const leadPick = () => person || ws === "hq" || !on.length ? "" : `<div class="eng-choice"><label><span>Project lead</span>
+      <select id="project-lead">${on.map(b => `<option value="${esc(b.id)}"${b.lead ? " selected" : ""}>${esc(botDisplayLabel(b))}</option>`).join("")}</select></label>
+      <small>Answers new #general threads and can propose teammates for your approval. Saves right away.</small></div>`;
+    const bots = () => `${leadPick()}<div class="rowc">${on.map(onRow).join("")}</div>
       ${person && off.length ? `<h4 class="team-sub">Switched off · ${off.length}</h4><div class="rowc">${off.map(offRow).join("")}</div>` : ""}`;
     if (person) list.innerHTML = peopleSection(pv, link) + `<section class="team-sec"><h3>Bots</h3>${bots()}</section>`;
     else if (page.section === "people") list.innerHTML = peopleSection(pv, link) || "People unavailable.";
@@ -2791,6 +2940,20 @@ async function renderTeam(){
       draw();
       renderRail().catch(() => {});
       toast(`${findBot(id)?.name || id} is ${on ? "on" : "off"} in ${projectName} ✓`);
+    };
+    const lead = list.querySelector("#project-lead");
+    if (lead) lead.onchange = async () => {
+      const id = lead.value;
+      lead.disabled = true;
+      try {
+        const d = await jpost(`/api/bots/${encodeURIComponent(id)}/lead`, { ws });
+        if (!d.bots?.some(b => b.id === id && b.lead)) throw Error("Could not confirm project lead");
+        if (!stillOn() || !lead.isConnected) return;
+        roster = d.bots; draw(); renderRail().catch(() => {});
+        list.querySelector("#project-lead")?.focus();
+      } catch (e) {
+        lead.value = on.find(b => b.lead)?.id || ""; lead.disabled = false; toast(e.message);
+      }
     };
     $("#team-list").querySelectorAll("[data-bot-toggle]").forEach(btn => btn.onclick = async () => {
       btn.disabled = true;
@@ -6015,12 +6178,12 @@ async function renderNewProject(){
   const stillOn = routeGuard();
   $("#main").innerHTML = `${settingsTop()}<div class="scroll"><form class="fpage" id="np">Loading…</form></div>`;
   const form = $("#np");
-  const [team, eng] = await Promise.all([api("/api/bots?ws=hq").catch(() => null), api("/api/engines").catch(() => null)]);
+  const team = await api("/api/bots?ws=hq").catch(() => null);
   if (!stillOn()) return;
-  const bots = (team?.bots || []).filter(b => !b.locked), start = eng?.starting || {};
+  const bots = (team?.bots || []).filter(b => !b.locked), leo = team?.bots.find(b => b.locked)?.name || "Leo";
   form.innerHTML = `
       ${flabel("Name")}${finput("name", "", 'placeholder="My project" required autocomplete="off" aria-label="Name"')}
-      <h3>Bots</h3><p class="help">${bots.length ? "Chief of Staff is always on. You can change this later." : "Could not load the bots. You can add them once the project exists."}</p>
+      <h3>Bots</h3><p class="help">${bots.length ? `${esc(leo)} leads every new project. Tick the bots to switch on too, or add them later.` : "Could not load the bots. You can add them once the project exists."}</p>
       <div class="np-bots">${bots.map(b => `<label class="np-bot"><input type="checkbox" data-np-bot="${esc(b.id)}">${botAvatar(b)}<span><b>${esc(b.name)}</b><small>${esc(b.about)}</small></span></label>`).join("")}</div>
       <h3>Accounts</h3><div id="np-apps"><p class="help" role="status">Loading accounts…</p></div>
       <details class="bot-extra"><summary>More: folder, kind, status, short name</summary>
@@ -6032,13 +6195,7 @@ async function renderNewProject(){
       <div class="bot-save"><button class="btn primary" type="submit">Create project</button></div>`;
   form.querySelectorAll("details [name]").forEach(el => { const l = el.closest(".folder-link-control")?.previousElementSibling || el.previousElementSibling; if (l) el.setAttribute("aria-label", l.textContent.trim()); });
   wireLocalFolderControls(form);
-  const { name, slug, kind } = form.elements, boxes = [...form.querySelectorAll("[data-np-bot]")];
-  const usual = id => (start[kind.value] || []).includes(id);
-  // The usual team of this kind, until you choose yourself.
-  const suggest = () => boxes.forEach(c => { if (!c.dataset.touched) c.checked = usual(c.dataset.npBot); });
-  suggest();
-  kind.onchange = suggest;
-  boxes.forEach(c => { c.onchange = () => { c.dataset.touched = "1"; }; });
+  const { name, slug } = form.elements, boxes = [...form.querySelectorAll("[data-np-bot]")];
   name.oninput = () => { if (!slug.dataset.manual) slug.value = slugify(name.value); };
   slug.oninput = () => { slug.dataset.manual = slug.value ? "1" : ""; };
   name.focus({ preventScroll: true });
@@ -6052,9 +6209,9 @@ async function renderNewProject(){
     catch (err) { go.disabled = false; return toast("✗ " + err.message); }
     // The project exists from here on: what fails is named, and can be set on its page.
     const missed = [];
-    for (const c of boxes) if (c.checked !== usual(c.dataset.npBot)) {
+    for (const c of boxes) if (c.checked) {
       const id = c.dataset.npBot;
-      try { await jpost(`/api/bots/${id}/active`, { ws, active: c.checked }); } catch { missed.push(bots.find(b => b.id === id).name); }
+      try { await jpost(`/api/bots/${id}/active`, { ws, active: true }); } catch { missed.push(bots.find(b => b.id === id).name); }
     }
     for (const sel of form.querySelectorAll("[data-np-account]")) if (sel.value) {
       try { await saveUse(apps, { ws, bot: sel.value, account: sel.dataset.npAccount }, "write"); } catch { missed.push(sel.dataset.label); }
@@ -6075,7 +6232,7 @@ async function renderNewProject(){
   // A bot given an account is switched on too.
   box.querySelectorAll("[data-np-account]").forEach(sel => sel.onchange = () => {
     const c = boxes.find(x => x.dataset.npBot === sel.value);
-    if (c && !c.checked) { c.checked = true; c.dataset.touched = "1"; toast(`${sel.selectedOptions[0].textContent} will be on too`); }
+    if (c && !c.checked) { c.checked = true; toast(`${sel.selectedOptions[0].textContent} will be on too`); }
   });
 }
 
@@ -6898,7 +7055,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const self = room.kind === "self";
     roomBotBtn.title = room.kind === "dm" ? `Settings of ${room.name} here` : "Bots and settings of this project";
     roomBotBtn.setAttribute("aria-label", roomBotBtn.title);
-    roomTitleEl.textContent = self ? `${_ME.name || "You"} (you)` : room.kind === "dm" ? room.name : `# ${room.name}`;
+    roomTitleEl.textContent = self ? `${_ME.name || "You"} (you)` : room.kind === "dm" ? (lead ? botDisplayLabel(lead) : room.name) : `# ${room.name}`;
     roomEditBtn.hidden = self ? false : room.kind !== "topic" || !["owner", "admin"].includes(myRole());
     roomEditBtn.title = self ? "Profile picture" : "Edit channel"; roomEditBtn.setAttribute("aria-label", roomEditBtn.title);
     input.placeholder = self ? "Jot something down…" : room.kind === "dm"
@@ -6912,6 +7069,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   function selectRoom(id){
     if (busy) return busyNote();
     if (_ROOMS.length && !roomById(id)) id = `${_WS}/general`;
+    if (id !== activeRoomId) closeMenu();
     activeRoomId = id;
     wsRooms[_WS] = id;
     try { localStorage.setItem("wsRooms", JSON.stringify(wsRooms)); } catch {}
@@ -7077,12 +7235,14 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (id) await jpost("/api/workflow/stop", { chat: id }).catch(e => { statusEl.textContent = "✗ " + e.message; });
   }
   // Bumped by every thread switch: a slow load drops out once you moved on.
-  let chatSeq = 0;
+  let chatSeq = 0, chatLoading = false;
   async function openChat(id){
     if (busy) return busyNote();
     const seq = ++chatSeq;
+    chatLoading = true;
     const rec = await fetch(`/api/chats/${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : null).catch(() => null);
     if (seq !== chatSeq) return;
+    chatLoading = false;
     if (!rec) { setActiveChat(null); showChat([]); return; }
     setActiveChat(rec.id, rec.title, rec.scope && rec.scope[0]); showChat(rec.messages);
     seenSig = threadSig(rec.messages || []);
@@ -7092,10 +7252,13 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   // Notes to self: always the one thread of this person in this workspace.
   async function openSelf(){
     const seq = ++chatSeq;
+    chatLoading = true;
     const { id } = await fetch(`/api/self-chat?ws=${encodeURIComponent(_WS)}`).then(r => r.json()).catch(() => ({}));
-    if (seq !== chatSeq || !id) return;
+    if (seq !== chatSeq) return;
+    if (!id) { chatLoading = false; setActiveChat(null); showChat([]); return; }
     const rec = await fetch(`/api/chats/${encodeURIComponent(id)}`).then(r => r.ok ? r.json() : null).catch(() => null);
     if (seq !== chatSeq) return;
+    chatLoading = false;
     setActiveChat(id, "Notes to self"); showChat(rec?.messages || []);
     seenSig = threadSig(rec?.messages || []);
     statusEl.textContent = "Ready";
@@ -7111,6 +7274,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (roomById(activeRoomId)?.kind === "self") return openSelf();
     if (busy) return busyNote();
     chatSeq++;
+    chatLoading = false;
     setActiveChat(null); showChat([]); statusEl.textContent = "Ready";
     fetch("/api/chat-reset", { method: "POST" }).catch(() => {});
   }
@@ -7165,7 +7329,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   // Others write in shared threads too: re-read the open one while idle.
   let polling = false;
   async function pollThread(){
-    if (polling || busy || !activeChatId || document.visibilityState !== "visible") return;
+    if (polling || busy || chatLoading || !activeChatId || document.visibilityState !== "visible") return;
     if (wfView && wfView.status === "running") loadWorkflow();   // the server runs its steps: follow it
     polling = true;
     const id = activeChatId, seq = chatSeq;
@@ -7389,7 +7553,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
 
   // @  → entities (project/profile/channel/post) — their content is inlined.
   // /  → skills + tools (web search, attach file) — routing tokens, not inlined.
-  function mentionCandidates(trigger){
+  function mentionCandidates(trigger, privateSkills = []){
     const out = [];
     if (trigger === "/") {
       out.push({ type:"action", slug:"__attach", name:"Attach file…", meta:"upload a document" });
@@ -7398,6 +7562,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       for (const s of _SKILLS)
         out.push({ type:"skill", slug:s.name, name:s.name,
                    meta:(s.kind === "workflow" ? "workflow · " : "") + (s.description||"").replace(/^Workflow\.\s*/, "").slice(0, 90) });
+      const known = new Set(out.map(c => c.slug));
+      for (const name of privateSkills)
+        if (!known.has(name)) out.push({ type:"skill", slug:name, name, meta:"private workspace skill" });
       return out;
     }
     const members = roomById(activeRoomId)?.members || [];
@@ -7441,16 +7608,53 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const m = before.match(/(^|\s)([@/])([\w.-]*)$/);
     return m ? { q: m[3].toLowerCase(), trigger: m[2], start: pos - m[3].length - 1, end: pos } : null;
   }
-  function closeMenu(){ menu.style.display = "none"; menuItems = []; menuIdx = 0; }
-  function openMenu(){
+  let menuVersion = 0;
+  let skillLookup = null;
+  let pickAfterLookup = false;
+  function closeMenu(){
+    menuVersion++;
+    skillLookup = null;
+    pickAfterLookup = false;
+    menu.style.display = "none";
+    menuItems = [];
+    menuIdx = 0;
+  }
+  async function openMenu(){
     const aq = activeQuery();
     if (!aq) return closeMenu();
-    menuItems = mentionCandidates(aq.trigger)
+    const version = ++menuVersion;
+    const room = activeRoomId;
+    pickAfterLookup = false;
+    let privateSkills = [];
+    if (aq.trigger === "/" && !isPerson() && roomById(room)?.kind !== "self") {
+      const draft = input.value;
+      // Match core/bots.py's mention boundaries, including Unicode word characters.
+      const tags = (draft.toLowerCase().match(/(?<![\p{L}\p{N}_@/])@[a-z0-9][a-z0-9-]*(?![\p{L}\p{N}_-])/gu) || []).join(" ");
+      const url = `/api/private-skills?${new URLSearchParams({ room, tags })}`;
+      if (skillLookup?.url !== url) {
+        const lookup = { url, result: api(url, { cache: "no-store" }).catch(() => []) };
+        skillLookup = lookup;
+        lookup.result.then(() => { if (skillLookup === lookup) skillLookup = null; });
+      }
+      menu.style.display = "none";
+      privateSkills = await skillLookup.result;
+      if (version !== menuVersion || room !== activeRoomId) return;
+      if (input.value !== draft || input.selectionStart !== aq.end) return closeMenu();
+    } else {
+      skillLookup = null;
+    }
+    const candidates = mentionCandidates(aq.trigger, privateSkills)
       .filter(c => c.slug.toLowerCase().includes(aq.q) || c.name.toLowerCase().includes(aq.q)
-        || (c.osId||"").toLowerCase().includes(aq.q))
-      .slice(0, 8);
+        || (c.osId||"").toLowerCase().includes(aq.q));
+    if (aq.trigger === "/" && aq.q)
+      candidates.sort((a, b) => Number(b.slug.toLowerCase() === aq.q) - Number(a.slug.toLowerCase() === aq.q));
+    menuItems = candidates.slice(0, 8);
     if (!menuItems.length) return closeMenu();
-    menuIdx = Math.min(menuIdx, menuItems.length - 1);
+    menuIdx = 0;
+    paintMenu();
+    if (pickAfterLookup) pickMention(menuIdx);
+  }
+  function paintMenu(){
     const ICON = { project:"folder", profile:"users", channel:"hash", post:"doc", section:"layers", skill:"zap", tool:"globe", action:"clip" };
     menu.innerHTML = menuItems.map((c, i) =>
       `<div class="mi${i===menuIdx?" sel":""}" data-i="${i}">
@@ -7496,9 +7700,14 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   }
   // Runs before the send handler below; swallows nav keys while the menu is open.
   input.addEventListener("keydown", e => {
+    if (skillLookup && (e.key === "Escape" || e.key === "Enter" || e.key === "Tab")) {
+      if (e.key === "Escape") closeMenu();
+      else pickAfterLookup = true;
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
     if (menu.style.display === "none") return;
-    if (e.key === "ArrowDown") { menuIdx = (menuIdx + 1) % menuItems.length; openMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
-    else if (e.key === "ArrowUp") { menuIdx = (menuIdx - 1 + menuItems.length) % menuItems.length; openMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
+    if (e.key === "ArrowDown") { menuIdx = (menuIdx + 1) % menuItems.length; paintMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
+    else if (e.key === "ArrowUp") { menuIdx = (menuIdx - 1 + menuItems.length) % menuItems.length; paintMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
     else if (e.key === "Enter" || e.key === "Tab") { pickMention(menuIdx); e.preventDefault(); e.stopImmediatePropagation(); }
     else if (e.key === "Escape") { closeMenu(); e.preventDefault(); e.stopImmediatePropagation(); }
   });
@@ -7542,7 +7751,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const from = handoffFrom ? botById(handoffFrom) : null;
     const asker = askedBy && askedBy !== "user" ? botById(askedBy) : null;
     const via = from ? `from @${from.handle}` + (hop > 1 ? ` · hop ${hop}` : "") : "";   // a chain's later links
-    paintSender(div, { avatar: botAvatar(b), name: b.name,
+    paintSender(div, { avatar: botAvatar(b), name: botDisplayLabel(b),
       note: asker ? `asked by @${asker.handle}` : via });
     div.classList.toggle("consulted", !!asker);
   }
@@ -7637,6 +7846,18 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       f.consult && `consult ${f.consult}`, (f.team || "").toLowerCase() === "yes" && "team", f.debate && f.debate !== "0" && `debate ${f.debate}`];
     return bits.filter(Boolean).join(" · ");
   }
+  async function rejectWithFeedback(url, ref, note, fallback, markRejected, sameThread){
+    const got = await jpost(url, ref);
+    markRejected();
+    // A rejection is saved on the original card. Never send its note in a new context.
+    if (!sameThread()) return;
+    const handle = botById(got.bot)?.handle || got.bot;
+    send(`@${handle} ${note || fallback}`, { reply_in_thread: true }, sameThread);
+  }
+  function cardStillInThread(){
+    const ws = _WS, room = activeRoomId, chat = activeChatId, seq = chatSeq;
+    return () => !chatLoading && _WS === ws && activeRoomId === room && activeChatId === chat && chatSeq === seq;
+  }
   function planCard(row, m){
     const p = m.plan, owner = !isPerson();
     const box = document.createElement("div");
@@ -7663,9 +7884,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     box.innerHTML = `<div class="app-card-h"><b>Plan: ${esc(p.title)}</b><small>${esc(p.brief || "")}</small></div>
       <ol class="plan-steps">${steps}</ol>${foot}<div class="app-result" data-plan-msg hidden></div>`;
     const say = t => { const el = box.querySelector("[data-plan-msg]"); el.textContent = t; el.hidden = !t; };
+    const sameThread = cardStillInThread();
     const ref = () => {
       const i = Number(row.dataset.i);
-      if (!activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
+      if (!sameThread() || !row.isConnected || !activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
       return { chat: activeChatId, msg: i };
     };
     const redraw = () => decorateReply(row, m);
@@ -7687,11 +7909,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
           if (room?.kind === "dm" || wfView) { await selectRoom(`${_WS}/general`); newThread(); }
           send(`Approved plan: ${p.title}`, { workflow: "plan", plan_ref: r });
         } else if (what === "send-reject") {
-          const got = await jpost("/api/workflow/plan/reject", r);
-          p.status = "rejected"; redraw();
           const note = box.querySelector("[data-plan-note]")?.value.trim();
-          const handle = botById(got.bot)?.handle || got.bot;
-          send(`@${handle} ${note || "No plan: answer the request yourself."}`);
+          await rejectWithFeedback("/api/workflow/plan/reject", r, note,
+            "No plan: answer the request yourself.", () => { p.status = "rejected"; if (sameThread()) redraw(); }, sameThread);
         } else if (what === "save") {
           const name = box.querySelector("[data-plan-name]").value.trim();
           if (!name) return say("Give the template a name.");
@@ -7710,7 +7930,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   // once (the server reads the block from the saved message), Reject sends the bot your note, Undo
   // restores what it set. The server works the rows out; this only draws them. Owner-only buttons.
   function teamOpHtml(o){
-    const head = o.op === "channel" ? `#${o.target}` : `@${o.target}`;
+    const head = o.op === "channel" ? `#${o.target}` : o.op === "skill" ? `/${o.target}` : `@${o.target}`;
     const marks = (o.marks || []).map(x => `<span class="tag">${esc(x)}</span>`).join(" ");
     const rows = (o.rows || []).map(r => `<div>${esc(r)}</div>`).join("");
     const diff = o.diff?.length ? `<pre class="team-diff">${esc(o.diff.join("\n"))}</pre>` : "";
@@ -7738,9 +7958,10 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     box.innerHTML = `<div class="app-card-h"><b>Team change: ${esc(t.title)}</b><small>${esc(t.why || "")}</small></div>
       <ol class="plan-steps">${(t.lines || []).map(teamOpHtml).join("")}</ol>${foot}<div class="app-result" data-team-msg hidden></div>`;
     const say = x => { const el = box.querySelector("[data-team-msg]"); el.textContent = x; el.hidden = !x; };
+    const sameThread = cardStillInThread();
     const ref = () => {
       const i = Number(row.dataset.i);
-      if (!activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
+      if (!sameThread() || !row.isConnected || !activeChatId || !Number.isInteger(i) || row.dataset.i === undefined) { say("Reload the thread, then try again."); return null; }
       return { chat: activeChatId, msg: i };
     };
     box.querySelectorAll("[data-team]").forEach(b => b.onclick = async () => {
@@ -7751,11 +7972,9 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       if (!r) return;
       try {
         if (what === "send-reject") {
-          const got = await jpost("/api/team-change/reject", r);
-          t.status = "rejected"; decorateReply(row, m);
           const note = box.querySelector("[data-team-note]")?.value.trim();
-          const handle = botById(got.bot)?.handle || got.bot;
-          send(`@${handle} ${note || "No team change: leave the team as it is."}`);
+          await rejectWithFeedback("/api/team-change/reject", r, note,
+            "No team change: leave the team as it is.", () => { t.status = "rejected"; if (sameThread()) decorateReply(row, m); }, sameThread);
         } else {
           const got = await jpost(`/api/team-change/${what}`, r);
           Object.assign(t, got.team || {}, got.team ? {} : { status: what === "approve" ? "applied" : "undone" });
@@ -8180,28 +8399,37 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     return ctx;
   }
 
-  async function send(override, extra){
+  async function send(override, extra, sameThread){
     const text = (typeof override === "string" ? override : input.value).trim();
-    if (!text || busy) return;
-    stopDictation(true);
+    const feedback = extra?.reply_in_thread === true;
+    if (!text || busy || (sameThread && !sameThread())) return;
+    if (!feedback) stopDictation(true);   // feedback on a card leaves the message being dictated alone
     if (roomById(activeRoomId)?.kind === "self") return sendNote(text);
     busy = true; document.documentElement.classList.toggle("chat-busy", true);   // new-thread buttons dim
     if (typeof override !== "string") input.value = "";
     const hadPending = _APPROVALS.some(a => a.chat === activeChatId);
     let heldThisTurn = false;
     stream.querySelectorAll(".approval-bar:not(.app-card)").forEach(el => el.remove());   // any reply answers it; app cards stay
-    input.style.height = "";
+    if (!feedback) input.style.height = "";
     statusEl.textContent = "thinking…";
     sendBtn.disabled = true;
 
-    const fileNote = attachedFiles.length ? ` [+${attachedFiles.length} file${attachedFiles.length>1?"s":""}]` : "";
+    const fileNote = !feedback && attachedFiles.length ? ` [+${attachedFiles.length} file${attachedFiles.length>1?"s":""}]` : "";
     history.push({ role: "user", content: text });
     const userEl = addMsg("user", text + fileNote, null, null, Date.now() / 1000).closest(".msg");
 
-    const projectSlug = projectForTurn(text);
-    const ctx = await buildContext(text);
-    attachedFiles = []; renderAttachments();
-    mentions = [];
+    const projectSlug = feedback ? null : projectForTurn(text);
+    const ctx = feedback ? "" : await buildContext(text);
+    if (sameThread && !sameThread()) {
+      if (userEl.isConnected) { history.pop(); userEl.remove(); }
+      busy = false;
+      sendBtn.disabled = false;
+      return;
+    }
+    if (!feedback) {
+      attachedFiles = []; renderAttachments();
+      mentions = [];
+    }
 
     // One message per bot this turn: the lead, teammates it pulls in, its follow-up.
     const replies = [];
@@ -8386,17 +8614,11 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     const hello = room?.kind === "dm"
       ? `Hey, ${lead?.name || "I"} here. What do you need?`
       : _WS === "hq"
-        ? `Morning. I keep the view across all your companies. Want the weekly review, or something specific?`
-        : `Hi, ${lead?.name || "Chief of Staff"} for ${wsName}. Tell me what you need, I'll handle it or pull in the right person.`;
+        ? `I'm ${lead?.name || "Leo"}. What needs your attention across projects today?`
+        : `I'm ${lead?.name || "Leo"}. What should we work on in ${wsName}?`;
     addMsg("assistant", hello, lead?.id);
-    const SUGS = {
-      cos: ["Weekly review", "/weekly-review "], product: ["Design a test", "@product /experiment-design "],
-      cmo: ["Positioning", "@cmo /positioning "], gtm: ["Launch plan", "@gtm /launch-plan "],
-      social: ["Plan content", "@social /content-plan "], research: ["Competitors", "@research /competitor-scan "],
-      cto: ["How the app works", "@cto "],
-    };
-    const ids = room?.members?.length ? room.members : Object.keys(SUGS);
-    const cmds = ids.map(id => SUGS[id]).filter(Boolean).slice(0, 4);
+    const cmds = (room?.members || []).map(botById).filter(b => b?.active).slice(0, 4)
+      .map(b => [botDisplayLabel(b), `@${b.handle} `]);
     const wrap = document.createElement("div");
     wrap.className = "sugs";
     cmds.forEach(([label, cmd]) => {

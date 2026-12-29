@@ -23,7 +23,7 @@ from pathlib import Path
 import apps_relay
 import chat_session
 from core import bots
-from dashboard.engines.base import TURN_ENV
+from dashboard.engines.base import MEMORY_ACTOR_ENV, TURN_ENV
 
 TOKENS = apps_relay.Tokens()  # own store: an apps token never opens this relay
 TOOL = "osctl"
@@ -83,6 +83,8 @@ def env_for(ctx):
             chat_session.BROWSER_TOKEN_ENV, chat_session.ENGINE_ENV, "LEOBOT_WORKSPACE", SHARED_ENV, *TURN_ENV}
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env["LEOBOT_WORKSPACE"] = ctx["ws"]
+    if isinstance(ctx.get("memory_actor"), str):
+        env[MEMORY_ACTOR_ENV] = ctx["memory_actor"]
     if ctx.get("shared", True):  # an owner's private turn on the api engine sets it False
         env[SHARED_ENV] = "1"
     if ctx.get("engine"):  # a generate-* job runs on the engine its turn runs on

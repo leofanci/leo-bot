@@ -236,10 +236,10 @@ class Checks(Base):
         out = self.check(self.block("create: demo | name: X", "create: demo | name: Y"))
         self.assertEqual(len(out), 1)
 
-    def test_skill_one_owner_across_ops(self):
+    def test_skill_shared_across_ops(self):
         out = self.check(self.block("create: a-one | name: A | skills: market-sizing",
                                     "create: a-two | name: B | skills: market-sizing"))
-        self.assertTrue(any("one owner" in p for p in out), out)
+        self.assertEqual(out, [])
         # a move from a shipped card needs no source change
         self.assertEqual(self.check(self.block("create: a-one | name: A | skills: market-sizing")), [])
 

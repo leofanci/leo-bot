@@ -40,7 +40,7 @@ class Composer(unittest.TestCase):
 
     def test_dictation_only_fills_the_box_and_stops_on_send(self):
         js = APP_JS.read_text(encoding="utf-8")
-        body = js[js.index("async function send(override, extra){"):]
+        body = js[js.index("async function send(override, extra, sameThread){"):]
         assert body.index("stopDictation(true);") < body.index('input.value = ""')
         assert "if (drop) r.onresult = null;" in js
         assert 'r.lang = navigator.language || "en-US";' in js
