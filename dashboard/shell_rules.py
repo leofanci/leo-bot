@@ -509,18 +509,47 @@ def sandboxed(command, writable=(), shell="/bin/bash", profile_dir=None, browser
     return f"{SANDBOX_EXEC} {spec} {shell} -c {shlex.quote(command)}"
 
 
+_UNQUOTED_OFF = frozenset(";&|<>`\n\r")
+
+
+def _one_plain_command(command):
+    """True when `command` holds no second command, pipe, redirect or command substitution. Read
+    as the shell reads quotes: inside single quotes every character is plain text, so a memo's
+    newlines or a `;` in its text are fine; inside double quotes only a backtick or `$(` would
+    run something. Outside quotes a separator, a redirect, a backtick, `$(` or `$'` is refused.
+    An unclosed quote is refused too."""
+    i, n, quote = 0, len(command), None
+    while i < n:
+        ch = command[i]
+        if quote == "'":
+            if ch == "'":
+                quote = None
+        elif ch == "\\":
+            i += 1  # the next character is plain text (a backslash-newline joins two lines)
+        elif quote == '"':
+            if ch == '"':
+                quote = None
+            elif ch == "`" or command.startswith("$(", i):
+                return False
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch in _UNQUOTED_OFF or command.startswith("$(", i) or command.startswith("$'", i):
+            return False
+        i += 1
+    return quote is None
+
+
 def _osctl_only(command):
     """One plain `python3 -m dashboard.osctl ...` call: Leo Bot's own command line, which keeps
-    its own rules and writes Leo Bot's data, so it runs outside the sandbox."""
-    if re.search(r"[;&|<>`\n]|\$\(", command):
+    its own rules and writes Leo Bot's data, so it runs outside the sandbox. Quoted text may hold
+    newlines and shell punctuation (`_one_plain_command`): a memo written over several lines is
+    still that one plain call, and in the write-limited sandbox its save would fail."""
+    if not isinstance(command, str) or not _one_plain_command(command):
         return False
-    try:
-        segments = _segments(command)
+    try:  # one command, proven above: its words as the shell splits them (quoted brackets stay text)
+        words = shlex.split(command, comments=False, posix=True)
     except ValueError:
         return False
-    if len(segments) != 1:
-        return False
-    words = segments[0]
     return (len(words) >= 3 and re.fullmatch(r"python3?(\.\d+)?", words[0]) is not None
             and words[1:3] == ["-m", "dashboard.osctl"])
 

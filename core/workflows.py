@@ -663,6 +663,9 @@ def advance(wf, run, out, cap):
             # Each work turn's own line, or none; fixes put into the first reply keep its line.
             kept = run.get("held") if out.get("patched") else ""
             run["held"] = str(out.get("held") or kept or "")[:HELD_MAX]
+            # The saved reply now holds fixes the server put in: the maker's own session has only its
+            # FIX blocks, so its next fixes-only try is shown that whole text (workflow_turns.current_reply).
+            run["merged"] = bool(out.get("patched"))
             run["fix_answer"] = False
             _go(wf, run, step, phase)
     elif phase == "debate":  # advice only: a missing verdict counts as agreement

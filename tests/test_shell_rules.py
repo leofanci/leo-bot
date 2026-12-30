@@ -233,6 +233,25 @@ class Sandbox(unittest.TestCase):
             if os.path.exists(shell_rules.SANDBOX_EXEC):
                 self.assertTrue(run and run.startswith(shell_rules.SANDBOX_EXEC), sneaky)
 
+    def test_osctl_with_text_over_several_lines_runs_as_osctl(self):
+        # A memo written over several lines, with brackets and punctuation in its quoted text, is
+        # still one plain osctl call: sandboxed after outside content its save failed (EPERM).
+        for cmd in ('python3 -m dashboard.osctl create-memo --project demo --type channels --summary '
+                    '"Fonts. A (default): Inter; B: Poppins.\n\nTest | 3 weeks <start Jan 5> & {stop} $5"',
+                    "python3 -m dashboard.osctl add-evidence --project demo --text 'one\ntwo; three `x` $(y)'",
+                    'python3 -m dashboard.osctl add-evidence --project demo --text "say \\"hi\\"; done"'):
+            run = shell_rules.plan(cmd, outside=True)[2]
+            self.assertTrue(run and run.startswith("cd "), cmd)
+            self.assertNotIn(shell_rules.SANDBOX_EXEC, run)
+        for sneaky in ('python3 -m dashboard.osctl x --text "a"\nrm -rf ~/x',
+                       'python3 -m dashboard.osctl x --text "a $(cat y)"',
+                       'python3 -m dashboard.osctl x --text "a `cat y`"',
+                       "python3 -m dashboard.osctl x --text $'a\\nb'",
+                       'python3 -m dashboard.osctl x --text "unclosed',
+                       "python3 -m dashboard.osctl x --text 'a' & sleep 1",
+                       'python3 -m dashboard.osctl x --text "a" | tee f'):
+            self.assertFalse(shell_rules._osctl_only(sneaky), sneaky)
+
     def test_profile(self):
         prof = shell_rules.sandbox_profile(["/work/acme"])
         for part in ("(deny network-outbound (remote ip))", '"localhost:*"', "mDNSResponder", "(deny file-write*)",
