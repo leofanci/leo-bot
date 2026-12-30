@@ -188,6 +188,16 @@ def asking_bot(chat, root=bots.ROOT):
     return rows[-1].get("bot") if rows else None
 
 
+def answered_only(chat, root=bots.ROOT):
+    """True when the thread had an approval card (not a held one) and none is still open: an
+    Approve or Skip that arrives now comes from a stale button, so nothing is left to answer."""
+    if not chat:
+        return False
+    with LOCK:
+        rows = [r for r in load(root) if r.get("chat") == chat and not _is_held(r)]
+    return bool(rows) and not any(r.get("status") == "pending" for r in rows)
+
+
 def resolve_chat(chat, status, root=bots.ROOT):
     """Close the thread's pending approval (the user answered it)."""
     if status not in STATUSES or not chat:
