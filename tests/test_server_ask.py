@@ -4,6 +4,11 @@ from unittest import mock
 import dashboard.server as server
 import index
 
+
+def _scratch(d):
+    """A shell's scratch folder, in the bots' own temp folder (no Edit folder linked)."""
+    return Path(server.chat_session.bot_tmpdir()).resolve() in Path(d).resolve().parents
+
 _DB_TMP = None
 _PRIOR_DB_PATH = None
 
@@ -75,8 +80,9 @@ def _captured(body, tree=None):
             seen["with_web"] = with_web
             seen["model"] = model
             seen["read_dirs"], seen["edit_dirs"] = tuple(read_dirs), tuple(edit_dirs)
-            seen["workspace_dir"] = read_dirs[0] if read_dirs else None
-            seen["file_search_mode"] = bool(read_dirs)
+            linked = [d for d in read_dirs if not _scratch(d)]  # a shell's scratch folder is not linked
+            seen["workspace_dir"] = linked[0] if linked else None
+            seen["file_search_mode"] = bool(linked)
             yield ("done", {"result": "ok"})
 
     h = _bare_handler(io.BytesIO())
@@ -625,6 +631,20 @@ class TurnFolders(unittest.TestCase):
         self.reply = "That's code.\nHANDOFF @cto: fix the login redirect"
         seen = self.turn("the login redirect is broken")
         self.assertEqual(seen["runs"][1]["edit_dirs"], (str(self.a),))  # the handoff target edits too
+
+    def test_full_access_without_an_edit_folder_gets_a_scratch_shell(self):
+        # A bot at Full access in a workspace with no Edit folder can still run a script on app
+        # data: its shell works in the workspace's scratch folder.
+        _engine_config.set_choice("access", "", "*/cos", self.root)
+        for f in _folders.load("demo", self.root)["folders"]:
+            _folders.remove("demo", f["id"], self.root)
+        lead = self.turn("count the rows in this export", room="demo/general")["lead"]
+        self.assertEqual(lead["edit_dirs"], (server.chat_session.work_dir("demo"),))
+        self.assertIn("scratch space", lead["text"])
+        _engine_config.set_choice("access", "ask", "*/cos", self.root)  # Ask: no shell, so no scratch
+        lead = self.turn("count the rows in this export", room="demo/general")["lead"]
+        self.assertEqual(lead["edit_dirs"], ())
+        self.assertNotIn("scratch space", lead["text"])
 
     def test_untagged_turn_reads_all_folders_and_edits_none(self):
         lead = self.turn("where is auth handled?")["lead"]

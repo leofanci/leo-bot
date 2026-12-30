@@ -52,8 +52,8 @@ UNREADABLE = "This call could not be read as a list of app tools. It was not per
 CAPPED = ("Not sent: {title}. {account} reached today's limit of {daily} sends. Try again tomorrow or ask "
           "the owner to raise it in [Settings, Apps](#/settings/apps).")
 # A reply longer than this goes to a file (_shorten): Claude Code saves a result past about 25,000
-# tokens where no bot may read it.
-LONG_REPLY = 60000
+# tokens where no bot may read it (seen at 51.8 KB of app JSON, which tokenizes densely).
+LONG_REPLY = 30000
 # The app refused the account's login itself (expired, revoked, a password change): the same
 # call can never work until the owner reconnects it. Rate limits and missing permissions are not this.
 LOGIN_REFUSED = re.compile(
@@ -158,6 +158,12 @@ def pick_account(call, toolkit, mine, root=bots.ROOT):
         return ids[0], None
     if asked in ids:
         return asked, None
+    # An account named by its label ("instagram_x" or "@x"), as the bot's notes and Apps show it.
+    name = str(asked or "").strip().lstrip("@").casefold()
+    known = integrations.known(root)
+    named = [i for i in ids if name and str((known.get(i) or {}).get("label") or "").lstrip("@").casefold() == name]
+    if len(named) == 1:
+        return named[0], None
     return None, PICK_ACCOUNT.format(slug=call["tool_slug"], toolkit=toolkit, choices=choices_text(ids, root))
 
 

@@ -1,4 +1,4 @@
-import io, json, tempfile, unittest, contextlib
+import io, json, os, tempfile, unittest, contextlib
 from pathlib import Path
 from unittest import mock
 import index
@@ -193,6 +193,44 @@ class T(unittest.TestCase):
         c, got = run(["get-brief-spec", "--profile", "demo"])
         self.assertEqual(c, 0)
         self.assertEqual(got["text"].strip(), "Caption max 120 chars.")
+
+    def test_brief_spec_profile_is_found_when_left_out(self):
+        run(["create-project", "--slug", "acme"])
+        run(["create-profile", "--project", "acme", "--slug", "demo"])
+        run(["update-brief-spec", "--profile", "demo", "--text", "Caption max 120 chars."])
+        with mock.patch.dict(os.environ, {"LEOBOT_WORKSPACE": "acme"}):
+            c, got = run(["get-brief-spec", "--id", "br1"])  # the workspace's one profile
+            self.assertEqual(c, 0, got)
+            self.assertEqual(got["text"].strip(), "Caption max 120 chars.")
+            c, got = run(["update-voice", "--text", "short and plain"])
+            self.assertEqual(c, 0, got)
+            run(["create-profile", "--project", "acme", "--slug", "other"])
+            c, got = run(["get-brief-spec", "--id", "br1"])  # two profiles: the error names them
+            self.assertEqual(c, 1)
+            self.assertIn("one of demo, other", got["error"])
+
+    def test_a_long_answer_goes_to_the_results_folder(self):
+        # A bot's engine saves long output where no bot may read it: osctl saves it itself.
+        run(["create-project", "--slug", "acme"])
+        run(["create-profile", "--project", "acme", "--slug", "demo"])
+        long_text = "line of the brief spec\n" * 2000  # well past RESULT_INLINE
+        run(["update-brief-spec", "--profile", "demo", "--text", long_text])
+        with tempfile.TemporaryDirectory() as results:
+            with mock.patch.dict(os.environ, {"LEOBOT_RESULTS": results}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(osctl.main(["get-brief-spec", "--profile", "demo"]), 0)
+            said = buf.getvalue()
+            saved = list(Path(results).iterdir())
+            self.assertEqual(len(saved), 1)
+            self.assertIn(str(saved[0]), said)
+            self.assertLess(len(said), 5000)
+            self.assertEqual(json.loads(saved[0].read_text())["text"].strip(), long_text.strip())
+            with mock.patch.dict(os.environ, {"LEOBOT_RESULTS": results, "LEOBOT_SHARED": "1"}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    osctl.main(["get-brief-spec", "--profile", "demo"])
+            self.assertEqual(len(list(Path(results).iterdir())), 1)  # a shared thread never saves one
 
     def test_create_and_update_brief_spec_with_id(self):
         run(["create-project", "--slug", "acme"])

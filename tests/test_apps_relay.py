@@ -515,6 +515,31 @@ class LostLogin(unittest.TestCase):
     def read(self, account):
         return {"tool_slug": "INSTAGRAM_GET_USER_INSIGHTS", "arguments": {}, "account": account}
 
+    def test_a_long_reply_goes_to_the_results_folder(self):
+        long_reply = {"content": [{"type": "text", "text": "x" * (apps_relay.LONG_REPLY + 10)}]}
+        with tempfile.TemporaryDirectory() as results, \
+                mock.patch("dashboard.chat_session.results_dir", return_value=results):
+            said = text_of(self.handle(multi(self.read("ca_i2")), long_reply))
+            saved = list(Path(results).iterdir())
+            self.assertEqual(len(saved), 1)
+            self.assertIn(str(saved[0]), said)
+            self.assertLess(len(said), 5000)
+            reply, _ = apps_relay.handle(multi(self.read("ca_i2")), {**CTX, "shared": True, "taint": taint.Turn()},
+                                         None, FakeUpstream(long_reply), self.root, catalog=CAT,
+                                         read_only=lambda slug: True)
+            self.assertEqual(len(list(Path(results).iterdir())), 1)  # shared: the reply stays as it was
+
+    def test_an_account_named_by_its_label_is_picked(self):
+        mine = {"instagram": ["ca_i1", "ca_i2"]}
+        call = {"tool_slug": "INSTAGRAM_GET_USER_INSIGHTS"}
+        self.assertEqual(apps_relay.pick_account({**call, "account": "acme-new"}, "instagram", mine, self.root),
+                         ("ca_i2", None))
+        self.assertEqual(apps_relay.pick_account({**call, "account": "@ACME-old"}, "instagram", mine, self.root),
+                         ("ca_i1", None))
+        got, why = apps_relay.pick_account({**call, "account": "work"}, "instagram", mine, self.root)
+        self.assertIsNone(got)  # another app's account, by name: still refused, with the choices
+        self.assertIn('"ca_i1" (acme-old)', why)
+
     def test_a_refused_login_marks_the_account_lost(self):
         refused = {"successful": False, "data": {"message": 'Failed to get user insights (status 401). Response: '
                                                  '{"error": {"message": "Error validating access token", '

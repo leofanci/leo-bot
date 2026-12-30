@@ -2128,6 +2128,8 @@ SHELL_NOTE = (
     "about 20,000 characters: write the output to a file in $LEOBOT_RESULTS and Read that file, since a "
     "long output is saved where you cannot read it.{net}")
 SHELL_NET_OFF = " Your engine's sandbox has no internet on any command."
+SHELL_SCRATCH = (" No folder is linked for you to edit, so that folder is your scratch space: it is emptied "
+                 "when Leo Bot stops. Save what must last with osctl.")
 SHELL_LEVELS = {"full": ("Full access", ""),
                 "approve": ("Approve for me", " A reviewer approves each command; one it refuses, do "
                                               "not try another way: say what you needed.")}
@@ -5063,6 +5065,14 @@ class Handler(BaseHTTPRequestHandler):
             folder_rows, read_dirs, edit_dirs = _turn_folders(
                 ws, room, bot_id, locked=locked, may_edit=may_edit,
                 drop_edit=False, engine=engine, shell=bool(shell_level))
+            linked_read, linked_edit = read_dirs, edit_dirs
+            # A shell level with no Edit folder linked, on a turn that may edit (never an Approval or
+            # Report job): the shell works in the workspace's scratch folder, so the bot can still
+            # run a script on app data or build a file there.
+            scratch = bool(shell_level and may_edit and not edit_dirs)
+            if scratch:
+                work = chat_session.work_dir(ws)
+                read_dirs, edit_dirs = (*read_dirs, work), (work,)
             sess.deny_dirs = _workspace_deny_dirs(ws, projects, read_dirs)
             sess.shell = bool(shell_level and edit_dirs)
             sess.level = shell_level if sess.shell else ("edits" if level != "ask" and not locked else "ask")
@@ -5073,7 +5083,7 @@ class Handler(BaseHTTPRequestHandler):
             web_asked = _needs_web(user_msg, skill)
             with_web = web_asked or _needs_web(user_msg, skill, private=not locked)
             model, reason = _pick_model_reason(skill, web_asked, user_msg, sess, explicit=bool(explicit),
-                                               editing=bool(may_edit and edit_dirs))
+                                               editing=bool(may_edit and linked_edit))
             if plan_asked and route_[0] == route[0]:  # /plan: drafting the plan is the hard part
                 model, reason = chat_session.ESCALATED_MODEL, "plan"
             # A workflow's check turn reads one reply and answers one line: the fast tier.
@@ -5138,7 +5148,7 @@ class Handler(BaseHTTPRequestHandler):
 
             workspace = linked_workspace_prompt(
                 project_slug, folder_rows, graph_context=graph_context, graph_error=graph_error)
-            if wants_file_search and not read_dirs and not locked:
+            if wants_file_search and not linked_read and not locked:
                 why = ("Your folders are limited for this channel or for you, and none is open to you "
                        "this turn: say so and ask the owner to change the limit on the Folders screen."
                        if _layered_folders(ws, None, None) else
@@ -5170,7 +5180,8 @@ class Handler(BaseHTTPRequestHandler):
                 lvl, rv = SHELL_LEVELS.get(sess.level, SHELL_LEVELS["full"])
                 workspace = "\n\n".join(x for x in (workspace, SHELL_NOTE.format(
                     level=lvl, review=rv, folders=", ".join(f"`{d}`" for d in edit_dirs),
-                    net=SHELL_NET_OFF if getattr(engine, "own_sandbox", False) else "")) if x)
+                    net=SHELL_NET_OFF if getattr(engine, "own_sandbox", False) else "")
+                    + (SHELL_SCRATCH if scratch else "")) if x)
             if job:
                 workspace = "\n\n".join(x for x in (workspace, JOB_NOTES[job_mode].format(name=job["name"]),
                                                       _job_notepad(job)) if x)

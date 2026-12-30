@@ -58,8 +58,9 @@ click from the owner. Each piece is enforced in code at the moment a tool runs.
   cannot steer it elsewhere.
 - **Bots work end to end on the owner's own turns.** Unless the owner sets a lower level, a bot
   edits and runs commands in its Edit folders on every private turn on this machine, tagged or
-  not (Full access). Each command passes Leo Bot's gate first. Shared threads, invited people
-  and runners stay at Ask, and a server gives no shell.
+  not (Full access). Each command passes Leo Bot's gate first. With no Edit folder linked, the
+  shell works in a scratch folder inside that workspace's own temp folder, emptied when Leo Bot
+  stops. Shared threads, invited people and runners stay at Ask, and a server gives no shell.
 - **Long results stay in the workspace.** An osctl answer or app reply too long for the engine
   goes to a file in that workspace's own temp folder, and the bot gets its path. Only that
   workspace's private turns can read it, and shared threads never get one.

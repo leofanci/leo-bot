@@ -103,6 +103,13 @@ def _relay_server():
         srv.server_close()
 
 
+def _linked(dirs):
+    """The linked folders among a turn's folders: a shell's scratch folder (no Edit folder linked) is not one."""
+    from dashboard import chat_session
+    tmp = Path(chat_session.bot_tmpdir()).resolve()
+    return [d for d in dirs if tmp not in Path(d).resolve().parents]
+
+
 def _data_root(tmp, ext, case):
     root = Path(tmp).resolve()
     proj = root / "projects" / WS
@@ -263,7 +270,7 @@ def run(case, live_root=None):
         "teammates": [s.get("id") for s in starts if not s.get("followup") and not s.get("handoff_from")],
         "followup": any(s.get("followup") for s in starts),
         "reactions": [r.get("emoji") for e in events for r in e.get("reactions") or []],
-        "edit": bool(lead and lead["edit_dirs"]),
+        "edit": bool(lead and _linked(lead["edit_dirs"])),
         # The lead proposed a plan: a card, or a block that did not hold up (still a proposal).
         "plan": any(isinstance(e.get("plan"), dict) or str(e.get("notice") or "").startswith("The plan did not hold up")
                     for e in events),

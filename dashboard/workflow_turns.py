@@ -340,10 +340,15 @@ AUTO_BLOCKED_LINE = ("If you cannot do this step, end with one line `BLOCKED: <w
                      "a question during this run: when a fact is missing, state your assumption in the output, "
                      "say it is an assumption, and finish the step.")
 
+# Bulk content (dozens of posts, rows or pages) never fits a word limit: it goes to a file the next
+# step reads, and the reply gives the path. Only a turn with an edit folder can write one.
+BULK_RULE = ("Bulk content the step must produce in full (dozens of posts, rows or pages) does not fit that "
+             "limit: when you have an edit folder, write all of it to a file there and give its path and a "
+             "short summary in your reply.")
 NOTES_WORDS = 300
 NOTES_RULE = ("Later steps read this output, not the owner, and the last step writes the full result from it. "
               "Write it as compact notes: short bullets with the facts, numbers, dates, owners, decisions and "
-              f"open risks; no introduction, prose or summary. Under {NOTES_WORDS} words.")
+              f"open risks; no introduction, prose or summary. Under {NOTES_WORDS} words. " + BULK_RULE)
 LAST_STEP_RULE = ("The earlier steps handed you notes, not the owner's result. The owner reads only your reply: "
                   "it is the whole result the request asks for, not only your own part. Write out in full every "
                   "part an earlier step worked on, such as its plan, numbers, dates and decisions, then add your own. "
@@ -352,7 +357,7 @@ RESULT_WORDS = 700
 TIGHT_RULE = ("Write it tight for a busy owner: at most 6 sections, each at most 6 bullets or a table of at "
               "most 6 rows; bullets under 20 words; each fact once; no introduction, restated brief, recap or "
               "sign-off; fragments fine. Keep every number, date, owner and decision. Hard limit: "
-              f"{RESULT_WORDS} words.")
+              f"{RESULT_WORDS} words. " + BULK_RULE)
 SELF_CHECK = ("@{checker} checks this output next and sends it back when something is missing. Before you "
               "hand it on, check it yourself: does it give everything the output above asks for, does every date, "
               "number and threshold agree wherever it appears, does every outcome between the success and stop "

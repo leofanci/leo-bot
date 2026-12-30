@@ -15,7 +15,7 @@ from unittest import mock
 
 import dashboard.server as server
 from core import approvals, browser, people
-from dashboard import browser_upstream as bu
+from dashboard import browser_relay, browser_upstream as bu
 
 PORT = 8765
 LOCAL = f"127.0.0.1:{PORT}"
@@ -380,6 +380,9 @@ class Login(Base):
         reply, _ = busy.forward({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                                  "params": {"name": "agent_browser_get_url", "arguments": {}}}, None)
         self.assertEqual(reply["result"]["content"][0]["text"], bu.LOGGING_IN)
+        # The relay asks for the page after a call: it must pass on the login, never "unknown page".
+        self.assertIsNone(busy.current_url())
+        self.assertEqual(browser_relay._unknown(busy), bu.LOGGING_IN)
         # A bot turn that starts mid-login still lists the tools (the engine's known list), so
         # its first call gets LOGGING_IN and can say why, instead of seeing no browser at all.
         listed, _ = busy.forward({"jsonrpc": "2.0", "id": 9, "method": "tools/list"}, None)
