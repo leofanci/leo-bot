@@ -134,9 +134,10 @@ STOPPING = "Leo Bot is stopping, so the browser did not start."
 STOPPING_LOGIN = "Leo Bot is stopping, so no login window was opened. Try again once it has started again."
 WS_DELETED = "This workspace was deleted, so its browser is closed."
 BOT_DELETED = "This bot was deleted, so its browser is closed."
-LOGGING_IN = ("The owner is logging in to a site in this browser right now, so it is not available. Try again "
-              "in a few minutes.")
 LOGIN_SECONDS = 1800  # a login window still open after this long is closed (its logins are saved)
+LOGGING_IN = ("The owner is logging in to a site in this browser right now, so it is not available. Tell the "
+              "owner: finish the login in the window that opened, or close it, then press \"Done\" in "
+              f"[Browser settings](#/settings/browser); then try again. It frees itself after {LOGIN_SECONDS // 60} minutes.")
 LOGIN_POLL = 1  # seconds between checks that the login window's session is still alive
 STARTUP_SECONDS = CLOSE_SECONDS + 2 * DAEMON_WAIT + 5  # the startup close's bound: a bot-mode get waits this long
 LOGIN_RETRY_MAX = 60  # longest wait between closes of a login window that outlived LOGIN_SECONDS
@@ -778,6 +779,7 @@ class BrowserUpstream(browser_relay.Upstream):
         tab in My Chrome) keeps the page across children, so a dropped child is not a lost page."""
         with self._lock:
             if self.closed:
+                self.down = self._closed_line  # the relay says why (logging in, stopped), not "unknown page"
                 return None
             try:
                 cdp = self._chrome() if self.mode == "my_chrome" else None

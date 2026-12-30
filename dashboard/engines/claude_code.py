@@ -380,6 +380,15 @@ def results_dir(ws=None):
     return d
 
 
+def work_dir(ws=None):
+    """A workspace's scratch folder: the shell's working folder on a turn with a shell level and
+    no linked Edit folder, so a bot can still run a script on app data or build a file. It sits in
+    the workspace's own temp subfolder and is emptied when Leo Bot stops."""
+    d = os.path.join(bot_tmpdir(ws or "hq"), "work")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
 def save_result(text, folder, prefix="result"):
     """Write one long result to a new file in `folder`; its path, or None when it cannot."""
     try:

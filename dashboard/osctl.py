@@ -41,6 +41,41 @@ def _workspace():
     return ws if ws and ws != "hq" else None
 
 
+def _needs_profile(run, id_attr):
+    """A command's run, with --profile filled in first (_with_profile)."""
+    return lambda a: run(_with_profile(a, id_attr))
+
+
+def _profiles_here():
+    """Profile slugs this turn can name: its workspace's, or every project's from HQ."""
+    projects = fileops.ROOT / "projects"
+    ws = _workspace()
+    tops = [projects / ws] if ws else (sorted(projects.iterdir()) if projects.is_dir() else [])
+    return sorted({p.name for t in tops if (t / "profiles").is_dir()
+                   for p in (t / "profiles").iterdir() if p.is_dir() and not p.name.startswith(".")})
+
+
+def _with_profile(a, id_attr):
+    """Fill in --profile when a bot left it out: from a composed id (pr1.pf1...br1), or the one
+    profile of this workspace. Otherwise the error names the profiles to choose from."""
+    raw = str(getattr(a, id_attr, "") or "")
+    segs = raw.split(".") if parse_id(raw) else []
+    if segs:  # a composed id: the brief-spec or voice id is its last part
+        setattr(a, id_attr, segs[-1])
+        pf = next((i for i, seg in enumerate(segs) if seg.startswith("pf")), None)
+        if pf is not None and not a.profile:
+            a.profile = ".".join(segs[:pf + 1])
+    if a.profile and parse_id(a.profile):
+        a.profile = bare_slug(a.profile, build_id_registry(db.tree(), db.posts(), root=fileops.ROOT))
+    if not a.profile:
+        here = _profiles_here()
+        if len(here) != 1:
+            raise fileops.ActionError("--profile is required: one of " + ", ".join(here) if here
+                                      else "--profile is required, and this workspace has no profile yet")
+        a.profile = here[0]
+    return a
+
+
 _BLOCKED_IN_WORKSPACE = {"create-project"}
 # Canvas and list commands: the server does the work (core/canvases.py), osctl only posts them.
 _CANVAS_CMDS = frozenset({
@@ -875,17 +910,17 @@ def _build_parser():
 
     p = sub.add_parser("get-brief-spec",
                        help="Read one profile brief-spec (default br1), or list all with --list")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", default="br1", dest="brief_id")
     p.add_argument("--list", action="store_true")
-    p.set_defaults(_run=lambda a: (
+    p.set_defaults(_run=_needs_profile(lambda a: (
         {"profile": a.profile, "specs": fileops.list_brief_specs(a.profile)}
         if a.list else fileops.get_brief_spec(a.profile, a.brief_id)
-    ))
+    ), "brief_id"))
 
     p = sub.add_parser("update-brief-spec",
                        help="Replace one profile brief-spec (default br1)")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", default="br1", dest="brief_id")
     p.add_argument("--platforms")
     p.add_argument("--text", default="")
@@ -896,11 +931,11 @@ def _build_parser():
         if not text.strip():
             raise fileops.ActionError("brief spec text required (--text or stdin)")
         return fileops.write_brief_spec(a.profile, text, a.brief_id, a.platforms)
-    p.set_defaults(_run=_update_brief_spec)
+    p.set_defaults(_run=_needs_profile(_update_brief_spec, "brief_id"))
 
     p = sub.add_parser("create-brief-spec",
                        help="Add a new brief-spec to a profile (mints the next br id)")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--platforms", default="all")
     p.add_argument("--text", default="")
     def _create_brief_spec(a):
@@ -910,25 +945,25 @@ def _build_parser():
         if not text.strip():
             raise fileops.ActionError("brief spec text required (--text or stdin)")
         return fileops.create_brief_spec(a.profile, text, a.platforms)
-    p.set_defaults(_run=_create_brief_spec)
+    p.set_defaults(_run=_needs_profile(_create_brief_spec, "_none_"))
 
     p = sub.add_parser("delete-brief-spec", help="Delete a profile brief-spec by id")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", required=True, dest="brief_id")
-    p.set_defaults(_run=lambda a: fileops.delete_brief_spec(a.profile, a.brief_id))
+    p.set_defaults(_run=_needs_profile(lambda a: fileops.delete_brief_spec(a.profile, a.brief_id), "brief_id"))
 
     p = sub.add_parser("get-voice",
                        help="Read one profile voice (default vc1), or list all with --list")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", default="vc1", dest="voice_id")
     p.add_argument("--list", action="store_true")
-    p.set_defaults(_run=lambda a: (
+    p.set_defaults(_run=_needs_profile(lambda a: (
         {"profile": a.profile, "voices": fileops.list_voices(a.profile)}
         if a.list else fileops.get_voice(a.profile, a.voice_id)
-    ))
+    ), "voice_id"))
 
     p = sub.add_parser("update-voice", help="Replace one profile voice (default vc1)")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", default="vc1", dest="voice_id")
     p.add_argument("--platforms")
     p.add_argument("--text", default="")
@@ -939,10 +974,10 @@ def _build_parser():
         if not text.strip():
             raise fileops.ActionError("voice text required (--text or stdin)")
         return fileops.update_voice(a.profile, text, a.voice_id, a.platforms)
-    p.set_defaults(_run=_update_voice)
+    p.set_defaults(_run=_needs_profile(_update_voice, "voice_id"))
 
     p = sub.add_parser("create-voice", help="Add a new voice to a profile (mints the next vc id)")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--platforms", default="all")
     p.add_argument("--text", default="")
     def _create_voice(a):
@@ -952,12 +987,12 @@ def _build_parser():
         if not text.strip():
             raise fileops.ActionError("voice text required (--text or stdin)")
         return fileops.create_voice(a.profile, text, a.platforms)
-    p.set_defaults(_run=_create_voice)
+    p.set_defaults(_run=_needs_profile(_create_voice, "_none_"))
 
     p = sub.add_parser("delete-voice", help="Delete a profile voice by id")
-    p.add_argument("--profile", required=True)
+    p.add_argument("--profile")
     p.add_argument("--id", required=True, dest="voice_id")
-    p.set_defaults(_run=lambda a: fileops.delete_voice(a.profile, a.voice_id))
+    p.set_defaults(_run=_needs_profile(lambda a: fileops.delete_voice(a.profile, a.voice_id), "voice_id"))
 
     p = sub.add_parser("update-project")
     p.add_argument("--slug", required=True)

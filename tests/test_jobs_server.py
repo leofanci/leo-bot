@@ -133,6 +133,17 @@ class JobTurn(unittest.TestCase):
         self.assertEqual([bool(a["edit_dirs"]) for a in self.asks], [True, False, False])
         self.assertIn("edit folders", self.asks[0]["text"])
 
+    def test_scratch_shell_only_for_a_job_that_may_edit(self):
+        # No folder linked: an Auto job's shell works in the scratch folder; an Approval job gets none.
+        shelled = _Engine()
+        shelled.supports = _Engine.supports | {"shell"}
+        self.pick.return_value = shelled
+        server.engine_config.set_choice("access", "full", f"{WS}/cmo", self.root)
+        self.run_job(mode="auto")
+        self.run_job(mode="approval")
+        self.assertEqual([a["sess"].shell for a in self.asks], [True, False])
+        self.assertIn("scratch space", self.asks[0]["text"])
+
     def test_full_access_gives_an_auto_job_a_shell(self):
         app = tempfile.TemporaryDirectory()
         self.addCleanup(app.cleanup)
