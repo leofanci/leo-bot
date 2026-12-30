@@ -154,6 +154,12 @@ span.mark{display:grid;place-items:center;font:var(--ui-weight-title) 8px/1 var(
 .msg .b li{margin:0 0 var(--ui-space-1)}
 .msg .b strong{font-weight:var(--ui-weight-semibold)}
 .msg .b em{color:var(--ui-color-text-secondary)}
+.md-src{color:var(--ui-color-text-muted);font-size:var(--ui-type-caption)}
+.md-table{overflow-x:auto;margin:var(--ui-space-1) 0 var(--ui-space-2)}
+.md-table table{border-collapse:collapse;font-size:inherit}
+.md-table th,.md-table td{text-align:left;vertical-align:top;padding:var(--ui-space-1) var(--ui-space-3) var(--ui-space-1) 0;border-bottom:1px solid var(--ui-color-border-subtle)}
+.md-table th{font-weight:var(--ui-weight-semibold);color:var(--ui-color-text-secondary);border-bottom-color:var(--ui-color-border)}
+.md-table tr:last-child td{border-bottom:0}
 .mention{color:var(--ui-color-accent);font-weight:var(--ui-weight-semibold)}
 /* a teammate pulled in by another: indented under a 2px rule, no box */
 .msg.consulted{margin-left:var(--ui-space-8);padding-left:var(--ui-space-3);border-left:2px solid var(--ui-color-border)}
