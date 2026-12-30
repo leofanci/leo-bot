@@ -177,11 +177,19 @@ def _inside(path, base):
     return folders.under(path, base)
 
 
+def _results(policy):
+    """The workspace's results folder (long app replies saved there), never on a shared turn."""
+    if policy.shared:
+        return []
+    from dashboard.engines.claude_code import results_dir
+    return [Path(results_dir(policy.workspace)).resolve()]
+
+
 def read_file(raw, root, policy):
     root = Path(root).resolve()
     if not isinstance(raw, str) or not raw or "\x00" in raw:
         raise ToolError("path required")
-    bases = [root] + [Path(d).resolve() for d in policy.read_dirs]
+    bases = [root] + [Path(d).resolve() for d in policy.read_dirs] + _results(policy)
     path = (root / raw).resolve()
     if not any(_inside(path, b) for b in bases) or is_private_path(path, root, policy):
         raise ToolError("that file is not readable here")
@@ -555,6 +563,8 @@ def run_command(command, folder, policy, turn, review=None, box=None):
         # Keep the turn binding without passing it to a general-purpose shell.
         return box.run("osctl", {"args": shlex.split(command)[3:]})
     env = {k: v for k, v in os.environ.items() if not k.startswith("LEOBOT_")}
+    for folder_ in _results(policy):  # where a long output can go (the bot then reads that file)
+        env["LEOBOT_RESULTS"] = str(folder_)
     argv = ["/bin/bash", "-c", run] if run else ["/bin/bash", "-lc", command]
     # Output goes to files, not pipes: a server the command leaves running in the background
     # would hold a pipe open and the turn would wait for it.

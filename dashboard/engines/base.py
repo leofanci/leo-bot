@@ -54,7 +54,8 @@ CACHE_5M_ENV = "FORCE_PROMPT_CACHING_5M"
 # with their own sub-agent tool (supports "subagents").
 OSCTL_BASH_NOTE = ("## Running osctl\nRun each osctl command as its own Bash call, exactly "
                    "`python3 -m dashboard.osctl <command> ...` from the folder you start in: no `cd`, no pipe "
-                   "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full.")
+                   "(`| head`), no `2>&1`, no `;` or `&&`. Anything around it is refused. Read long output in full: a long one is saved to a "
+                   "file and you get its path, so Read that file.")
 AGENTS_NOTE = ("## Sub-agents\nFor a big job with independent parts (research 30 people, check several sites, "
                "build and test separate pieces), start sub-agents with your sub-agent tool so the parts run in "
                "parallel. Each gets your tools and rules; give each a complete brief and merge what they "
@@ -69,7 +70,7 @@ def system_prompt(rail, policy, notes):
 # osctl reads these from its environment; a child never inherits the server's own copy.
 MEMORY_ACTOR_ENV = "LEOBOT_MEMORY_ACTOR"
 TURN_ENV = ("LEOBOT_READONLY", "LEOBOT_CHAT", "LEOBOT_JOB", "LEOBOT_JOB_MODE", "LEOBOT_CODE_FOLDER", MEMORY_ACTOR_ENV,
-            "LEOBOT_GATE_TOKEN", "LEOBOT_GATE_URL", "LEOBOT_CANVAS_TOKEN", "LEOBOT_CANVAS_URL")
+            "LEOBOT_GATE_TOKEN", "LEOBOT_GATE_URL", "LEOBOT_CANVAS_TOKEN", "LEOBOT_CANVAS_URL", "LEOBOT_RESULTS")
 
 
 def gate_vars(tokens):

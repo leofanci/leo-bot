@@ -104,6 +104,14 @@ def main():
                 open(os.path.join(HOME, "tab-new-done"), "w").close()
             if ctl.get("hang_on") == name:
                 time.sleep(3600)
+            if name == "agent_browser_get_url" and ctl.get("url_fails"):  # a page still loading
+                done = os.path.join(HOME, "url-fails")
+                n = int(open(done).read() or 0) if os.path.exists(done) else 0
+                if n < ctl["url_fails"]:
+                    open(done, "w").write(str(n + 1))
+                    result = {"content": [{"type": "text", "text": "Execution context was destroyed"}], "isError": True}
+                    print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": result}), flush=True)
+                    continue
             if name == "agent_browser_open" and args.get("url"):
                 url = args["url"]
             text = url if name == "agent_browser_get_url" else "ok"

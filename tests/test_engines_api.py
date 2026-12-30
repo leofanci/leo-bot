@@ -643,11 +643,20 @@ class Config(unittest.TestCase):
 
 
     def test_access_level_per_bot(self):
-        self.assertEqual(config.access("acme", "cmo", self.root), "ask")
-        config.set_choice("access", "full", "acme/cmo", self.root)
+        # Unset, a bot works end to end on the owner's own turns: Full access.
+        self.assertEqual(config.access("acme", "cmo", self.root), config.DEFAULT_ACCESS)
+        self.assertEqual(config.DEFAULT_ACCESS, "full")
+        self.assertEqual(config.public(self.root)["access_default"], "full")
+        config.set_choice("access", "ask", "acme/cmo", self.root)
         config.set_choice("access", "edits", "demo/cto", self.root)
-        self.assertEqual(config.access("acme", "cmo", self.root), "full")
-        self.assertEqual(config.public(self.root)["access"], {"acme/cmo": "full", "demo/cto": "edits"})
+        self.assertEqual(config.access("acme", "cmo", self.root), "ask")
+        self.assertEqual(config.public(self.root)["access"], {"acme/cmo": "ask", "demo/cto": "edits"})
+        # Every workspace: the default is not stored, a lower level is.
+        config.set_choice("access", "full", "*/cos", self.root)
+        config.set_choice("access", "ask", "*/cmo", self.root)
+        self.assertNotIn("*/cos", config.public(self.root)["access"])
+        self.assertEqual(config.access("demo", "cmo", self.root), "ask")
+        config.set_choice("access", "", "*/cmo", self.root)
         for bad, scope in (("root", "acme/cmo"), ("full", None)):
             with self.assertRaises(ValueError):
                 config.set_choice("access", bad, scope, self.root)

@@ -11,6 +11,7 @@ A case (cases/turns.json):
   apps                         {"gmail": "read"}: the lead bot's connected-app grant
   folder                       "edit" or "read": one linked folder in the workspace
   active                       ["social"]: bots switched on in the workspace (others keep their default)
+  access                       {"cos": "ask"}: a bot's access level in the workspace (unset: the default)
   outside                      true: the thread has already read outside content (it never clears)
   memory                       {"cmo": [file lines], "shared:cmo": [...]}: memory files
   context                      the thread's last reply had this context size (tokens): past
@@ -41,7 +42,7 @@ _TEXT = {"notice_has": "notice", "notice_lacks": "notice", "reply_has": "reply",
 GATE_TEXT = "tag who should do it"
 
 
-_CASE_KEYS = {"id", "category", "msg", "room", "thread", "shared", "apps", "folder", "active", "memory", "context",
+_CASE_KEYS = {"id", "category", "msg", "room", "thread", "shared", "apps", "folder", "active", "access", "memory", "context",
               "reply", "teammate_reply", "followup_reply", "expect", "gap", "outside"}
 
 
@@ -114,6 +115,10 @@ def _data_root(tmp, ext, case):
         app = Path(ext).resolve() / "linked-app"  # outside the data folder, as a real link is
         app.mkdir()
         folders.add(WS, str(app), folders.EDIT if case["folder"] == "edit" else folders.READ, root)
+    if case.get("access"):
+        from dashboard.engines import config as engine_config
+        for bot, level in case["access"].items():
+            engine_config.set_choice("access", level, f"{WS}/{bot}", root)
     if case.get("active"):
         from core import bots
         for bot in case["active"]:

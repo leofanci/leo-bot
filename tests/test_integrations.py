@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from core import integrations
 
@@ -184,3 +185,69 @@ class Store(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LostAccounts(unittest.TestCase):
+    """A lost login keeps its access rows until the owner reconnects it, then they move."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        integrations.note_known([{"id": "ca_old", "toolkit": "instagram", "label": "acme"},
+                                 {"id": "ca_g1", "toolkit": "gmail", "label": "work"}], self.root)
+        integrations.set_access("acme", "social", "ca_old", "act", self.root)
+        integrations.set_access("acme", "research", "ca_old", "read", self.root)
+        integrations.set_send_cap("ca_old", 7, self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_lost_is_never_usable(self):
+        self.assertTrue(integrations.mark_lost("ca_old", "status 401", self.root))
+        self.assertFalse(integrations.mark_lost("ca_old", "status 401", self.root))
+        self.assertEqual(integrations.access("acme", "social", self.root), {})
+        self.assertEqual(integrations.accounts_for("acme", self.root), {})
+        self.assertIn("ca_old", integrations.lost_of("acme", "social", self.root))
+
+    def test_dropped_by_composio_while_held_is_lost(self):
+        integrations.note_known([{"id": "ca_g1", "toolkit": "gmail", "label": "work"}], self.root)
+        self.assertEqual(integrations.lost(self.root)["ca_old"]["why"], integrations.GONE)
+
+    def test_dropped_while_nobody_held_it_is_forgotten(self):
+        integrations.note_known([{"id": "ca_old", "toolkit": "instagram", "label": "acme"}], self.root)
+        self.assertEqual(integrations.lost(self.root), {})
+
+    def test_reconnect_moves_access_and_cap(self):
+        integrations.mark_lost("ca_old", "status 401", self.root)
+        integrations.replace_lost("ca_old", self.root)
+        moved = integrations.note_known([{"id": "ca_old", "toolkit": "instagram", "label": "acme"},
+                                         {"id": "ca_g1", "toolkit": "gmail", "label": "work"},
+                                         {"id": "ca_new", "toolkit": "instagram", "label": "instagram_x"}], self.root)
+        self.assertEqual(moved, [("ca_old", "ca_new", "acme")])
+        self.assertEqual(integrations.access("acme", "social", self.root), {"ca_new": "act"})
+        self.assertEqual(integrations.access("acme", "research", self.root), {"ca_new": "read"})
+        self.assertEqual(integrations.send_cap("ca_new", self.root), 7)
+        self.assertEqual(integrations.lost(self.root), {})
+        self.assertNotIn("ca_old", integrations.known(self.root))
+
+    def test_a_new_account_without_a_reconnect_stays_closed(self):
+        integrations.mark_lost("ca_old", "status 401", self.root)
+        integrations.note_known([{"id": "ca_old", "toolkit": "instagram", "label": "acme"},
+                                 {"id": "ca_new", "toolkit": "instagram", "label": "other"}], self.root)
+        self.assertEqual(integrations.access("acme", "social", self.root), {})
+        self.assertIn("ca_old", integrations.lost(self.root))
+
+    def test_a_reconnect_expires(self):
+        integrations.mark_lost("ca_old", "status 401", self.root)
+        integrations.replace_lost("ca_old", self.root)
+        later = integrations.time.time() + integrations.REPLACE_SECONDS + 1
+        with mock.patch("core.integrations.time.time", return_value=later):
+            integrations.note_known([{"id": "ca_old", "toolkit": "instagram", "label": "acme"},
+                                     {"id": "ca_new", "toolkit": "instagram", "label": "x"}], self.root)
+        self.assertEqual(integrations.access("acme", "social", self.root), {})
+
+    def test_disconnect_forgets_it(self):
+        integrations.mark_lost("ca_old", "status 401", self.root)
+        integrations.forget_account("ca_old", self.root)
+        self.assertEqual(integrations.lost(self.root), {})
+        self.assertEqual(integrations.all_access(self.root), {})

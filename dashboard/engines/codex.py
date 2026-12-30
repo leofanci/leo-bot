@@ -32,7 +32,7 @@ from dashboard.engines.base import (AGENTS_NOTE, TURN_ENV, Engine, SessionLost, 
                                     system_prompt, turn_vars)
 from dashboard.engines.claude_code import (CHAT_MODEL, ESCALATED_MODEL,
     APPS_MCP_PATH, APPS_TOKEN_ENV, APPS_USED_ENV, BROWSER_MCP_PATH, BROWSER_TOKEN_ENV, ENGINE_ENV, HOOK_COMMAND,
-    OS_MCP_PATH, OS_TOKEN_ENV, RUNNER_TOKEN_ENV,
+    OS_MCP_PATH, OS_TOKEN_ENV, RESULTS_ENV, RUNNER_TOKEN_ENV, results_dir,
 )
 
 ENGINE_ID = "codex"
@@ -195,6 +195,7 @@ class CodexEngine(Engine):
                 *TURN_ENV)
         return {**{k: v for k, v in os.environ.items() if k not in drop},
                 "LEOBOT_WORKSPACE": policy.workspace or "hq",
+                **({} if policy.shared else {RESULTS_ENV: results_dir(policy.workspace)}),
                 **turn_vars(policy),
                 **({OS_TOKEN_ENV: tokens.os_token} if tokens.os_token else {}),
                 **({APPS_TOKEN_ENV: tokens.apps_token} if tokens.apps_token else {}),

@@ -483,3 +483,67 @@ class HoldSends(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def results(*rows):
+    """A multi-execute reply's text part: one row per tool, in call order."""
+    return {"content": [{"type": "text", "text": json.dumps({"successful": True, "data": {"results": [
+        {"index": i, "response": r} for i, r in enumerate(rows)]}})}]}
+
+
+class LostLogin(unittest.TestCase):
+    """An app that refuses an account's login: no bot calls that account again, and the bot is
+    told the owner's one step."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        integrations.note_known([{"id": "ca_i1", "toolkit": "instagram", "label": "acme-old"},
+                                 {"id": "ca_i2", "toolkit": "instagram", "label": "acme-new"},
+                                 {"id": "ca_g1", "toolkit": "gmail", "label": "work"}], self.root)
+        for aid in ("ca_i1", "ca_i2", "ca_g1"):
+            integrations.set_access("hq", "cos", aid, "read", self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def handle(self, frame, result):
+        reply, _ = apps_relay.handle(frame, {**CTX, "taint": taint.Turn()}, None, FakeUpstream(result), self.root,
+                                     catalog=CAT, read_only=lambda slug: True)
+        return reply
+
+    def read(self, account):
+        return {"tool_slug": "INSTAGRAM_GET_USER_INSIGHTS", "arguments": {}, "account": account}
+
+    def test_a_refused_login_marks_the_account_lost(self):
+        refused = {"successful": False, "data": {"message": 'Failed to get user insights (status 401). Response: '
+                                                 '{"error": {"message": "Error validating access token", '
+                                                 '"type": "OAuthException", "code": 190}}'}}
+        reply = self.handle(multi(self.read("ca_i1")), results(refused))
+        self.assertIn("ca_i1", integrations.lost(self.root))
+        said = text_of(reply)
+        self.assertIn('"acme-old" lost its login', said)
+        self.assertIn('"acme-new"', said)  # the other account still works: the bot goes on with it
+        self.assertNotIn("ca_i1", integrations.access("hq", "cos", self.root))
+        self.assertEqual(integrations.accounts_of("hq", "cos", self.root)["instagram"], ["ca_i2"])
+
+    def test_the_last_account_asks_for_a_reconnect(self):
+        integrations.set_access("hq", "cos", "ca_i2", None, self.root)
+        refused = {"successful": False, "error": "invalid_grant: Token has been expired or revoked."}
+        reply = self.handle(multi(self.read("ca_i1")), results(refused))
+        self.assertIn('press "Reconnect"', text_of(reply))
+        self.assertIn("(#/settings/apps)", text_of(reply))
+
+    def test_other_failures_keep_the_account(self):
+        for error in ('{"error": {"message": "Application request limit reached", "type": "OAuthException", "code": 4}}',
+                      "Insufficient permission (status 403)", "Not found (status 404)"):
+            self.handle(multi(self.read("ca_i1")), results({"successful": False, "error": error}))
+        ok = {"successful": True, "data": {"caption": "status 401 Unauthorized is a fun error"}}
+        self.handle(multi(self.read("ca_i1")), results(ok))
+        self.assertEqual(integrations.lost(self.root), {})
+
+    def test_only_the_refused_call_counts(self):
+        refused = {"successful": False, "error": "Request had invalid authentication credentials."}
+        gmail = {"tool_slug": "GMAIL_FETCH_EMAILS", "arguments": {}}
+        self.handle(multi(gmail, self.read("ca_i1")), results({"successful": True, "data": {}}, refused))
+        self.assertEqual(set(integrations.lost(self.root)), {"ca_i1"})

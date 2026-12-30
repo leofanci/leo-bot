@@ -6,6 +6,11 @@
   known.<account id>   {"toolkit", "label"}: the ACTIVE accounts Composio listed last time
   access.<ws>.<bot>    account id -> "read" | "write" (non-reads wait on approval) | "act" (non-reads
                        run at once, except the ones that always ask: core.app_rules.decide)
+  lost.<account id>    {"toolkit", "label", "since", "why"}: an account whose login an app refused,
+                       or that Composio stopped listing while bots still held it. No bot uses it; its
+                       access rows stay, so a Reconnect in Apps moves them to the new account.
+  replacing.<lost id>  {"toolkit", "at", "before"}: a Reconnect the owner started; the next new
+                       account of that app within REPLACE_SECONDS takes the lost one's place.
 
 An account is connected once and nobody can use it until the owner lets one bot
 use it in one project. A project's session is pinned by Composio to the accounts
@@ -38,6 +43,8 @@ _ACCOUNT_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 LINK_WS = "_link"  # the session that only makes connect links; never a bot's
 MAX_ACCOUNTS = 10  # Composio's multi-account cap per toolkit and session
 DEFAULT_SEND_CAP = 50  # sends a day per connected account when the owner set none
+REPLACE_SECONDS = 3600  # how long a Reconnect waits for its new account
+GONE = "Composio no longer lists it as connected"
 MAX_SEND_CAP = 500
 
 
@@ -148,13 +155,113 @@ def is_account_id(value):
     return isinstance(value, str) and bool(_ACCOUNT_RE.fullmatch(value))
 
 
+def _held(d):
+    """Every account id some bot holds access to, in any project."""
+    return {aid for by_bot in _dict(d.get("access")).values() for mine in _dict(by_bot).values()
+            for aid in _dict(mine)}
+
+
+def _move(d, old, new):
+    """Give `new` every access row and the send cap `old` had (the wider level wins where a bot
+    holds both), and take them from `old`."""
+    for ws, by_bot in list(_dict(d.get("access")).items()):
+        for bot in list(_dict(by_bot)):
+            mine = _dict(by_bot[bot])
+            if old in mine:
+                was = mine.pop(old)
+                if was in SCOPES and (mine.get(new) not in SCOPES or _WIDTH[was] > _WIDTH[mine[new]]):
+                    mine[new] = was
+            if not mine:
+                by_bot.pop(bot, None)
+        if not by_bot:
+            _dict(d.get("access")).pop(ws, None)
+    caps = _dict(d.get("send_caps"))
+    if old in caps:
+        cap = caps.pop(old)
+        caps.setdefault(new, cap)
+
+
 def note_known(rows, root=bots.ROOT):
     """Replace the known ACTIVE accounts with Composio's current list. A new one is open to
-    nobody until the owner lets a bot use it."""
+    nobody until the owner lets a bot use it, except the one a Reconnect waited for: it takes the
+    lost account's place (its access rows and send cap). An account that left the list while bots
+    still hold it is lost, not forgotten, so a Reconnect can bring their access back. Returns
+    [(lost id, new id, lost label)] for each account replaced now."""
     known = {r["id"]: {"toolkit": r["toolkit"], "label": r["label"]}
              for r in rows if is_account_id(r.get("id")) and _SLUG_RE.match(r.get("toolkit") or "")}
-    _update(root, lambda d: d.__setitem__("known", known))
-    return known
+    now = time.time()
+
+    def fn(d):
+        old = _dict(d.get("known"))
+        lost = d.setdefault("lost", {})
+        held = _held(d)
+        pending = d.setdefault("replacing", {})
+        for aid, row in old.items():
+            if aid not in known and aid in held and aid not in lost:
+                lost[aid] = {"toolkit": row.get("toolkit"), "label": row.get("label") or "", "since": now, "why": GONE}
+        for aid in list(lost):  # listed again (re-activated in Composio): the owner's choices stand
+            if aid in known and _dict(lost[aid]).get("why") == GONE:
+                lost.pop(aid)
+                pending.pop(aid, None)
+        moved = []
+        for lost_id, p in list(pending.items()):
+            p = _dict(p)
+            if lost_id not in lost or now - float(p.get("at") or 0) > REPLACE_SECONDS:
+                pending.pop(lost_id, None)
+                continue
+            before = set(p.get("before") or ())
+            fresh = [aid for aid, r in known.items()
+                     if r["toolkit"] == p.get("toolkit") and aid not in before and aid not in lost and aid != lost_id]
+            if fresh:
+                new = fresh[-1]  # Composio lists oldest first: the newest is the reconnect
+                _move(d, lost_id, new)
+                moved.append((lost_id, new, _dict(lost.pop(lost_id)).get("label") or ""))
+                pending.pop(lost_id, None)
+                known.pop(lost_id, None)
+        # A lost account nobody holds any more (removed, or every bot let go of it) is forgotten.
+        for aid in list(lost):
+            if aid not in held and aid not in pending:
+                lost.pop(aid, None)
+        if not pending:
+            d.pop("replacing", None)
+        if not lost:
+            d.pop("lost", None)
+        d["known"] = known
+        return moved
+    return _update(root, fn)
+
+
+def mark_lost(account_id, why, root=bots.ROOT):
+    """An app refused this account's login (expired, revoked, a password change). No bot uses it
+    from now on; True when it was not lost before."""
+    def fn(d):
+        row = _dict(d.get("known")).get(account_id)
+        lost = d.setdefault("lost", {})
+        if not row or account_id in lost:
+            if not lost:
+                d.pop("lost", None)
+            return False
+        lost[account_id] = {"toolkit": row["toolkit"], "label": row.get("label") or "", "since": time.time(),
+                            "why": " ".join(str(why or "").split())[:300]}
+        return True
+    return _update(root, fn)
+
+
+def lost(root=bots.ROOT):
+    """{account id: {"toolkit", "label", "since", "why"}} of every lost account."""
+    return json.loads(json.dumps(_dict(load(root).get("lost"))))
+
+
+def replace_lost(account_id, root=bots.ROOT):
+    """The owner pressed Reconnect on a lost account: the next new account of its app takes its place."""
+    def fn(d):
+        row = _dict(_dict(d.get("lost")).get(account_id))
+        if not row:
+            raise ValueError("that account is not waiting for a reconnect: reload Apps")
+        before = [aid for aid, r in _dict(d.get("known")).items() if _dict(r).get("toolkit") == row.get("toolkit")]
+        d.setdefault("replacing", {})[account_id] = {"toolkit": row.get("toolkit"), "at": time.time(), "before": before}
+        return row.get("toolkit")
+    return _update(root, fn)
 
 
 def forget_account(account_id, root=bots.ROOT):
@@ -162,6 +269,10 @@ def forget_account(account_id, root=bots.ROOT):
     def fn(d):
         (d.get("known") or {}).pop(account_id, None)
         (d.get("send_caps") or {}).pop(account_id, None)
+        for key in ("lost", "replacing"):
+            _dict(d.get(key)).pop(account_id, None)
+            if key in d and not d[key]:
+                d.pop(key)
         for ws, by_bot in list(_dict(d.get("access")).items()):
             for bot in list(_dict(by_bot)):
                 _drop(d, ws, bot, account_id)
@@ -234,11 +345,20 @@ def _drop(d, ws, bot, account_id):
 
 
 def _usable(data, ws, bot):
-    """{account id: scope}: the bot's accounts in this project that are still ACTIVE."""
+    """{account id: scope}: the bot's accounts in this project that are still ACTIVE and not lost."""
     live = _dict(data.get("known"))
+    gone = _dict(data.get("lost"))
     mine = _dict(_dict(_dict(data.get("access")).get(ws)).get(bot))
     return {aid: scope for aid, scope in mine.items()
-            if scope in SCOPES and aid in live and live[aid].get("toolkit") not in app_rules.BLOCKED_TOOLKITS}
+            if scope in SCOPES and aid in live and aid not in gone
+            and live[aid].get("toolkit") not in app_rules.BLOCKED_TOOLKITS}
+
+
+def lost_of(ws, bot, root=bots.ROOT):
+    """{account id: lost row} of the accounts this bot held here that lost their login."""
+    data = load(root)
+    mine = _dict(_dict(_dict(data.get("access")).get(ws)).get(bot))
+    return {aid: dict(row) for aid, row in _dict(data.get("lost")).items() if aid in mine and isinstance(row, dict)}
 
 
 def access(ws, bot, root=bots.ROOT):

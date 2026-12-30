@@ -438,15 +438,21 @@ class Turn(Root):
         self.assertNotIn("## Browser", kw["prompt"])
 
     def test_shell_beside_a_sending_browser_needs_the_sandbox(self):
+        # No sandbox to wall the shell off a browser that sends: the turn still runs, with the shell
+        # off and the bot told why and which setting to change. Never a refused turn.
+        work = str(self.root)
         with mock.patch.object(server.engine_config, "access", return_value="full"), \
-                mock.patch.object(server.shell_rules, "can_sandbox", return_value=False):
+                mock.patch.object(server.shell_rules, "can_sandbox", return_value=False), \
+                mock.patch.object(server, "_turn_folders", return_value=([], [work], [work])):
             browser.set_bot("hq", "cos", "write", "bot", self.root)
-            self.assertEqual(self.run_turn(), [])  # refused before any model run
-            self.assertIn("(#/settings/projects/", self.out)
-            self.assertIn("Asks before sending", self.out)
-            self.assertIn("Full access", self.out)
+            kw = self.run_turn()[0]
+            self.assertIn("## Shell off this turn", kw["prompt"])
+            self.assertIn("(#/settings/projects/", kw["prompt"])
+            self.assertIn("Asks before sending", kw["prompt"])
+            self.assertNotIn("## Shell (Full access)", kw["prompt"])
             browser.set_bot("hq", "cos", "read", "bot", self.root)  # Only reads: the pair is allowed
-            self.assertEqual(len(self.run_turn()), 1)
+            kw = self.run_turn()[0]
+            self.assertNotIn("## Shell off this turn", kw["prompt"])
 
     def test_browser_turn_walls_its_shell(self):
         browser.set_bot("hq", "cos", "act", "bot", self.root)

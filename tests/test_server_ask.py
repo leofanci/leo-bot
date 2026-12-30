@@ -466,6 +466,7 @@ class StateSnapshot(unittest.TestCase):
 
 # ---- linked folders on chat turns (core.folders) --------------------------- #
 from core import folders as _folders  # noqa: E402
+from dashboard.engines import config as _engine_config  # noqa: E402
 from dashboard.engines.claude_code import ClaudeCodeEngine as _CC  # noqa: E402
 
 
@@ -502,6 +503,11 @@ class TurnFolders(unittest.TestCase):
         _folders.add("acme", str(self.a), _folders.EDIT, self.root)
         _folders.add("acme", str(self.b), _folders.READ, self.root)
         _folders.add("demo", str(self.d), _folders.EDIT, self.root)
+        # These cases check the Ask level's rule (a tagged turn edits, an untagged one reads), so
+        # every bot is pinned to Ask; the default level is checked on its own below.
+        from core import bots as _bots
+        for bot in _bots.load_defs():
+            _engine_config.set_choice("access", "ask", f"*/{bot}", self.root)
         self.reply = "ok"
 
     def tree(self):
@@ -610,6 +616,15 @@ class TurnFolders(unittest.TestCase):
         self.reply = "That's code.\nHANDOFF @cto: fix the login redirect"
         seen = self.turn("@cos the login redirect is broken")
         self.assertEqual(seen["runs"][1]["edit_dirs"], (str(self.a),))  # tagged: the target edits
+
+    def test_at_the_default_level_an_untagged_turn_edits(self):
+        for bot in ("cos", "cto"):
+            _engine_config.set_choice("access", "", f"*/{bot}", self.root)  # back to the default: Full access
+        lead = self.turn("fix the login redirect")["lead"]
+        self.assertEqual(lead["edit_dirs"], (str(self.a),))
+        self.reply = "That's code.\nHANDOFF @cto: fix the login redirect"
+        seen = self.turn("the login redirect is broken")
+        self.assertEqual(seen["runs"][1]["edit_dirs"], (str(self.a),))  # the handoff target edits too
 
     def test_untagged_turn_reads_all_folders_and_edits_none(self):
         lead = self.turn("where is auth handled?")["lead"]

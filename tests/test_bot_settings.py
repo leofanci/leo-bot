@@ -24,14 +24,14 @@ class TempRoot(unittest.TestCase):
 
 class Inheritance(TempRoot):
     def test_access_falls_back_to_every_workspace(self):
-        self.assertEqual(config.access("acme", "cmo", self.root), "ask")
+        self.assertEqual(config.access("acme", "cmo", self.root), config.DEFAULT_ACCESS)
         config.set_choice("access", "edits", "*/cmo", self.root)
         self.assertEqual(config.access("acme", "cmo", self.root), "edits")
         self.assertEqual(config.access("demo", "cmo", self.root), "edits")
         config.set_choice("access", "ask", "acme/cmo", self.root)  # one workspace keeps Ask
         self.assertEqual(config.access("acme", "cmo", self.root), "ask")
         self.assertEqual(config.access("demo", "cmo", self.root), "edits")
-        config.set_choice("access", "ask", "*/cmo", self.root)  # Ask is the default: not stored
+        config.set_choice("access", "full", "*/cmo", self.root)  # Full access is the default: not stored
         self.assertNotIn("*/cmo", config.public(self.root)["access"])
 
     def test_model_pins_and_auto_override(self):

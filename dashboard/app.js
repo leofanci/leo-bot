@@ -2552,7 +2552,7 @@ async function renderTeam(){
   const paintCan = () => {
     const box = list.querySelector(".bot-can"), b = findBot(page.bot);
     if (!box || !b) return;
-    const level = eng && (eng.access?.[`${ws}/${b.id}`] || eng.access?.[`*/${b.id}`] || "ask");
+    const level = eng && (eng.access?.[`${ws}/${b.id}`] || eng.access?.[`*/${b.id}`] || eng.access_default || "full");
     const can = botCan(appsLoading || appsFailed ? null : appUses(integ, { ws, bot: b.id }), brw?.bots?.[b.id], u => `${appName(integ, u.a.toolkit)} (${u.a.label || u.account})`);
     if (level) can.push(FILES_CAN[level] || FILES_CAN.ask);
     box.textContent = can.length ? can.join(". ") + "." : "";
@@ -3277,16 +3277,16 @@ function botSetupHtml(d, ws, bot){
   const curEng = d.bots?.[scope] || "";
   const engines = [opt("", engInherit, curEng), ...(d.engines || []).filter(e => e.ok || e.id === curEng).map(e => opt(e.id, e.label, curEng))];
   const name = (list, v) => (list.find(([k]) => k === v) || list[0])[1];
-  const curModel = d.models?.[scope] || "", curAcc = d.access?.[scope] || "";
+  const curModel = d.models?.[scope] || "", curAcc = d.access?.[scope] || "", accDefault = d.access_default || "full";
   const models = every ? BOT_MODELS.map(([v, t]) => opt(v === "auto" ? "" : v, t, curModel))
     : [opt("", `Same as everywhere: ${name(BOT_MODELS, d.models?.[base] || "auto")}`, curModel), ...BOT_MODELS.map(([v, t]) => opt(v, t, curModel))];
-  const access = every ? ACCESS_LEVELS.map(([v, t]) => opt(v === "ask" ? "" : v, t, curAcc))
-    : [opt("", `Same as everywhere: ${name(ACCESS_LEVELS, d.access?.[base] || "ask")}`, curAcc), ...ACCESS_LEVELS.map(([v, t]) => opt(v, t, curAcc))];
-  const level = curAcc || (every ? "" : d.access?.[base]) || "ask";
+  const access = every ? ACCESS_LEVELS.map(([v, t]) => opt(v === accDefault ? "" : v, t, curAcc))
+    : [opt("", `Same as everywhere: ${name(ACCESS_LEVELS, d.access?.[base] || accDefault)}`, curAcc), ...ACCESS_LEVELS.map(([v, t]) => opt(v, t, curAcc))];
+  const level = curAcc || (every ? "" : d.access?.[base]) || accDefault;
   return `<div class="bot-setup">
     <label><span>Engine</span><select data-choice="bots" data-scope="${esc(scope)}">${engines.join("")}</select></label>
     <label><span>Model</span><select data-choice="models" data-scope="${esc(scope)}" title="Auto: quick turns on the engine's fast model, real work on its strong one">${models.join("")}</select></label>
-    <label><span>Files and commands</span><select data-choice="access" data-scope="${esc(scope)}" data-inherits="${esc(every ? "ask" : d.access?.[base] || "ask")}">${access.join("")}</select></label>
+    <label><span>Files and commands</span><select data-choice="access" data-scope="${esc(scope)}" data-inherits="${esc(every ? accDefault : d.access?.[base] || accDefault)}">${access.join("")}</select></label>
     <small data-access-help role="status">${esc(ACCESS_HELP[level] || "")}</small>
   </div>`;
 }
@@ -4400,10 +4400,18 @@ async function renderApps(){
         ${n || m.auth === "own_app" ? `<span class="tag">${esc(appStatusLabel(m, n))}</span>` : ""}
         <button class="btn sm" data-connect="${esc(slug)}">${n ? "Add account" : m.auth === "own_app" ? "Set up" : "Connect"}</button></div></div>`;
     };
-    const mine = d.accounts || [];
+    const mine = d.accounts || [], lost = d.lost || [];
+    // An account whose login the app refused: no bot uses it. Reconnect makes a new one that takes
+    // over its access; Remove drops it.
+    const lostHtml = a => `<article class="app-acct integ-lost" data-lost="${esc(a.id)}"><div class="integ-row">${appLogoHtml(a.toolkit, d.apps_meta?.[a.toolkit])}
+        <span class="t"><b>${esc(appName(d, a.toolkit))}</b><span>${esc(a.label || a.id)}</span>
+          <small><span class="integ-bad">Lost its login</span>${a.why ? ` · ${esc(a.why)}` : ""}</small></span>
+        <button class="btn sm primary" data-connect="${esc(a.toolkit)}" data-replaces="${esc(a.id)}">Reconnect</button>
+        <button class="btn sm ghost integ-disc" data-disconnect="${esc(a.id)}">Remove</button></div></article>`;
     box.innerHTML = (d.configured ? `
       <section class="integ-group"><h3>Connected accounts</h3>
-        ${mine.length ? `<p class="help">${esc(APP_LEVEL_HELP)}</p>` : `<div class="empty">No account yet. Connect one below.</div>`}
+        ${mine.length || lost.length ? `<p class="help">${esc(APP_LEVEL_HELP)}</p>` : `<div class="empty">No account yet. Connect one below.</div>`}
+        ${lost.map(lostHtml).join("")}
         ${mine.map(a => `<article class="app-acct" data-acct="${esc(a.id)}">${acctHtml(a)}</article>`).join("")}</section>
       <section class="integ-group"><h3>Connect an app</h3><input class="integ-q" type="search" placeholder="Search all apps" aria-label="Search all apps"><div class="integ-hits"></div>
         <div class="integ-pinned">${(d.pinned || []).map(g => `<h4>${esc(g.group)}</h4>${g.apps.map(s => appRow(s)).join("")}`).join("")}</div></section>` : `<p class="help">Apps connect through Composio, with your own free key.</p>`)
@@ -4420,8 +4428,8 @@ async function renderApps(){
     }));
     const wireConnect = root => root.querySelectorAll("[data-connect]").forEach(b => b.onclick = async () => {
       try {
-        const slug = b.dataset.connect, before = accts(slug).length;
-        const res = await jpost("/api/integrations/connect", { toolkit: slug });
+        const slug = b.dataset.connect, before = accts(slug).length, replaces = b.dataset.replaces;
+        const res = await jpost("/api/integrations/connect", { toolkit: slug, ...(replaces ? { replaces } : {}) });
         const row = b.closest(".integ-row");
         if (res.needs_own_app) {
           const name = esc(row.querySelector(".t b")?.textContent || slug);
@@ -4512,6 +4520,11 @@ async function renderApps(){
       });
     };
     box.querySelectorAll("[data-acct]").forEach(card => wireAccount(card, card.dataset.acct));
+    box.querySelectorAll("[data-lost] [data-disconnect]").forEach(b => twoClicks(b, "Click again to remove", async () => {
+      b.disabled = true; b.textContent = "Removing…";
+      try { await jpost("/api/integrations/disconnect", { account: b.dataset.disconnect }); await draw(); toast("Removed"); }
+      catch (err) { toast("✗ " + err.message); b.disabled = false; b.textContent = "Remove"; }
+    }));
     wireConnect(box);
     const fresh = addFor && box.querySelector(`[data-acct="${CSS.escape(addFor)}"]`);
     addFor = null;

@@ -56,6 +56,13 @@ click from the owner. Each piece is enforced in code at the moment a tool runs.
   (`dashboard/browser_relay.py` `_send`).
 - **Web fetches stay on typed hosts.** A fetch reaches only addresses the owner typed; a page
   cannot steer it elsewhere.
+- **Bots work end to end on the owner's own turns.** Unless the owner sets a lower level, a bot
+  edits and runs commands in its Edit folders on every private turn on this machine, tagged or
+  not (Full access). Each command passes Leo Bot's gate first. Shared threads, invited people
+  and runners stay at Ask, and a server gives no shell.
+- **Long results stay in the workspace.** An osctl answer or app reply too long for the engine
+  goes to a file in that workspace's own temp folder, and the bot gets its path. Only that
+  workspace's private turns can read it, and shared threads never get one.
 - **Shell after outside content runs offline.** Allowed commands run in the OS sandbox with no
   network and writes limited to edit folders (`dashboard/shell_rules.py`). Named sending
   commands are refused.
@@ -143,7 +150,7 @@ A bot cannot change the team by itself. The team files are owner-only. A bot can
 
 - Leo (`@cos`) can propose changes to existing teammates and channels. A project lead can propose new bots in that project, subject to owner approval. The server checks the lead again on approval.
 - Any active bot can propose a workspace skill or changes to its recipients. Only private owner chat turns can load those instructions. Skill text is stored in the workspace data folder, not in the shipped catalog. Review instructions before approving: like messages, they go to the selected AI engine when used.
-- A change never gives a bot more access than the proposing bot has. New bots start at the Ask level.
+- A change never gives a bot more access than the proposing bot has. New bots start at the default level, Full access on the owner's own turns, like every bot the owner has not set lower.
 - After outside content in a thread, a card may not raise access, create a bot, change role text, write or assign skills, or change who a bot reports to. The owner starts a fresh thread.
 - Shared threads, invited people, scheduled jobs and workflow steps never produce a team card.
 

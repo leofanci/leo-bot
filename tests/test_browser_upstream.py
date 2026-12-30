@@ -453,6 +453,16 @@ class Children(Base):
             up.forward(call(3, P + "click", selector="@e1"), None)
         self.assertEqual(len(self.log("close")), 1)
 
+    def test_a_page_still_loading_is_read_again(self):
+        up = self.pool.get("acme", "b1", "bot", self.root)
+        up.forward(call(1, P + "open", url="https://acme.example/login"), None)
+        with mock.patch.object(bu, "URL_RETRY_SECONDS", 0):
+            self.control(url_fails=2)
+            self.assertEqual(up.current_url(), "https://acme.example/login")
+            (self.home / "url-fails").unlink()
+            self.control(url_fails=bu.URL_TRIES)  # never settles: unknown, as before
+            self.assertIsNone(up.current_url())
+
     def test_waits_for_allow_then_says_so_and_asks_once(self):
         self.chrome(f"ws://127.0.0.1:{bu.SWITCH_PORT}{bu.SWITCH_PATH}")
         up = self.pool.get("acme", "b1", "my_chrome", self.root)
