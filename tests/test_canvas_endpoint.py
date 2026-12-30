@@ -361,6 +361,14 @@ class Turn(Base):
         saved = " ".join(n for m in (rec or {}).get("messages", []) for n in m.get("notices") or [])
         self.assertIn(f"delete-canvas {cid}: done", saved)
 
+    def test_a_second_approve_on_an_answered_card_runs_nothing(self):
+        server.approvals.add(self.root, ws="demo", room="demo/general", chat=CHAT, bot="cos", summary="Save it")
+        self.assertEqual(len(self.run_turn({"chat_id": CHAT, "approval": "approved"})), 1)
+        seen = self.run_turn({"chat_id": CHAT, "approval": "approved"})  # the stale button again
+        self.assertEqual(seen, [])
+        self.assertIn(server.APPROVAL_ANSWERED, self.out)
+        self.assertEqual(len(self.run_turn({"chat_id": CHAT})), 1)  # a typed message still runs
+
     def test_no_summary_without_held_actions(self):
         seen = self.run_turn({"chat_id": CHAT, "approval": "approved"})
         self.assertNotIn("Approved canvas actions", seen[0]["_prompt"])

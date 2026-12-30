@@ -1654,6 +1654,9 @@ def _room_people(ws, room):
                  if rooms.can_see(room, {"kind": "person", "id": p["id"]}))
 
 
+APPROVAL_ANSWERED = "Already answered: that card was closed, so nothing ran again."
+
+
 def _canvas_holds_answered(chat, answer, viewer):
     """A thread's pending approval was answered: the owner's Approve runs its held canvas
     actions once (as their original actor); Reject, a new message, or anyone else drops them.
@@ -4915,6 +4918,11 @@ class Handler(BaseHTTPRequestHandler):
         allowance = spend.refusal(None, person["id"], records=_spend_records) if person else None
         if allowance:
             return self._sse_message(allowance)
+        # A second Approve or Skip on a card already answered (a stale button, another window):
+        # one line, no model turn. A held canvas action or a workflow step still goes through.
+        if (chat_id and body.get("approval") in ("approved", "rejected") and not viewer.get("workflow")
+                and approvals.answered_only(chat_id, ROOT) and not canvases.pending_holds(ROOT, chat_id)):
+            return self._sse_message(APPROVAL_ANSWERED)
         if job:
             sess = new_chat_session()
             # Approval and Report only: osctl refuses every write. Auto: osctl creates and updates,
