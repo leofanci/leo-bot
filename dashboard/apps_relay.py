@@ -22,6 +22,7 @@ can sit behind it later without touching it.
 """
 import hmac
 import json
+import re
 import secrets
 import threading
 import time
@@ -50,6 +51,18 @@ REPORT_ONLY = '"{slug}" is not a read, and this scheduled job only reports. This
 UNREADABLE = "This call could not be read as a list of app tools. It was not performed."
 CAPPED = ("Not sent: {title}. {account} reached today's limit of {daily} sends. Try again tomorrow or ask "
           "the owner to raise it in [Settings, Apps](#/settings/apps).")
+# A reply longer than this goes to a file (_shorten): Claude Code saves a result past about 25,000
+# tokens where no bot may read it.
+LONG_REPLY = 60000
+# The app refused the account's login itself (expired, revoked, a password change): the same
+# call can never work until the owner reconnects it. Rate limits and missing permissions are not this.
+LOGIN_REFUSED = re.compile(
+    r"(?i)(?:\bstatus(?:[ _]?code)?\W{0,3}401\b|\b401\W{0,3}unauthori[sz]ed|\"code\"\W{0,3}190\b|\bcode\W{0,3}190\b"
+    r"|error validating access token|session has been invalidated|\binvalid[_ ]grant\b|\binvalid[_ ]token\b"
+    r"|access token (?:has )?expired|token (?:has )?(?:been )?(?:expired|revoked)|invalid authentication credentials"
+    r"|connected account (?:is )?(?:not active|inactive|expired))")
+LOST = ('{toolkit} account {label} lost its login (the app said: {why}). Leo Bot stopped using it. '
+        '{steps}')
 PICK_ACCOUNT = ('"{slug}": set "account" on the tool to one of your {toolkit} accounts here: '
                 '{choices}. This call was not performed.')
 
@@ -191,7 +204,7 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
         items = composio.catalog(root)
         cat = [a["slug"] for a in items]
         paid, holds = composio.paid_read_toolkits(items), composio.act_hold_toolkits(items)
-    reads, notes, hold, runs = [], [], [], []
+    reads, notes, hold, runs, read_accounts = [], [], [], [], []
     read_only = read_only or (lambda slug: composio.tool_read_only(slug, root))
     # "Send without asking" (an act grant) sends on the owner's say-so: the owner chose it per bot
     # and app. What always asks (payments, ads, deletes...) is held by app_rules. Once the request
@@ -245,6 +258,7 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
             # The account travels only when the session has a choice: one account is the pin.
             reads.append({"tool_slug": c["tool_slug"], "arguments": c["arguments"],
                           **({"account": account} if len(pinned[tk]) > 1 else {})})
+            read_accounts.append((account, tk))
             if rec is not None:
                 runs.append((rec, tk, c, account, len(reads) - 1, None if outside else dests))
         elif ctx.get("report"):  # a Report only job: nothing waits for a click, nothing goes out
@@ -270,9 +284,11 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
     rebuilt = {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
                "params": {"name": app_rules.MULTI_EXECUTE, "arguments": {"tools": reads}}}
     if runs:
-        return _forward_runs(rebuilt, sid, upstream, ctx, runs, notes, root)
+        reply, sid = _forward_runs(rebuilt, sid, upstream, ctx, runs, notes, root)
+        return _check_logins(reply, read_accounts, ctx, root), sid
     if not notes:
-        return upstream.forward(rebuilt, sid)
+        reply, sid = upstream.forward(rebuilt, sid)
+        return _check_logins(reply, read_accounts, ctx, root), sid
     # What was held or refused is told even when the reads fail: a bot that never hears its
     # write was held asks again, and a second card queues the same action twice.
     try:
@@ -280,6 +296,7 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
     except composio.ComposioError as e:
         return _text(rid, [f"The reads did not run ({e})."] + notes, True), sid
     if isinstance(reply, dict) and isinstance(reply.get("result"), dict):
+        _check_logins(reply, read_accounts, ctx, root)
         reply["result"].setdefault("content", []).extend({"type": "text", "text": n} for n in notes)
     elif isinstance(reply, dict):
         failed = (reply.get("error") or {}).get("message") if isinstance(reply.get("error"), dict) else None
@@ -287,11 +304,9 @@ def _gate(frame, ctx, sid, upstream, root, catalog, read_only=None):
     return reply, sid
 
 
-def _outcomes(result):
-    """{index in the call: error text or None} from a multi-execute reply, for the tools it reports
-    on one by one ({"data": {"results": [{"index", "response": {"successful", "error"}}]}} in a
-    text part). A tool it does not report on is missing: the caller falls back to the whole reply."""
-    found = {}
+def _rows(result):
+    """[(index in the call, row)] of a multi-execute reply's per-tool results."""
+    out = []
     for part in result.get("content") or []:
         try:
             data = json.loads(part.get("text") or "") if isinstance(part, dict) else None
@@ -300,12 +315,52 @@ def _outcomes(result):
         rows = ((data.get("data") or {}).get("results") if isinstance(data, dict) and isinstance(data.get("data"), dict)
                 else None)
         for i, row in enumerate(rows if isinstance(rows, list) else []):
-            if not isinstance(row, dict):
-                continue
-            resp = row.get("response") if isinstance(row.get("response"), dict) else {}
-            idx = row.get("index") if isinstance(row.get("index"), int) else i
-            bad = resp.get("successful") is False or bool(resp.get("error")) or row.get("error")
-            found[idx] = str(resp.get("error") or row.get("error") or "the app refused it")[:300] if bad else None
+            if isinstance(row, dict):
+                out.append((row.get("index") if isinstance(row.get("index"), int) else i, row))
+    return out
+
+
+def _check_logins(reply, accounts, ctx, root):
+    """Mark each account whose call the app refused for its login as lost (core/integrations.py),
+    so no bot calls it again, and tell the bot what the owner does. `accounts`: (account id or
+    None, toolkit) per call, in order. Returns the reply."""
+    result = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(result, dict):
+        return reply
+    told = set()
+    for idx, row in _rows(result):
+        resp = row.get("response") if isinstance(row.get("response"), dict) else {}
+        if not (resp.get("successful") is False or resp.get("error") or row.get("error")):
+            continue
+        if not isinstance(idx, int) or not 0 <= idx < len(accounts):
+            continue
+        account, tk = accounts[idx]
+        text = json.dumps({"error": resp.get("error") or row.get("error"), "data": resp.get("data")},
+                          ensure_ascii=False)[:4000]
+        found = LOGIN_REFUSED.search(text)
+        if not account or not found or account in told:
+            continue
+        told.add(account)
+        label = (integrations.known(root).get(account) or {}).get("label") or account
+        why = " ".join(text[max(0, found.start() - 80):found.end() + 80].split())[:200]
+        integrations.mark_lost(account, why, root)
+        others = [a for a in integrations.accounts_of(ctx["ws"], ctx["bot"], root).get(tk, []) if a != account]
+        result.setdefault("content", []).append({"type": "text", "text": LOST.format(
+            toolkit=tk, label=f'"{label}"', why=why,
+            steps=owner_steps.reconnect_app(label, others=[(integrations.known(root).get(a) or {}).get("label") or a
+                                                             for a in others]))})
+    return reply
+
+
+def _outcomes(result):
+    """{index in the call: error text or None} from a multi-execute reply, for the tools it reports
+    on one by one ({"data": {"results": [{"index", "response": {"successful", "error"}}]}} in a
+    text part). A tool it does not report on is missing: the caller falls back to the whole reply."""
+    found = {}
+    for idx, row in _rows(result):
+        resp = row.get("response") if isinstance(row.get("response"), dict) else {}
+        bad = resp.get("successful") is False or bool(resp.get("error")) or row.get("error")
+        found[idx] = str(resp.get("error") or row.get("error") or "the app refused it")[:300] if bad else None
     return found
 
 
@@ -347,9 +402,37 @@ def _forward_runs(rebuilt, sid, upstream, ctx, runs, notes, root):
     return reply, sid
 
 
+def _shorten(reply, ctx):
+    """A reply too long for the bot's engine to show goes to a file in the workspace's results
+    folder; the bot gets its path and its start (chat_session.long_result_note)."""
+    result = reply.get("result") if isinstance(reply, dict) else None
+    parts = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(parts, list) or ctx.get("shared"):
+        return reply
+    text = "\n".join(p.get("text") or "" for p in parts if isinstance(p, dict) and p.get("type") == "text")
+    if len(text) <= LONG_REPLY:
+        return reply
+    from dashboard import chat_session  # the engines' folder rules live there
+    try:
+        path = chat_session.save_result(text, chat_session.results_dir(ctx.get("ws")), prefix="app")
+    except OSError:
+        path = None
+    if path:
+        result["content"] = [p for p in parts if not (isinstance(p, dict) and p.get("type") == "text")] + [
+            {"type": "text", "text": chat_session.long_result_note(text, path)}]
+    return reply
+
+
 def handle(frame, ctx, mcp_session_id, upstream, root=bots.ROOT, catalog=None, read_only=None):
     """One JSON-RPC frame from a bot -> (reply or None, mcp-session-id). `catalog` and
     `read_only` stand in for Composio's toolkit list and tool tags (tests)."""
+    reply, sid = _handle(frame, ctx, mcp_session_id, upstream, root, catalog, read_only)
+    if isinstance(frame, dict) and frame.get("method") == "tools/call":
+        reply = _shorten(reply, ctx)
+    return reply, sid
+
+
+def _handle(frame, ctx, mcp_session_id, upstream, root, catalog, read_only):
     if not isinstance(frame, dict):
         return _error(None, -32600, "invalid request"), mcp_session_id
     method = frame.get("method") or ""

@@ -77,6 +77,8 @@ from dashboard.engines.base import drain, stop_child
 
 NAMESPACE = "leobot"
 IDLE_SECONDS = 600
+URL_TRIES = 4  # reads of the page's address before it counts as unknown
+URL_RETRY_SECONDS = 0.5
 SWEEP_SECONDS = 60
 CALL_SECONDS = 120
 CLOSE_SECONDS = 15
@@ -445,6 +447,19 @@ def _engine_env(session, mode, key, config, cdp=None, proxy=None):
     return env
 
 
+def _url_of(reply):
+    """(the address a get_url reply holds, or None; the engine's error text when it holds none)."""
+    result = reply.get("result") if isinstance(reply, dict) else None
+    if not isinstance(result, dict):
+        return None, (reply.get("error") or {}).get("message") if isinstance(reply, dict) and isinstance(reply.get("error"), dict) else None
+    content = result.get("content")
+    text = content[0].get("text") if isinstance(content, list) and content and isinstance(content[0], dict) else None
+    text = text.strip() if isinstance(text, str) else ""
+    if result.get("isError") or not text:
+        return None, text or None
+    return text, None
+
+
 class BrowserUpstream(browser_relay.Upstream):
     """The engine child of one bot in one mode. Calls run one at a time. `after` is the
     upstream it replaces for the same bot: no child starts before that one has closed."""
@@ -773,20 +788,23 @@ class BrowserUpstream(browser_relay.Upstream):
             except _Failed as e:
                 self.down = str(e)
                 return None
-            try:
-                reply = child.request("tools/call", {"name": "agent_browser_get_url", "arguments": {}}, CALL_SECONDS)
-            except _Failed:
-                self._lost()
-                return None
-            self.last_used = time.time()
-        result = reply.get("result")
-        if not isinstance(result, dict) or result.get("isError"):
-            return None
-        content = result.get("content")
-        if not isinstance(content, list) or not content or not isinstance(content[0], dict):
-            return None
-        text = content[0].get("text")
-        return text.strip() if isinstance(text, str) and text.strip() else None
+            # A page still loading (a redirect, a login wall) can fail one read of its address: ask
+            # again a few times before the relay calls the page unknown and withholds every result.
+            why = None
+            for attempt in range(URL_TRIES):
+                try:
+                    reply = child.request("tools/call", {"name": "agent_browser_get_url", "arguments": {}}, CALL_SECONDS)
+                except _Failed:
+                    self._lost()
+                    return None
+                self.last_used = time.time()
+                url, why = _url_of(reply)
+                if url:
+                    return url
+                if attempt + 1 < URL_TRIES:
+                    time.sleep(URL_RETRY_SECONDS)
+        print(f"browser engine: get_url gave no address ({str(why or 'empty reply')[:200]})", file=sys.stderr)
+        return None
 
     def _close_locked(self):
         try:

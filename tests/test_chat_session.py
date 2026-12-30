@@ -81,7 +81,8 @@ class AskWithStub(unittest.TestCase):
                               graph.index("--strict-mcp-config")]
         self.assertNotIn("Glob", ordinary_tools)
         self.assertNotIn("Grep", ordinary_tools)
-        self.assertNotIn("--add-dir", ordinary)
+        results = ["--add-dir", cs.results_dir(None)]  # every private turn can read its saved long results
+        self.assertEqual([a for i, a in enumerate(ordinary) if "--add-dir" in ordinary[i - 1:i + 1]], results)
         self.assertIn("Glob", linked_tools)
         self.assertIn("Grep", linked_tools)
         self.assertNotIn("Glob", ordinary_allowed)
@@ -92,7 +93,7 @@ class AskWithStub(unittest.TestCase):
         self.assertEqual(linked[linked.index("--add-dir") + 1], "/tmp/My App")
         self.assertNotIn("Glob", graph[graph.index("--tools") + 1:
                                        graph.index("--allowedTools")])
-        self.assertNotIn("--add-dir", graph)
+        self.assertEqual([a for i, a in enumerate(graph) if "--add-dir" in graph[i - 1:i + 1]], results)
         self.assertIn("--restricted", ordinary)
         self.assertIn("--restricted", linked)
 

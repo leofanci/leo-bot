@@ -36,14 +36,18 @@ class ClaudeCodeFolders(unittest.TestCase):
 
     flag_values = staticmethod(flag_values)
 
+    def folders(self, cmd):
+        """The linked folders given with --add-dir: every private turn also gets its results folder."""
+        return [d for d in self.flag_values(cmd, "--add-dir") if d != chat_session.results_dir(None)]
+
     def test_no_folders_no_file_tools(self):
         cmd = self.cmd()
-        self.assertNotIn("--add-dir", cmd)
+        self.assertEqual(self.folders(cmd), [])
         self.assertEqual(self.flag_values(cmd, "--tools"), ["Bash", "Read", "Task"])
 
     def test_read_folder_gets_add_dir_and_no_edit_tools(self):
         cmd = self.cmd(read_dirs=("/w/a",))
-        self.assertEqual(self.flag_values(cmd, "--add-dir"), ["/w/a"])
+        self.assertEqual(self.folders(cmd), ["/w/a"])
         self.assertNotIn("Edit", self.flag_values(cmd, "--tools"))
         self.assertNotIn("Write", self.flag_values(cmd, "--tools"))
         self.assertIn("Glob", self.flag_values(cmd, "--tools"))
@@ -52,7 +56,7 @@ class ClaudeCodeFolders(unittest.TestCase):
 
     def test_several_read_folders_each_get_add_dir(self):
         cmd = self.cmd(read_dirs=("/w/a", "/w/b c"))
-        self.assertEqual(self.flag_values(cmd, "--add-dir"), ["/w/a", "/w/b c"])
+        self.assertEqual(self.folders(cmd), ["/w/a", "/w/b c"])
 
     def test_edit_folder_gets_scoped_rules(self):
         cmd = self.cmd(read_dirs=("/w/a", "/w/b"), edit_dirs=("/w/a",))
@@ -97,12 +101,18 @@ class ClaudeCodeFolders(unittest.TestCase):
         cmd = self.cmd(read_dirs=("/w/a",), edit_dirs=("/w/z",))
         self.assertNotIn("Edit(//w/z/**)", self.flag_values(cmd, "--allowedTools"))
         self.assertNotIn("Edit", self.flag_values(cmd, "--tools"))
-        self.assertEqual(self.flag_values(cmd, "--add-dir"), ["/w/a"])
+        self.assertEqual(self.folders(cmd), ["/w/a"])
 
     def test_glob_characters_never_reach_a_rule(self):
         cmd = self.cmd(read_dirs=("/w/a*", "/w/b"), edit_dirs=("/w/a*",))
-        self.assertEqual(self.flag_values(cmd, "--add-dir"), ["/w/b"])
+        self.assertEqual(self.folders(cmd), ["/w/b"])
         self.assertFalse(any("/w/a*" in a for a in cmd))
+
+    def test_private_turn_can_read_its_results_folder(self):
+        # --restricted keeps Read to the working folders, so a long result saved there must be one.
+        self.assertEqual(self.flag_values(self.cmd(), "--add-dir"), [chat_session.results_dir(None)])
+        self.assertEqual(self.flag_values(self.cmd(read_dirs=("/w/a",)), "--add-dir"),
+                         ["/w/a", chat_session.results_dir(None)])
 
     def test_shared_turn_drops_every_folder(self):
         cmd = self.cmd(shared=True, read_dirs=("/w/a",), edit_dirs=("/w/a",))

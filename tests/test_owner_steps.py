@@ -34,6 +34,15 @@ class Steps(unittest.TestCase):
         self.assertIn('"Let a bot use this"', owner_steps.connect_app())
         self.assertIn("<h3>Browser</h3>", APP_JS)
 
+    def test_reconnect_names_the_buttons_on_apps(self):
+        alone, with_other = owner_steps.reconnect_app("acme"), owner_steps.reconnect_app("acme", others=["acme-2"])
+        self.assertIn("(#/settings/apps)", alone)
+        self.assertIn('"Reconnect"', alone)
+        self.assertIn('"Remove"', with_other)
+        self.assertIn('"acme-2"', with_other)
+        for text in (">Reconnect</button>", ">Remove</button>", "Lost its login"):
+            self.assertIn(text, APP_JS)
+
     def test_log_in_says_where_the_login_is_made(self):
         here, chrome, server = (owner_steps.log_in(), owner_steps.log_in("my_chrome"),
                                 owner_steps.log_in("bot", server=True))

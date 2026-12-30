@@ -365,6 +365,39 @@ def bot_tmpdir(ws=None):
     return sub
 
 
+# A result longer than this (osctl output, a connected app's reply) goes to a file in the turn's
+# results folder and the bot gets its path: Claude Code itself saves long output under its own
+# config folder, which every bot is denied (private_read_rules), so the bot could never read it.
+RESULT_INLINE = 20000
+RESULTS_ENV = "LEOBOT_RESULTS"
+
+
+def results_dir(ws=None):
+    """The folder a workspace's long results go to, inside its own temp subfolder (so a company
+    turn never reads another's). Bots read it with Read or Grep, or a script."""
+    d = os.path.join(bot_tmpdir(ws or "hq"), "results")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def save_result(text, folder, prefix="result"):
+    """Write one long result to a new file in `folder`; its path, or None when it cannot."""
+    try:
+        fd, path = tempfile.mkstemp(dir=folder, prefix=f"{prefix}-", suffix=".txt")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+    except (OSError, TypeError):
+        return None
+
+
+def long_result_note(text, path, preview=3000):
+    """What a bot sees in place of a long result saved at `path`."""
+    return (f"This result is {len(text):,} characters, too long to show here, so it was saved in full to "
+            f"{path} . Read it with the Read tool (offset and limit), Grep it, or load it in a script. "
+            f"It starts:\n{text[:preview]}")
+
+
 def remove_bot_tmpdir():
     global _BOT_TMPDIR
     with _BOT_TMPDIR_LOCK:
@@ -594,6 +627,8 @@ class ClaudeCodeEngine(Engine):
                *(["--permission-prompts", "none"] if review else [])]
         for d in read_dirs:
             cmd += ["--add-dir", str(d)]
+        if not shared:  # --restricted keeps Read to these folders: a saved long result must be one
+            cmd += ["--add-dir", results_dir(policy.workspace)]
         sid = self.session_of(session)
         cmd += ["--resume", sid] if session._started else ["--session-id", sid]
         return cmd
@@ -619,6 +654,7 @@ class ClaudeCodeEngine(Engine):
                 "PYTHONPATH": os.pathsep.join(x for x in (str(paths.CODE), os.environ.get("PYTHONPATH")) if x),
                 "LEOBOT_WORKSPACE": policy.workspace or "hq",
                 "CLAUDE_CODE_TMPDIR": bot_tmpdir(policy.workspace or "hq"),
+                **({} if policy.shared else {RESULTS_ENV: results_dir(policy.workspace)}),
                 ENGINE_ENV: self.id,
                 **turn_vars(policy),
                 CACHE_5M_ENV: "1",  # every turn: see CACHE_5M_ENV

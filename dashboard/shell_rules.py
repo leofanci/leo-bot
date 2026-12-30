@@ -96,6 +96,12 @@ BROWSER_SHELL_OFF = ("This did not run: {bot}'s browser is set to {browser} and 
                      "so a command could send past your approvals. On [its settings page]({page}), set the "
                      "browser to Only reads or Off, or "
                      "the shell to a level without commands, then ask again.")
+# The same pair on a turn: the turn still runs, with file edits and osctl but no commands.
+BROWSER_SHELL_NOTE = ("## Shell off this turn\n"
+                      "Your browser is set to {browser}, and on {engine} Leo Bot cannot keep a shell away from "
+                      "it, so shell commands (other than osctl) are off this turn. Edit files and use osctl. If "
+                      "the work needs a command, give the owner the one change: on [your settings page]({page}), "
+                      "set the browser to Only reads or Off.")
 NO_SANDBOX = ("This bot's browser can send, and this machine has no sandbox to keep shell commands away from "
               "the browser, so shell commands are off while it browses. Ask the owner to set the browser to "
               "Only reads or Off, or the shell level lower.")

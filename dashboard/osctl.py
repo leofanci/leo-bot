@@ -263,7 +263,15 @@ def _no_folder_paths(value):
 def _emit(obj, ok=True):
     if os.environ.get("LEOBOT_SHARED"):
         obj = _no_folder_paths(obj)
-    print(json.dumps({"ok": ok, **obj}, ensure_ascii=False))
+    text = json.dumps({"ok": ok, **obj}, ensure_ascii=False)
+    # A bot's engine saves long output where no bot may read it: a long answer goes to the turn's
+    # results folder (LEOBOT_RESULTS, set by the engine) and the bot gets the path.
+    folder = os.environ.get(chat_session.RESULTS_ENV) or ""
+    if len(text) > chat_session.RESULT_INLINE and folder and os.path.isdir(folder) and not os.environ.get("LEOBOT_SHARED"):
+        path = chat_session.save_result(text, folder, prefix="osctl")
+        if path:
+            text = chat_session.long_result_note(text, path)
+    print(text)
     return 0 if ok else 1
 
 

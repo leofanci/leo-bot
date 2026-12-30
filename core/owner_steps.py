@@ -30,6 +30,17 @@ def connect_app():
             'pick this project, me and "Asks before sending", then Save. 3. Tell me "done" and I carry on.')
 
 
+def reconnect_app(label, others=()):
+    """An account lost its login: only the owner can log in again. `others`: labels of this
+    bot's other accounts of the same app, which still work."""
+    if others:
+        return (f'You can go on with {", ".join(f'"{o}"' for o in others)}. Tell the owner, once: in '
+                f'[Apps](#/settings/apps), "{label}" shows "Lost its login": press "Remove" if it is no longer '
+                'used, or "Reconnect" to log in again.')
+    return (_COPY + f'1. [Open Apps](#/settings/apps). 2. On "{label}" press "Reconnect" and log in again. '
+            'Every bot keeps the access it had. 3. Tell me "done" and I carry on.')
+
+
 def browser(ws, bot):
     """The bot's browser is off, or only reads."""
     return (_COPY + f'1. [Open my settings]({bot_page(ws, bot)}). 2. Under "Browser" set "It may" to '

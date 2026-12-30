@@ -2124,7 +2124,9 @@ SHELL_NOTE = (
     "Commands that could wreck the machine are refused. Once this conversation holds outside content or "
     "app data, commands that send things off this machine (curl, git push, ssh, a publish) are refused, "
     "and every other command runs in a sandbox with no internet that writes only in your edit folders "
-    "and temp folders: tell the owner what to push, send or install.{net}")
+    "and temp folders: tell the owner what to push, send or install. A command whose output runs past "
+    "about 20,000 characters: write the output to a file in $LEOBOT_RESULTS and Read that file, since a "
+    "long output is saved where you cannot read it.{net}")
 SHELL_NET_OFF = " Your engine's sandbox has no internet on any command."
 SHELL_LEVELS = {"full": ("Full access", ""),
                 "approve": ("Approve for me", " A reviewer approves each command; one it refuses, do "
@@ -2951,13 +2953,27 @@ def _integrations_view():
                            for w, on in _bots_on(projects, workspaces)]}
     if view["configured"]:
         try:
-            integrations.note_known(composio.accounts(bots.CEO, ROOT), ROOT)
+            moved = integrations.note_known(composio.accounts(bots.CEO, ROOT), ROOT)
         except composio.ComposioError as e:
+            moved = []
             view["offline"] = True  # the accounts below are the last ones Composio listed
             if composio.is_refused(e):
                 view["key_refused"] = BAD_KEY
+        for old, new, label in moved:  # a Reconnect landed: the dead login goes, its name stays
+            try:
+                composio.disconnect_account(old, ROOT)
+            except composio.ComposioError:
+                pass  # still listed: it comes back as a plain account nobody may use
+            if label:
+                try:
+                    composio.rename_account(new, label, ROOT)
+                    integrations.set_label(new, label, ROOT)
+                except composio.ComposioError:
+                    pass
         known = integrations.known(ROOT)
-        view["accounts"] = [{"id": aid, **row} for aid, row in known.items()]
+        lost = integrations.lost(ROOT)
+        view["lost"] = [{"id": aid, **row} for aid, row in lost.items()]
+        view["accounts"] = [{"id": aid, **row} for aid, row in known.items() if aid not in lost]
         view["connected"] = sorted({row["toolkit"] for row in known.values()})
         try:
             pinned = {s for g in PINNED for s in g["apps"]} | set(view["connected"])
@@ -3010,8 +3026,16 @@ def _apps_accounts_note(ws, bot, mounted=True):
     mine = integrations.accounts_of(ws, bot, ROOT)
     lines = [f"- {tk}: " + ", ".join(f"{apps_relay.choices_text([aid], ROOT)} {_HOW_IT_RUNS[access[aid]]}"
                                      for aid in mine[tk]) for tk in sorted(mine)] if mounted else []
+    # An account that lost its login: never called, and the bot says the one step that fixes it.
+    lost = integrations.lost_of(ws, bot, ROOT)
+    for aid, row in sorted(lost.items(), key=lambda kv: kv[1].get("label") or kv[0]):
+        label = row.get("label") or aid
+        others = [(integrations.known(ROOT).get(a) or {}).get("label") or a for a in mine.get(row.get("toolkit"), [])]
+        lines.append(f'- {row.get("toolkit")}: "{label}" lost its login, so it is not yours to call. '
+                     + owner_steps.reconnect_app(label, others=others))
+    lost_apps = {row.get("toolkit") for row in lost.values()}
     closed = sorted({row["toolkit"] for row in integrations.known(ROOT).values()}
-                    - set(mine) - app_rules.BLOCKED_TOOLKITS)
+                    - set(mine) - lost_apps - app_rules.BLOCKED_TOOLKITS)
     if closed:
         lines.append(f"- Connected, but not for you in this project: {', '.join(closed)}. When a job needs one, say "
                      "exactly that (never that it is not connected). " + owner_steps.allow_app(ws, bot) + " Then stop.")
@@ -5028,12 +5052,14 @@ class Handler(BaseHTTPRequestHandler):
             # The relay is the only way a bot reaches the browser: a shell beside a browser that can
             # send runs in Leo Bot's sandbox, away from it (shell_rules.py). Where that sandbox
             # cannot wrap the shell (an engine with its own, or no sandbox here) the pair is refused.
+            # Never a refused turn: the shell stays off for this one and the bot is told why.
+            shell_off_note = None
             if (browse and shell_level and browse_setting["level"] in ("write", "act")
                     and (getattr(engine, "own_sandbox", False) or not shell_rules.can_sandbox())):
-                return BROWSER_SHELL_OFF.format(
-                    bot=bot_id, browser=_BROWSER_LEVELS[browse_setting["level"]].split(" (")[0],
-                    shell=SHELL_LEVELS.get(shell_level, SHELL_LEVELS["full"])[0], engine=engine.label,
+                shell_off_note = shell_rules.BROWSER_SHELL_NOTE.format(
+                    browser=_BROWSER_LEVELS[browse_setting["level"]].split(" (")[0], engine=engine.label,
                     page=owner_steps.bot_page(ws, bot_id))
+                shell_level = None
             folder_rows, read_dirs, edit_dirs = _turn_folders(
                 ws, room, bot_id, locked=locked, may_edit=may_edit,
                 drop_edit=False, engine=engine, shell=bool(shell_level))
@@ -5127,7 +5153,8 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = "\n\n".join(
                     x for x in (workspace, _apps_accounts_note(ws, bot_id, mounted=mount)) if x) or None
             if browse:
-                workspace = "\n\n".join(x for x in (workspace, _browser_note(browse_setting, job_mode)) if x)
+                workspace = "\n\n".join(x for x in (workspace, _browser_note(browse_setting, job_mode),
+                                                      shell_off_note) if x)
             elif (not locked and not person and engine.kind != "runner" and "browser" in supports
                   and browse_setting["level"] == "off"):
                 workspace = "\n\n".join(x for x in (workspace, BROWSER_OFF_NOTE.format(
@@ -6950,6 +6977,11 @@ class Handler(BaseHTTPRequestHandler):
                     toolkit = str(body.get("toolkit") or "")
                     if toolkit in app_rules.BLOCKED_TOOLKITS or not re.match(r"^[a-z0-9][a-z0-9_-]{0,63}$", toolkit):
                         raise ValueError(f"{toolkit or 'that app'} cannot be connected")
+                    replaces = body.get("replaces")
+                    if replaces is not None:  # Reconnect on a lost account: the new one takes its place
+                        if (integrations.lost(ROOT).get(replaces) or {}).get("toolkit") != toolkit:
+                            raise ValueError("that account is not waiting for a reconnect: reload Apps")
+                        integrations.replace_lost(replaces, ROOT)
                     try:
                         return self._send(200, composio.connect_link(bots.CEO, toolkit, ROOT))
                     except composio.ComposioError as e:
@@ -6965,7 +6997,7 @@ class Handler(BaseHTTPRequestHandler):
                         ws, bot_id, body.get("account"), body["scope"], ROOT)})
                 if path == "/api/integrations/disconnect":
                     account = body.get("account")
-                    if account not in integrations.known(ROOT):
+                    if account not in integrations.known(ROOT) and account not in integrations.lost(ROOT):
                         raise ValueError("unknown account: reload Apps")
                     try:
                         composio.disconnect_account(account, ROOT)

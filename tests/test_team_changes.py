@@ -198,6 +198,7 @@ class Checks(Base):
     def test_access_every_capped_in_every_workspace(self):
         line = self.block("access: gtm | level: edits | scope: every")
         # full here, but only ask machine-wide: refused
+        config.set_choice("access", "ask", "*/cos", self.root)
         out = self.check(line, access_of=lambda b: "full")
         self.assertTrue(any("some workspace" in p for p in out), out)
         config.set_choice("access", "edits", "*/cos", self.root)
@@ -452,12 +453,12 @@ class ApplyUndo(Base):
         self.assertEqual(bots.load_defs(data=self.root)["a-one"].skills, ("market-sizing",))
 
     def test_access_scope_every_and_undo(self):
-        config.set_choice("access", "full", "*/cos", self.root)
+        # @cos holds the default, Full access, so it may lower cmo's level everywhere.
         out = self.run_card("access: cmo | level: edits | scope: every", card="c:1")
         self.assertIsInstance(out, list, out)
-        self.assertEqual(config.load(self.root)["access"], {"*/cos": "full", "*/cmo": "edits"})
+        self.assertEqual(config.load(self.root)["access"], {"*/cmo": "edits"})
         self.assertIsNone(tc.undo("c:1", self.root))
-        self.assertEqual(config.load(self.root)["access"], {"*/cos": "full"})
+        self.assertEqual(config.load(self.root)["access"], {})
 
 
 if __name__ == "__main__":

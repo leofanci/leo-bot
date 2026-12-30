@@ -30,7 +30,8 @@ ROOT = paths.DATA
 FORMATS = ("anthropic", "openai")
 TERMINALS = ("shell", "claude", "codex")
 # A bot's permission level on the owner's private turns (a shared thread, an invited person's
-# turn and another person's Mac never get more than "ask"):
+# turn and another person's Mac never get more than "ask"). Unset is DEFAULT_ACCESS: a bot works
+# end to end on the owner's own turns unless the owner lowers it.
 #   ask      changes files only when tagged (@bot, /skill, its DM); its shell runs osctl only
 #   edits    changes files in its edit folders on any private turn
 #   approve  edits, plus a shell in those folders, each command approved by a reviewer (Claude
@@ -39,6 +40,7 @@ TERMINALS = ("shell", "claude", "codex")
 #   Each shell command is checked by Leo Bot's gate first (dashboard/shell_rules.py). An Auto
 #   job gets its bot's level too.
 ACCESS = ("ask", "edits", "approve", "full")
+DEFAULT_ACCESS = "full"
 # A bot's model: auto (unset) lets the server pick per turn (a cheap model for quick turns, a
 # stronger one for real work); fast and strong pin the engine's fast or strong model.
 MODELS = ("fast", "strong")
@@ -97,7 +99,7 @@ def load(root=ROOT):
         data[key] = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v}
     raw = data.get("access") if isinstance(data.get("access"), dict) else {}
     data["access"] = {k: v for k, v in raw.items() if isinstance(k, str) and v in ACCESS
-                      and not (v == "ask" and _every(k))}
+                      and not (v == DEFAULT_ACCESS and _every(k))}
     raw = data.get("models") if isinstance(data.get("models"), dict) else {}
     data["models"] = {k: v for k, v in raw.items() if isinstance(k, str)
                       and (v in MODELS or (v == "auto" and not _every(k)))}
@@ -344,7 +346,7 @@ def set_choice(name, value, scope=None, root=ROOT):
             raise ValueError("scope required")
         if value not in ("", *ACCESS):
             raise ValueError(f"access: one of {', '.join(ACCESS)}")
-        if not value or (value == "ask" and _every(scope)):
+        if not value or (value == DEFAULT_ACCESS and _every(scope)):
             data["access"].pop(scope, None)
         else:
             data["access"][scope] = value
@@ -368,8 +370,8 @@ def _for_bot(table, ws, bot):
 
 
 def access(ws, bot, root=ROOT):
-    """A bot's permission level in a workspace (ACCESS): "ask" unless the owner set more."""
-    return _for_bot(load(root)["access"], ws, bot) or "ask"
+    """A bot's permission level in a workspace (ACCESS): DEFAULT_ACCESS unless the owner set one."""
+    return _for_bot(load(root)["access"], ws, bot) or DEFAULT_ACCESS
 
 
 def model(ws, bot, root=ROOT):
@@ -388,6 +390,7 @@ def public(root=ROOT):
                      "key_hint": key[-4:] if key else "", "no_key": not key})
     return {"providers": rows, "default": data.get("default") or "", "people": data.get("people") or "",
             "workspaces": data["workspaces"], "bots": data["bots"], "access": data["access"],
+            "access_default": DEFAULT_ACCESS,
             "models": data["models"], "cli_models": data["cli_models"],
             "search": ({"provider": data["search"]["provider"], "key_hint": data["search"]["key"][-4:]}
                        if data["search"] else {}),

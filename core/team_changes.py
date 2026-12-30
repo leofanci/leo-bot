@@ -327,7 +327,7 @@ def _every_cap(proposer, here, root):
     """Index of the lowest access level the proposer holds anywhere: this workspace (`here`), its
     machine-wide level and each workspace override. A `scope: every` raise may not pass it."""
     table = config.load(root)["access"]
-    levels = [table.get(f"{config.EVERY}/{proposer}", "ask")]
+    levels = [table.get(f"{config.EVERY}/{proposer}", config.DEFAULT_ACCESS)]
     levels += [v for k, v in table.items() if k.endswith(f"/{proposer}") and not config._every(k)]
     return min([here] + [config.ACCESS.index(v) for v in levels if v in config.ACCESS])
 
