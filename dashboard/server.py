@@ -5215,6 +5215,8 @@ class Handler(BaseHTTPRequestHandler):
          locked, apps_used, folder_rows, read_dirs, edit_dirs, web_asked, with_web, model, reason,
          graph_folder, graph_context, workspace, browse) = astuple_shallow(st)
         saved_rec = chat_store.load(sess.session_id) if isinstance(getattr(sess, "session_id", None), str) else None
+        # A fixes-only try after fixes the server put in: the maker sees the merged reply it never wrote.
+        context = workflow_turns.current_reply(wf_ctx, (saved_rec or {}).get("messages"), context)
         # A thread whose last call on this engine passed LEOBOT_COMPACT_TOKENS starts a fresh
         # session here: the snapshot, the bot card and the recap of its visible messages go in
         # again, the long transcript does not. A job turn is fresh already.

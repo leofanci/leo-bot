@@ -1668,6 +1668,26 @@ class FixesOnlySecondTry(unittest.TestCase):
         reply = self.FIRST + "\n- Success line: 30 signups"
         self.assertEqual(workflow_turns.patched(self.ctx(), self.msgs(), reply), (reply, False))
 
+    def test_checker_never_marks_down_a_sourced_fact(self):
+        self.assertIn(workflow_turns.SOURCED, workflow_turns._instructions(dict(self.run, phase="check"), self.wf))
+        self.assertIn("name its source", workflow_turns.SELF_CHECK)
+
+    def test_a_later_fix_try_sees_the_merged_reply(self):
+        # Fixes the server put in are not in the maker's own session: the next fixes-only try gets
+        # the whole saved reply, or it cannot copy its lines and stops BLOCKED.
+        run = dict(self.run, phase="stage")
+        nxt = workflows.advance(self.wf, run, {"replies": [("product", "FIX\nx\nTO\ny\nEND")], "patched": True}, 0)
+        self.assertTrue(nxt["merged"])
+        merged = dict(self.ctx(), run=dict(self.ctx()["run"], merged=True))
+        got = workflow_turns.current_reply(merged, self.msgs(), "ctx")
+        self.assertTrue(got.startswith("ctx\n\n"))
+        self.assertIn(self.FIRST, got)
+        self.assertEqual(workflow_turns.current_reply(self.ctx(), self.msgs(), "ctx"), "ctx")  # its own reply
+        self.assertEqual(workflow_turns.current_reply(dict(merged, kind="check"), self.msgs(), "ctx"), "ctx")
+        self.assertEqual(workflow_turns.current_reply(None, self.msgs(), "ctx"), "ctx")
+        whole = workflows.advance(self.wf, run, {"replies": [("product", self.FIRST)]}, 0)
+        self.assertFalse(whole["merged"])
+
     def test_other_turns_pass_through(self):
         self.assertEqual(workflow_turns.patched(self.ctx(retried=False), self.msgs(), "x"), ("x", False))
         self.assertEqual(workflow_turns.patched(dict(self.ctx(), kind="check"), self.msgs(), "x"), ("x", False))
