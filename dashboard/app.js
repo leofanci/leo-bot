@@ -8,12 +8,22 @@ function normalizeDashes(s){ return String(s==null?"":s).replace(/\s*—\s*/g,",
 
 function formatInlineMd(s){
   let t=esc(normalizeDashes(s));
-  t=t.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
-  t=t.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g,"<em>$1</em>");
-  t=t.replace(/_([^_\n]+)_/g,"<em>$1</em>");
   // A bot's link to a settings page (core/owner_steps.py). No other address becomes a link.
   t=t.replace(/\[([^\[\]\n]+)\]\((#\/settings\/[a-z0-9\/-]+)\)/g,'<a href="$2">$1</a>');
+  // A web source reads as its words and its site, never as a link: the site shows where it goes.
+  t=t.replace(/\[([^\[\]\n]+)\]\(https?:\/\/(?:www\.)?([a-z0-9.-]+)[^\s()]*\)/gi,'$1 <span class="md-src">($2)</span>');
+  t=t.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
+  t=t.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g,"<em>$1</em>");
+  t=t.replace(/(?<![\w])_([^_\n]+)_(?![\w])/g,"<em>$1</em>");
   return t;
+}
+
+// A markdown table (header row, |---| row, body rows) as HTML, or "" when the lines are not one.
+function mdTable(lines){
+  if(lines.length<2||!lines.every(l=>/^\|.*\|$/.test(l))||!/^\|(\s*:?-{2,}:?\s*\|)+$/.test(lines[1].replace(/\s+/g,""))) return "";
+  const cells=l=>l.slice(1,-1).split("|").map(c=>formatInlineMd(c.trim()));
+  const row=(l,tag)=>`<tr>${cells(l).map(c=>`<${tag}>${c}</${tag}>`).join("")}</tr>`;
+  return `<div class="md-table"><table><thead>${row(lines[0],"th")}</thead><tbody>${lines.slice(2).map(l=>row(l,"td")).join("")}</tbody></table></div>`;
 }
 
 function formatBlocks(raw){
@@ -26,7 +36,9 @@ function formatBlocks(raw){
     if(!lines.length) continue;
     const bullet=lines.every(l=>/^[-*•]\s+/.test(l));
     const numbered=lines.every(l=>/^\d+[.)]\s+/.test(l));
-    if(bullet&&lines.length){
+    const table=mdTable(lines);
+    if(table) html+=table;
+    else if(bullet&&lines.length){
       html+=`<ul class="memo-list">${lines.map(l=>`<li>${formatInlineMd(l.replace(/^[-*•]\s+/,""))}</li>`).join("")}</ul>`;
     } else if(numbered&&lines.length){
       html+=`<ol class="memo-list">${lines.map(l=>`<li>${formatInlineMd(l.replace(/^\d+[.)]\s+/,""))}</li>`).join("")}</ol>`;
@@ -40,8 +52,9 @@ function formatBlocks(raw){
 function formatMdDoc(raw, opts={}){
   if(raw==null||String(raw).trim()==="") return `<p class="memo-empty">Empty — fill via chat or your editor.</p>`;
   const lines=String(raw).replace(/\r\n/g,"\n").split("\n");
-  let html="", para=[], list=null;
-  const flushPara=()=>{ if(para.length){ html+=`<p>${formatInlineMd(para.join(" "))}</p>`; para=[]; } };
+  let html="", para=[], list=null, rows=[];
+  const flushRows=()=>{ if(rows.length){ const t=mdTable(rows); if(t) html+=t; else para.push(...rows); rows=[]; } };
+  const flushPara=()=>{ flushRows(); if(para.length){ html+=`<p>${formatInlineMd(para.join(" "))}</p>`; para=[]; } };
   const closeList=()=>{ if(list){ html+=`</${list.tag}>`; list=null; } };
   const pushListItem=(tag,line)=>{
     if(!list||list.tag!==tag){ flushPara(); closeList(); html+=`<${tag} class="memo-list">`; list={tag}; }
@@ -51,6 +64,8 @@ function formatMdDoc(raw, opts={}){
   for(const line of lines){
     const t=line.trim();
     if(!t){ flushPara(); closeList(); continue; }
+    if(/^\|.*\|$/.test(t)){ if(!rows.length){ flushPara(); closeList(); } rows.push(t); continue; }
+    flushRows();
     if(/^#{1,3}\s+/.test(t)){
       flushPara(); closeList();
       const lvl=(t.match(/^#+/)||["#"])[0].length;

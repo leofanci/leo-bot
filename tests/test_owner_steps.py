@@ -13,7 +13,7 @@ APP_JS = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8")
 
 def chat_html(text):
     fns = "\n".join(re.search(rf"^function {n}\(.*?\n}}\n", APP_JS, re.S | re.M).group(0)
-                    for n in ("formatInlineMd", "formatBlocks", "formatChatText"))
+                    for n in ("formatInlineMd", "mdTable", "formatBlocks", "formatChatText"))
     one = "\n".join(re.search(rf"^(?:const|function) {n}\b.*$", APP_JS, re.M).group(0) for n in ("esc", "normalizeDashes"))
     script = f"{one}\n{fns}\nprocess.stdout.write(formatChatText({json.dumps(text)}));"
     return subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True).stdout
@@ -65,6 +65,20 @@ class ChatLinks(unittest.TestCase):
         for url in ("https://acme.example", "javascript:alert(1)", "#/project/acme/delete",
                     '#/settings/apps" onclick="x', "//acme.example#/settings/apps"):
             self.assertNotIn("<a ", chat_html(f"[go]({url})"), url)
+
+    def test_a_web_source_reads_as_words_and_site(self):
+        html = chat_html("- **Times:** [Acme favours Wednesday](https://www.acme.example/resources/best_time?a=1&b=2), others disagree.")
+        self.assertIn('Acme favours Wednesday <span class="md-src">(acme.example)</span>, others disagree.', html)
+        self.assertNotIn("https://", html)
+        self.assertNotIn("<em>", html)  # underscores inside an address are not italics
+
+    def test_a_table_is_a_table(self):
+        html = chat_html("Mix:\n\n| Column | Share |\n|---|---:|\n| Lists | 28% |\n| **Casts** | 7% |\n\nDone.")
+        self.assertIn("<thead><tr><th>Column</th><th>Share</th></tr></thead>", html)
+        self.assertIn("<tr><td><strong>Casts</strong></td><td>7%</td></tr>", html)
+        self.assertNotIn("|", html)
+        self.assertIn("<p>Done.</p>", html)
+        self.assertNotIn("<table", chat_html("a | b | c"))  # pipes in a sentence stay text
 
     def test_steps_right_after_a_sentence_are_a_list(self):
         html = chat_html("I cannot send yet:\n1. Open it\n2. Press Save\nThen tell me.")
