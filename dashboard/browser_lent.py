@@ -250,11 +250,7 @@ def runner_list(reply):
     for t in tools:
         if not (isinstance(t, dict) and t.get("name") in KNOWN and t["name"] not in CHROME_TAB_TOOLS):
             continue
-        t = browser_relay._strip_schema(copy.deepcopy(t), {})
-        props = (t.get("inputSchema") or {}).get("properties")
-        if isinstance(props, dict):
-            props.pop(NEW_TAB_ARG, None)
-        listed.append(t)
+        listed.append(browser_relay.drop_inputs(browser_relay._strip_schema(copy.deepcopy(t), {}), (NEW_TAB_ARG,)))
     out = dict(reply)
     out["result"] = {**reply["result"], "tools": listed}
     return out

@@ -154,6 +154,9 @@ NEW_TAB_ARG = "newTab"
 CHROME_NEW_TAB = ("New tabs are off in the owner's Chrome, so this bot stays in its own tab. Click without "
                   "newTab, or open the link's address with agent_browser_open. This call was not performed.")
 READ_URL = "Open the page first with agent_browser_open, then read it without a url. This call was not performed."
+# From this many characters a page reply goes to the results folder (_shorten): Claude Code saved
+# a 54.7 KB snapshot under its own config folder, where no bot may read it.
+LONG_REPLY = 30000
 READ_CLICK = ("This bot may only read in the browser, so it clicks links only: take agent_browser_snapshot, then "
               "click a link by its @ref from that snapshot (a click or a page change makes the refs stale). "
               "This call was not performed.")
@@ -1022,6 +1025,29 @@ def learn_schemas(upstream, tools):
             _strip_schema(copy.deepcopy(tool), schemas)
 
 
+def drop_inputs(tool, names):
+    """A listed tool without the inputs `names`, and read without its url: read takes none
+    (READ_URL), and while the schema offered one bots kept calling it that way."""
+    schema = tool.get("inputSchema")
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(props, dict):
+        return tool
+    for name in (*names, "url") if tool.get("name") == READ else names:
+        props.pop(name, None)
+    if isinstance(schema.get("required"), list):
+        schema["required"] = [k for k in schema["required"] if k in props]
+    return tool
+
+
+def _shorten(reply, ctx):
+    """A page reply too long for the bot's engine to show (a big snapshot) goes to a file in the
+    workspace's results folder, as an app reply does (apps_relay); a shared thread keeps it."""
+    if ctx.get("shared"):
+        return reply
+    from dashboard import chat_session  # the engines' folder rules live there
+    return chat_session.shorten_reply(reply, lambda: chat_session.results_dir(ctx.get("ws")), "page", LONG_REPLY)
+
+
 def handle(frame, ctx, mcp_session_id, upstream, root=bots.ROOT):
     """One JSON-RPC frame from a bot -> (reply or None, mcp-session-id)."""
     if not isinstance(frame, dict):
@@ -1034,7 +1060,8 @@ def handle(frame, ctx, mcp_session_id, upstream, root=bots.ROOT):
     if method not in METHODS:
         return _error(frame.get("id"), -32601, "method not available"), mcp_session_id
     if method == "tools/call":
-        return _gate(frame, ctx, mcp_session_id, upstream, root)
+        reply, sid = _gate(frame, ctx, mcp_session_id, upstream, root)
+        return _shorten(reply, ctx), sid
     reply, sid = upstream.forward(frame, mcp_session_id)
     if method == "tools/list" and isinstance(reply, dict) and isinstance(reply.get("result"), dict):
         tools = reply["result"].get("tools") or []
@@ -1048,10 +1075,7 @@ def handle(frame, ctx, mcp_session_id, upstream, root=bots.ROOT):
         plan = [dict(PLAN_SCHEMA)] if setting["level"] in ("write", "act") else []
         listed = [_strip_schema(t, schemas) for t in tools
                   if isinstance(t, dict) and t.get("name") in KNOWN and t["name"] not in hidden]
-        if chrome:
-            for t in listed:
-                props = (t.get("inputSchema") or {}).get("properties")
-                if isinstance(props, dict):
-                    props.pop(NEW_TAB_ARG, None)
+        for t in listed:
+            drop_inputs(t, (NEW_TAB_ARG,) if chrome else ())
         reply["result"]["tools"] = listed + plan
     return reply, sid

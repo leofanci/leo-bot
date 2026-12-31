@@ -5,7 +5,9 @@ Two walls, checked by the taint gate (dashboard/taint.py) the moment a command w
   1. Never, whatever the level or the conversation: commands that wreck the machine. A
      recursive delete of the disk root, the home folder or a system folder; formatting or
      erasing a disk; writing raw to a disk device; a fork bomb; killing every process;
-     shutting down. A command Leo Bot cannot read (unbalanced quotes) is refused too.
+     shutting down. A command Leo Bot cannot read (unbalanced quotes) is refused too. It is
+     read as the shell reads it (`_flatten`): each line is its own command, and a
+     here-document is text for the program it feeds, or commands when a shell runs it.
   2. Once the conversation holds outside content or app data (taint.Turn.outside): commands
      that send things off this machine (curl, wget, ssh, scp, rsync, nc, git push, a package
      publish, gh, mail). A page or a mail could tell the bot to ship private data out.
@@ -113,9 +115,149 @@ SENDS_OFF = ("This conversation holds outside content or app data, so commands t
              "local work; tell the owner what to push or send.")
 
 
+# A here-document fed to one of these runs as commands, so its text is read as commands too.
+_RUNS_TEXT = {"bash", "sh", "zsh", "dash", "ksh", "fish", "eval", "source", ".", "su", "sudo", "doas",
+              "xargs", "ssh", "parallel"}
+_WORD_END = frozenset(" \t\n;&|<>()")
+_HEREDOC_OP = re.compile(r"<<-?[ \t]*")
+
+
+def _heredoc_word(command, i):
+    """(delimiter, index after it) of the here-document word that starts at command[i], quotes
+    taken off as the shell does, or None when there is none."""
+    out, n = [], len(command)
+    while i < n and command[i] not in _WORD_END:
+        ch = command[i]
+        if ch in "'\"":
+            j = command.find(ch, i + 1)
+            if j < 0:
+                return None
+            out.append(command[i + 1:j])
+            i = j + 1
+        elif ch == "\\" and i + 1 < n:
+            out.append(command[i + 1])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    word = "".join(out)
+    return (word, i) if word else None
+
+
+def _flatten(command, _depth=0):
+    """The command on one line, read as the shell reads it: an unquoted line break ends a command
+    (`;`), a backslash-newline joins two lines, a comment goes, and a here-document's text becomes
+    one quoted word of the command it feeds (a `'` in it is plain text, as for the shell), or more
+    commands when that line runs a shell (`bash <<EOF`, `cat <<EOF | sh`). An open quote stays
+    open: shlex then refuses the command, as before."""
+    if _depth > 8:
+        raise ValueError("here-documents nested too deep")
+    out, pending, line_start = [], [], 0  # pending: (delimiter, tabs stripped, where its word goes)
+    i, n, quote, arith = 0, len(command), None, 0
+    while i < n:
+        ch = command[i]
+        if quote == "'":  # plain text up to the next '
+            quote = None if ch == "'" else quote
+            out.append(ch)
+            i += 1
+            continue
+        if quote in ('"', "$'"):
+            if ch == "\\" and i + 1 < n:
+                if command[i + 1] != "\n":
+                    out.append(command[i:i + 2])
+                i += 2
+                continue
+            if ch == quote[-1]:
+                quote = None
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:  # outside quotes: the next character is plain text
+            if command[i + 1] != "\n":
+                out.append(command[i:i + 2])
+            i += 2
+            continue
+        if command.startswith("$'", i):
+            quote = "$'"
+            out.append("$'")
+            i += 2
+            continue
+        if ch in "'\"":
+            quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        start = i == 0 or command[i - 1] in " \t\n;&|()<>"
+        if ch == "#" and start:  # a comment, up to the line break
+            j = command.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if command.startswith("$((", i) or (start and command.startswith("((", i)):  # arithmetic: << shifts
+            k = 3 if ch == "$" else 2
+            out.append(command[i:i + k])
+            arith += 2
+            i += k
+            continue
+        if arith and ch in "()":
+            arith += 1 if ch == "(" else -1
+        if not arith and command.startswith("<<<", i):
+            out.append("<<<")
+            i += 3
+            continue
+        if not arith and command.startswith("<<", i):
+            got = _heredoc_word(command, _HEREDOC_OP.match(command, i).end())
+            if got:
+                out.append(command[i:got[1]])
+                pending.append((got[0], command.startswith("<<-", i), len(out)))
+                i = got[1]
+                continue
+        if ch == "\n" and pending:  # the here-documents of this line: the lines after it
+            i = _heredoc_bodies(command, i + 1, pending, out, line_start, _depth)
+            pending = []
+            out.append(" ; ")
+            line_start = len(out)
+            continue
+        if ch == "\n":
+            out.append(" ; ")
+            line_start = len(out)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _heredoc_bodies(command, k, pending, out, line_start, depth):
+    """Read the here-documents `pending` (delimiter, tabs stripped, where its word goes in `out`)
+    from command[k:], one after the other, into `out`; the index after the last delimiter line (the
+    end of the command when one never comes, as the shell reads it)."""
+    head = "".join(out[line_start:])
+    runs = {posixpath.basename(w).lower() for w in re.findall(r"[^\s;&|()<>'\"`]+", head)} & _RUNS_TEXT
+    n, words, more = len(command), [], []
+    for delimiter, tabs, at in pending:
+        body = []
+        while k < n:
+            j = command.find("\n", k)
+            end = n if j < 0 else j
+            line = command[k:end].lstrip("\t") if tabs else command[k:end]
+            k = end + 1
+            if line == delimiter:
+                break
+            body.append(line)
+        text = "\n".join(body)
+        if runs:
+            more.append(" ; " + _flatten(text, depth + 1))
+        else:
+            words.append((at, " " + shlex.quote(text)))
+    for at, word in reversed(words):  # last first: an insert moves the places after it
+        out.insert(at, word)
+    out.extend(more)
+    return min(k, n)
+
+
 def _segments(command):
     """The command's simple commands, as word lists. ValueError when it cannot be read."""
-    flat = re.sub(r"\$\{(\w+)\}", r"$\1", command)  # ${HOME} is $HOME, not a block
+    flat = re.sub(r"\$\{(\w+)\}", r"$\1", _flatten(command))  # ${HOME} is $HOME, not a block
     flat = re.sub(r"\$\(|`|[(){}]", " ; ", flat)
     lex = shlex.shlex(flat, posix=True, punctuation_chars=";&|")
     lex.whitespace_split = True
@@ -510,6 +652,7 @@ def sandboxed(command, writable=(), shell="/bin/bash", profile_dir=None, browser
 
 
 _UNQUOTED_OFF = frozenset(";&|<>`\n\r")
+_ERRORS_TOO = re.compile(r"[ \t]+2>&1[ \t]*$")
 
 
 def _one_plain_command(command):
@@ -543,8 +686,12 @@ def _osctl_only(command):
     """One plain `python3 -m dashboard.osctl ...` call: Leo Bot's own command line, which keeps
     its own rules and writes Leo Bot's data, so it runs outside the sandbox. Quoted text may hold
     newlines and shell punctuation (`_one_plain_command`): a memo written over several lines is
-    still that one plain call, and in the write-limited sandbox its save would fail."""
-    if not isinstance(command, str) or not _one_plain_command(command):
+    still that one plain call, and in the write-limited sandbox its save would fail. A last
+    `2>&1` (errors to the same output, no file) is that plain call too."""
+    if not isinstance(command, str):
+        return False
+    command = _ERRORS_TOO.sub("", command)
+    if not _one_plain_command(command):
         return False
     try:  # one command, proven above: its words as the shell splits them (quoted brackets stay text)
         words = shlex.split(command, comments=False, posix=True)
@@ -964,7 +1111,7 @@ def reads_canvases(command, cwd=None, data_root=None, _depth=0):
     # Brace words are cut apart by _segments, and a path can sit inside inline code or a VAR=value
     # prefix: every path-like piece of the raw words counts too.
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|<>()")
+        lex = shlex.shlex(_flatten(command), posix=True, punctuation_chars=";&|<>()")
         lex.whitespace_split, lex.commenters = True, ""
         raw = list(lex)
     except ValueError:

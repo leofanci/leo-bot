@@ -667,6 +667,15 @@ class RunnerCheck(unittest.TestCase):
         fwd, refusal = browser_lent.runner_check(call(1, name, **args), local)
         return fwd, refusal
 
+    def test_list_drops_new_tab_and_read_url(self):
+        reply = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [
+            {"name": P + "read", "inputSchema": {"type": "object", "properties": {"url": {}, "raw": {}}}},
+            {"name": P + "click", "inputSchema": {"type": "object", "properties": {"selector": {}, "newTab": {}}}},
+            {"name": P + "tab_new", "inputSchema": {"type": "object", "properties": {}}}]}}
+        tools = browser_lent.runner_list(reply)["result"]["tools"]
+        self.assertEqual({t["name"]: sorted(t["inputSchema"]["properties"]) for t in tools},
+                         {P + "read": ["raw"], P + "click": ["selector"]})
+
     def test_refuses_tools_outside_the_four_sets(self):
         for name in (P + "eval", P + "cookies_get", P + "storage_get", P + "upload", P + "close", "other"):
             fwd, refusal = self.check(name, script="document.cookie")

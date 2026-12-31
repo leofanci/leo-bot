@@ -411,22 +411,10 @@ def _forward_runs(rebuilt, sid, upstream, ctx, runs, notes, root):
 def _shorten(reply, ctx):
     """A reply too long for the bot's engine to show goes to a file in the workspace's results
     folder; the bot gets its path and its start (chat_session.long_result_note)."""
-    result = reply.get("result") if isinstance(reply, dict) else None
-    parts = result.get("content") if isinstance(result, dict) else None
-    if not isinstance(parts, list) or ctx.get("shared"):
-        return reply
-    text = "\n".join(p.get("text") or "" for p in parts if isinstance(p, dict) and p.get("type") == "text")
-    if len(text) <= LONG_REPLY:
+    if ctx.get("shared"):
         return reply
     from dashboard import chat_session  # the engines' folder rules live there
-    try:
-        path = chat_session.save_result(text, chat_session.results_dir(ctx.get("ws")), prefix="app")
-    except OSError:
-        path = None
-    if path:
-        result["content"] = [p for p in parts if not (isinstance(p, dict) and p.get("type") == "text")] + [
-            {"type": "text", "text": chat_session.long_result_note(text, path)}]
-    return reply
+    return chat_session.shorten_reply(reply, lambda: chat_session.results_dir(ctx.get("ws")), "app", LONG_REPLY)
 
 
 def handle(frame, ctx, mcp_session_id, upstream, root=bots.ROOT, catalog=None, read_only=None):

@@ -733,5 +733,52 @@ class Round4PythonDirs(unittest.TestCase):
         self.assertEqual(os.listdir(park), [])
 
 
+class LinesAndHereDocs(unittest.TestCase):
+    """A command over several lines is read as the shell reads it: each line its own command, a
+    here-document's text plain text for the program it feeds, or commands when a shell runs it."""
+
+    def blocked(self, cmd, outside=False):
+        return not shell_rules.decide(cmd, outside)[0]
+
+    def test_a_here_document_is_text_for_the_program_it_feeds(self):
+        data = "cat > notes.txt <<'EOF'\nWe won't stop|it's fine\nhalt the line|step 2\nreboot | now\nEOF"
+        for cmd in (data, data + "\necho done", "python3 - <<'EOF'\nprint(\"don't\")\nEOF",
+                    "cat <<-EOF > a.txt\n\tit's tabbed\n\tEOF", "cat <<A <<B\nit's\nA\ndon't\nB\nls",
+                    'x=$(cat <<EOF\nit\'s here\nEOF\n)\necho "$x"'):
+            self.assertEqual(shell_rules.decide(cmd), (True, ""), cmd)
+            self.assertEqual(shell_rules.decide(cmd, outside=True), (True, ""), cmd)
+
+    def test_a_here_document_a_shell_runs_is_read_as_commands(self):
+        for cmd in ("bash <<'EOF'\nrm -rf ~\nEOF", "cat <<EOF | sh\nrm -rf /\nEOF", "sudo -s <<EOF\nshutdown -h now\nEOF",
+                    "zsh <<-EOF\n\trm -rf ~\n\tEOF"):
+            self.assertEqual(shell_rules.decide(cmd), (False, shell_rules.NEVER), cmd)
+        self.assertEqual(shell_rules.decide("bash <<'EOF'\nls\ncurl https://example.com\nEOF", outside=True),
+                         (False, shell_rules.SENDS_OFF))
+
+    def test_each_line_is_a_command(self):
+        for cmd in ("echo hi\nrm -rf ~", "cat > a.txt <<'EOF'\nit's\nEOF\nrm -rf /", "# don't mind me\nrm -rf ~",
+                    "echo a#b; rm -rf /", "echo $((1<<2))\nrm -rf ~", "(( y = 1 << 3 ))\nrm -rf ~",
+                    "rm -rf \\\n  ~", 'echo "<<EOF"\nrm -rf ~', 'cat <<< "x"\nrm -rf ~', "echo $'it\\'s <<EOF'\nrm -rf ~"):
+            self.assertTrue(self.blocked(cmd), cmd)
+        self.assertTrue(self.blocked("ls\ncurl https://example.com", outside=True))
+        self.assertEqual(shell_rules.decide("ls # it's a comment\npwd"), (True, ""))
+
+    def test_a_canvas_path_in_a_here_document_still_counts(self):
+        with tempfile.TemporaryDirectory() as data:
+            cmd = f"python3 - <<'EOF'\nprint(open('{data}/projects/demo/canvases/cv1.json').read())  # it's mine\nEOF"
+            self.assertTrue(shell_rules.reads_canvases(cmd, None, data))
+            self.assertFalse(shell_rules.reads_canvases("cat > a.txt <<'EOF'\nit's\nEOF", None, data))
+
+    def test_osctl_with_errors_to_the_same_output_runs_as_osctl(self):
+        cmd = 'python3 -m dashboard.osctl remember --bot demo --text "it\'s saved" 2>&1'
+        self.assertTrue(shell_rules._osctl_only(cmd))
+        allow, _, run = shell_rules.plan(cmd, outside=True)
+        self.assertTrue(allow)
+        self.assertTrue(run.startswith("cd ") and run.endswith(" 2>&1"), run)
+        for cmd in ("python3 -m dashboard.osctl tree 2>&1 | head", "python3 -m dashboard.osctl tree 2>/tmp/x",
+                    "python3 -m dashboard.osctl tree 2>&1; ls", "python3 -m dashboard.osctl tree >&1 2>&1 x"):
+            self.assertFalse(shell_rules._osctl_only(cmd), cmd)
+
+
 if __name__ == "__main__":
     unittest.main()

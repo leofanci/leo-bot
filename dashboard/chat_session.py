@@ -17,7 +17,7 @@ from dashboard.engines.claude_code import (  # noqa: F401  (the server and osctl
     OS_TOKEN_ENV, SECRET_FILE_GLOBS, WEB_ALLOWED_TOOLS, WEB_TOOLS, ClaudeCodeEngine, apps_mcp_config, bot_tmpdir,
     browser_mcp_config, os_mcp_config,
     forget_transcripts, private_tmpdir, sweep_stale_tmpdirs, tmp_name,
-    RESULT_INLINE, RESULTS_ENV, long_result_note, results_dir, save_result, work_dir,
+    RESULT_INLINE, RESULTS_ENV, long_result_note, results_dir, save_result, shorten_reply, work_dir,
     parse_event, private_read_rules, remove_bot_tmpdir, user_web_domains, web_fetch_rules,
 )
 

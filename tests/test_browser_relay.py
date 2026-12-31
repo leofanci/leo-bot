@@ -260,6 +260,33 @@ class Gate(unittest.TestCase):
         self.assertEqual(tools[0]["inputSchema"], {"type": "object", "required": [],
                                                    "properties": {"url": {}, "timeoutMs": {}}})
 
+    def test_read_is_listed_without_a_url(self):
+        self.level("read")
+        self.up.tool_list = lambda: [{"name": P + "read", "inputSchema": {
+            "type": "object", "required": ["url"], "properties": {"url": {}, "raw": {}}}}]
+        tools = self.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        self.assertEqual(tools[0]["inputSchema"], {"type": "object", "required": [], "properties": {"raw": {}}})
+        self.assertEqual(text_of(self.handle(call(P + "read", url=self.page))), browser_relay.READ_URL)
+
+    def test_a_long_page_reply_goes_to_the_results_folder(self):
+        self.level("read")
+        big = "x" * (browser_relay.LONG_REPLY + 10)
+        shot = {"type": "image", "data": "aGk=", "mimeType": "image/png"}
+        self.up.forward = lambda frame, sid: ({"jsonrpc": "2.0", "id": frame.get("id"), "result": {
+            "content": [{"type": "text", "text": big}, shot]}}, sid)
+        with tempfile.TemporaryDirectory() as results, \
+                mock.patch("dashboard.chat_session.results_dir", return_value=results):
+            reply = self.handle(call(P + "snapshot"))
+            saved = list(Path(results).iterdir())
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0].read_text(), big)
+            self.assertIn(str(saved[0]), text_of(reply))
+            self.assertLess(len(text_of(reply)), 5000)
+            self.assertIn(shot, reply["result"]["content"])  # a screenshot stays in the reply
+            shared = self.handle(call(P + "snapshot"), shared=True)
+            self.assertEqual(shared["result"]["content"][0]["text"], big)  # a shared thread keeps it as it came
+            self.assertEqual(len(list(Path(results).iterdir())), 1)
+
     def test_plan_tool_listed_only_where_a_send_can_happen(self):
         for level, listed in (("off", False), ("read", False), ("write", True), ("act", True)):
             self.level(level)
