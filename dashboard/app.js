@@ -10,6 +10,10 @@ function formatInlineMd(s){
   let t=esc(normalizeDashes(s));
   // A bot's link to a settings page (core/owner_steps.py). No other address becomes a link.
   t=t.replace(/\[([^\[\]\n]+)\]\((#\/settings\/[a-z0-9\/-]+)\)/g,'<a href="$2">$1</a>');
+  // A bot's own browser is logged out of a site (core/owner_steps.py log_in): a button that opens the
+  // login window for that bot, on that site only. The site's name is on the button.
+  t=t.replace(/\[([^\[\]\n]+)\]\(#\/login\/([a-z0-9-]+)\/((?:[a-z0-9-]+\.)+[a-z]{2,})\)/gi,
+    '<button type="button" class="btn sm primary chat-login" data-login-bot="$2" data-login-host="$3">$1</button>');
   // A web source reads as its words and its site, never as a link: the site shows where it goes.
   t=t.replace(/\[([^\[\]\n]+)\]\(https?:\/\/(?:www\.)?([a-z0-9.-]+)[^\s()]*\)/gi,'$1 <span class="md-src">($2)</span>');
   t=t.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
@@ -8120,6 +8124,29 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     paintReactions(row, res.reactions);
     if (!busy) seenSig = threadSig(history);
   }
+  // Log in button in a bot's reply: open the window, then Done saves the login and tells the bot.
+  stream.addEventListener("click", async e => {
+    const b = e.target.closest(".chat-login");
+    if (!b || b.disabled) return;
+    e.stopPropagation();
+    const bot = b.dataset.loginBot, host = b.dataset.loginHost, ws = _WS;
+    b.disabled = true;
+    try {
+      if (b.dataset.open) {
+        await jpost("/api/browser/login/done", { ws, bot });
+        b.textContent = `Logged in to ${host}`;
+        b.classList.remove("primary");
+        const who = botById(bot);
+        if (!busy) send(`${who ? "@" + who.handle + " " : ""}done, I logged in to ${host}`);
+        return;
+      }
+      await jpost("/api/browser/login", { ws, bot, url: `https://${host}/` });
+      b.dataset.open = "1";
+      b.textContent = "Done";
+      b.title = `Log in to ${host} in the window that opened, then press Done`;
+      b.disabled = false;
+    } catch (err) { toast("✗ " + err.message); b.disabled = false; }
+  });
   stream.addEventListener("click", e => {
     const add = e.target.closest(".react-add"), pill = e.target.closest(".react-pill");
     const row = (add || pill)?.closest(".msg");

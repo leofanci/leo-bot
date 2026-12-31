@@ -492,6 +492,7 @@ class Turn(Root):
             self.assertIn("agent_browser_read without a url", note)
             self.assertIn("never ask for a password", note)
             self.assertIn(server.owner_steps.log_in(mode), note)
+        self.assertIn("(#/login/research/SITE)", server._browser_note({"level": "read", "mode": "bot"}, bot="research"))
         with mock.patch.object(server, "DEPLOYMENT", "server"):
             self.assertIn("Send to server", server._browser_note({"level": "read", "mode": "bot"}))
 
