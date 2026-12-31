@@ -47,15 +47,20 @@ def browser(ws, bot):
             '"Only reads" or "Asks before sending", whichever the job needs. 3. Tell me "done" and I carry on.')
 
 
-def log_in(mode="bot", server=False):
+def log_in(mode="bot", server=False, bot=None):
     """A site the bot browses shows it logged out. `server`: Leo Bot runs on a server, where no
-    login window can open."""
+    login window can open. `bot`: this bot's id, for a Log in button in chat (dashboard/app.js
+    formatInlineMd makes one of a #/login/<bot>/<host> address); without it, the settings steps."""
     if mode == "my_chrome":
         return 'Give the owner these steps: 1. Log in to the site in your Chrome. 2. Tell me "done" and I carry on.'
     if server:
         return ("Give the owner these steps: 1. On your computer's Leo Bot open Settings, Browser. 2. Under \"Logins\", "
                 'on my row, type the site\'s login page and press "Log in". 3. Log in in the window that opens, press '
                 '"Done", then "Send to server". 4. Tell me "done" and I carry on.')
+    if bot:
+        return ('Give the owner this line, with the site\'s host (say www.example.com) for SITE: '
+                f'"[Log in to SITE](#/login/{bot}/SITE): log in in the window that opens, then press Done." '
+                "Done tells you to carry on.")
     return (_COPY + f'1. [Open Browser settings]({BROWSER_SETTINGS}). 2. Under "Logins" pick this project and, on my '
             'row, type the site\'s login page and press "Log in". 3. Log in in the window that opens, then press "Done" '
             'in settings. 4. Tell me "done" and I carry on.')

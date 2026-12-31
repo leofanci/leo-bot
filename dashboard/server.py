@@ -3015,12 +3015,13 @@ _BROWSER_LEVELS = {"read": "Only reads (open and read pages, and follow links: s
 _BROWSER_REPORT = " This scheduled job only reports, so nothing is sent."
 
 
-def _browser_note(setting, job_mode=None):
-    """The rail's browser section for one bot's run: where it browses, the send rule, its level."""
+def _browser_note(setting, job_mode=None, bot=None):
+    """The rail's browser section for one bot's run: where it browses, the send rule, its level.
+    `bot`: its id, so a logged-out page gets a Log in button in chat."""
     return BROWSER_NOTE.format(where=_BROWSER_WHERE.get(setting.get("mode"), _BROWSER_WHERE["bot"]),
                                level=_BROWSER_LEVELS.get(setting.get("level"), _BROWSER_LEVELS["read"]),
                                report=_BROWSER_REPORT if job_mode == "report" else "",
-                               login=owner_steps.log_in(setting.get("mode"), server=DEPLOYMENT == "server"))
+                               login=owner_steps.log_in(setting.get("mode"), server=DEPLOYMENT == "server", bot=bot))
 
 
 def _apps_accounts_note(ws, bot, mounted=True):
@@ -5171,7 +5172,7 @@ class Handler(BaseHTTPRequestHandler):
                 workspace = "\n\n".join(
                     x for x in (workspace, _apps_accounts_note(ws, bot_id, mounted=mount)) if x) or None
             if browse:
-                workspace = "\n\n".join(x for x in (workspace, _browser_note(browse_setting, job_mode),
+                workspace = "\n\n".join(x for x in (workspace, _browser_note(browse_setting, job_mode, bot_id),
                                                       shell_off_note) if x)
             elif (not locked and not person and engine.kind != "runner" and "browser" in supports
                   and browse_setting["level"] == "off"):

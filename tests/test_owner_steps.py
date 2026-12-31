@@ -52,6 +52,11 @@ class Steps(unittest.TestCase):
         self.assertNotIn('"Log in"', chrome)  # the bot has no login of its own there
         self.assertIn("your Chrome", chrome)
         self.assertIn('"Send to server"', server)
+        button = owner_steps.log_in("bot", bot="social")
+        self.assertIn("(#/login/social/SITE)", button)
+        self.assertNotIn("#/settings", button)
+        self.assertEqual(owner_steps.log_in("bot", server=True, bot="social"), server)  # no window on a server
+        self.assertEqual(owner_steps.log_in("my_chrome", bot="social"), chrome)
         for text in ("<h3>Logins</h3>", ">Log in</button>", ">Done</button>", ">Send to server</button>"):
             self.assertIn(text, APP_JS)
 
@@ -79,6 +84,16 @@ class ChatLinks(unittest.TestCase):
         self.assertNotIn("|", html)
         self.assertIn("<p>Done.</p>", html)
         self.assertNotIn("<table", chat_html("a | b | c"))  # pipes in a sentence stay text
+
+    def test_a_login_line_is_a_button_for_that_bot_and_site(self):
+        html = chat_html("[Log in to www.acme.example](#/login/social/www.acme.example): log in, then press Done.")
+        self.assertIn('<button type="button" class="btn sm primary chat-login" data-login-bot="social" '
+                      'data-login-host="www.acme.example">Log in to www.acme.example</button>', html)
+        for bad in ("#/login/social/acme", "#/login/so cial/acme.example", '#/login/social/acme.example" x="',
+                    "#/login/social/acme.example/path", "#/login/../acme.example"):
+            self.assertNotIn("<button", chat_html(f"[go]({bad})"), bad)
+        self.assertIn('data-login-done="${esc(b.id)}"', APP_JS)  # Settings keeps its own Done
+        self.assertIn('"/api/browser/login/done", { ws, bot }', APP_JS)
 
     def test_steps_right_after_a_sentence_are_a_list(self):
         html = chat_html("I cannot send yet:\n1. Open it\n2. Press Save\nThen tell me.")
