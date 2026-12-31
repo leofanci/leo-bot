@@ -789,6 +789,14 @@ def _private_skill_recipient(team, entry, target, members=None):
     return allowed[0] if entry["body"] and allowed else None
 
 
+def _handed_from(team, user_msg, mentioned, bot):
+    """The tagged bot a turn moved away from to `bot`, or None. None too when `bot` was tagged
+    as well: the owner asked both, so the first tag answers after it as a co-tagged bot."""
+    if not mentioned or mentioned == bot or bot in team.mentioned_all(user_msg):
+        return None
+    return mentioned
+
+
 def _route_bot(team, user_msg, session, default_bot=None, dm=None, members=None):
     """(bot, skill, explicit, handoff_from) for one turn.
 
@@ -814,13 +822,13 @@ def _route_bot(team, user_msg, session, default_bot=None, dm=None, members=None)
     mentioned = team.mentioned(user_msg)
     if tagged_skill:
         bot = _skill_owner(team, tagged_skill, mentioned)
-        return bot, tagged_skill, True, (mentioned if mentioned and mentioned != bot else None)
+        return bot, tagged_skill, True, _handed_from(team, user_msg, mentioned, bot)
     if mentioned:
         own = team.skills_of(mentioned)
         hit = _suggest_skill(user_msg, among=own + sorted(bots.SHARED_SKILLS), skip=team.hidden_skills())
         if hit:
             owner = _skill_owner(team, hit, mentioned)
-            return owner, hit, True, (mentioned if owner != mentioned else None)
+            return owner, hit, True, _handed_from(team, user_msg, mentioned, owner)
         if len(own) == 1:
             return mentioned, own[0], True, None
         if (_WRITE_TURN_RE.search(user_msg or "")
@@ -1332,6 +1340,11 @@ def _chat_workspace(rec):
 # after the lead. At most MAX_TEAMMATES extra runs per message, no chains.
 # --------------------------------------------------------------------------- #
 MAX_TEAMMATES = 2
+# A co-tagged bot reads this much of the lead's reply, so it can leave out what the lead covered.
+LEAD_SAID_MAX = 4000
+AREA_MAX = 160  # one bot's area, as the lead reads it
+COTAG_LEAD = ("The owner also tagged {who} in this message; they answer right after you. Answer only "
+              "for your own area and leave theirs to them: do not cover, preview or caveat their part.")
 CHAT_CONSULTS = False  # bots never call teammates in from chat; workflow team steps still consult
 MAX_CONSULT_CHARS = 500  # a question a model wrote is bounded before it becomes a prompt
 _CONSULT_RE = re.compile(r"^[ \t>*_-]*CONSULT[*_ \t]+@([a-z][a-z0-9-]*)[*_ \t]*:[ \t]*(.+?)[ \t*_]*$",
@@ -1434,15 +1447,27 @@ def _plan_teammates(team, lead, handoff_from, user_msg, asks, limit=MAX_TEAMMATE
         if b2 not in seen:
             out.append((b2, q, lead))
             seen.add(b2)
-    for b2 in team.mentioned_all(user_msg):
-        if b2 not in seen and b2 != handoff_from:
+    for b2 in _co_tagged(team, lead, handoff_from, user_msg):
+        if b2 not in seen:
             out.append((b2, user_msg, None))
             seen.add(b2)
     return out[:limit]
 
 
+def _co_tagged(team, lead, handoff_from, user_msg):
+    """The bots tagged in `user_msg` besides the lead and the bot that handed off, in order: each
+    answers after the lead. The lead's own line and _plan_teammates read the same list."""
+    return [b for b in team.mentioned_all(user_msg) if b not in (lead, handoff_from)]
+
+
+def _bot_area(bot):
+    """'Name: first line of its role text' on one bounded line; its skills when it has no role text."""
+    first = next((line.strip() for line in (bot.body or "").splitlines() if line.strip()), "")
+    return _one_line(f"{bot.name}: {first or ', '.join(bot.skills)}", AREA_MAX)
+
+
 def _teammate_prompt(team, bot_id, asked_by, question, lead_said, projects, project_slug, shared=False,
-                     folders_block="", workflow_note="", helper=False):
+                     folders_block="", workflow_note="", helper=False, lead_bot=None):
     parts = []
     try:
         parts.append(state_snapshot(projects, only=project_slug))
@@ -1458,8 +1483,13 @@ def _teammate_prompt(team, bot_id, asked_by, question, lead_said, projects, proj
     lead = team.get(asked_by) if asked_by else None
     ask = (f"## You were asked\n@{lead.handle} ({lead.name}) asks you: {question}\n" if lead
            else f"## You were tagged\nThe user asked the team: {question}\n")
-    if not lead and lead_said:
-        ask += f"Your teammate already answered: {lead_said[:800]}\nAdd only what's new from your side.\n"
+    if not lead and lead_said:  # co-tagged: the lead answered first, this bot adds its own area only
+        first = team.get(lead_bot) if lead_bot else None
+        who = f"@{first.handle} ({first.name})" if first else "Your teammate"
+        ask += (f"{who} answered first:\n{lead_said[:LEAD_SAID_MAX]}\n"
+                "Answer only for your own area, starting with your own point. Leave out what it already "
+                "said: missing data, caveats, questions to the owner. If nothing is left for your area, "
+                "say so in one line.\n")
     if workflow_note:  # a workflow team stage: the draft and how to advise on it (workflow_turns)
         ask += workflow_note + "\nYou are read-only right now. Don't consult anyone yourself."
     else:
@@ -5259,6 +5289,12 @@ class Handler(BaseHTTPRequestHandler):
             if lb and (not (lb.body or "").strip() or (setup_asked and bot_id == (room or {}).get("lead"))):
                 rule += "\n\n" + SETUP_RULE.format(bot=bot_id)
             lead_context = "\n\n".join(x for x in (context, rule) if x)
+        # Bots co-tagged with the lead answer after it: it covers its own area only. Not in a DM (its
+        # replies all come from its bot) or a workflow step (the workflow says who advises).
+        co_tagged = [] if dm_room or wf_ctx else _co_tagged(team, bot_id, handoff_from, user_msg)[:MAX_TEAMMATES]
+        if co_tagged:
+            who = ", ".join(f"@{team.get(b).handle} ({_bot_area(team.get(b))})" for b in co_tagged)
+            lead_context = "\n\n".join(x for x in (lead_context, COTAG_LEAD.format(who=who)) if x)
         # /plan: the ask rides in the owner's own message too; the rule in the context alone let
         # a bot answer the request itself.
         asked_msg = f"{user_msg}\n\n{workflow_turns.PLAN_ASK_LINE}" if plan_asked else user_msg
@@ -5535,6 +5571,7 @@ class Handler(BaseHTTPRequestHandler):
                 c_model = chat_session.CHAT_MODEL if c_pinned == "fast" else chat_session.ESCALATED_MODEL
             prompt = _teammate_prompt(team, b2, asked_by, question, msgs[0]["content"],
                                       projects, project_slug or None, shared=shared, helper=helper,
+                                      lead_bot=bot_id,
                                       workflow_note=workflow_turns.teammate_note(wf_ctx, msgs[0]["content"])
                                       if wf_team else "",
                                       folders_block=linked_workspace_prompt(project_slug, c_rows))
