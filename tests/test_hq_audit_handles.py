@@ -106,19 +106,35 @@ console.log(JSON.stringify(_BOTS.map(b => {
     def test_channel_member_and_lead_choices_show_handles_but_keep_ids(self):
         form = app_code("async function renderRoomForm(", "\n}\n") + "\n}"
         controls = app_code("const fsel =", "\n")
-        rendered = run_js('''
+        rendered, lead, after, none = run_js('''
 const esc = String, botAvatar = () => '', routeGuard = () => () => true, myRole = () => 'owner';
+const CSS = {escape: String};
 const roomById = () => ({name: 'demo', members: ['acme'], lead: 'acme'});
-const nodes = {'#main': {}, '#room-form': {}};
+const ticks = {demo: {checked: false}, acme: {checked: true}};
+const leadSel = {value: 'acme', innerHTML: ''}, submit = {};
+const nodes = {'#main': {}, '#room-form': {}, '#room-form [name=lead]': leadSel, '#room-form [type=submit]': submit};
 const $ = selector => nodes[selector];
+const document = {
+  querySelector: sel => ticks[(sel.match(/value="([^"]+)"/) || [])[1]],
+  querySelectorAll: sel => sel === '.room-member' ? Object.values(ticks) : [],
+};
 const pageHeader = () => '', flabel = () => '', finput = () => '';
 ''' + controls + "\n" + form + '''
-renderRoomForm('demo').then(() => console.log(JSON.stringify(nodes['#main'].innerHTML)));
+renderRoomForm('demo').then(() => {
+  const first = leadSel.innerHTML;
+  ticks.demo.checked = true; ticks.demo.onchange();
+  const both = leadSel.innerHTML;
+  ticks.demo.checked = ticks.acme.checked = false; ticks.acme.onchange();
+  console.log(JSON.stringify([nodes['#main'].innerHTML, first, both, [leadSel.innerHTML, leadSel.disabled, submit.disabled]]));
+});
 ''')
         self.assertRegex(rendered, r'value="demo">\s+Assistant \(@demo\)</label>')
         self.assertRegex(rendered, r'value="acme" checked>\s+Assistant \(@acme\)</label>')
-        self.assertIn('<option value="demo">Assistant (@demo)</option>', rendered)
-        self.assertIn('<option value="acme" selected>Assistant (@acme)</option>', rendered)
+        # Only ticked members can lead, shown by handle and kept by id; the list follows the ticks.
+        self.assertEqual(lead, '<option value="acme" selected>Assistant (@acme)</option>')
+        self.assertIn('<option value="demo">Assistant (@demo)</option>', after)
+        self.assertIn('<option value="acme" selected>Assistant (@acme)</option>', after)
+        self.assertEqual(none, ['<option value="">Tick members first</option>', True, True])
 
     def test_project_lead_and_switch_on_choices_show_handles(self):
         assignments = app_code("    const coverOf = b =>", "    if (person) list.innerHTML")

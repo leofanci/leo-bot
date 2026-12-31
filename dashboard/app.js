@@ -2045,7 +2045,7 @@ async function renderRoomForm(name){
       ${flabel("Members")}
       <div class="chan-checks">${active.map(b => `<label class="chan-check"><input type="checkbox" class="room-member" value="${esc(b.id)}"${members.has(b.id) ? " checked" : ""}> ${botAvatar(b)} ${esc(botDisplayLabel(b))}</label>`).join("")}</div>
       ${flabel("Lead")}${fsel("lead", active.map(b => [b.id, botDisplayLabel(b)]), lead)}
-      <p class="field-help">An untagged message goes to the bot that spoke last, else the lead. Bots hand work to each other; @tag one to ask it directly.</p>
+      <p class="field-help">The lead is one of the members. An untagged message goes to the bot that spoke last, else the lead. Bots hand work to each other; @tag one to ask it directly.</p>
       ${_WS === "hq" ? "" : `<label class="chan-check"><input type="checkbox" id="room-private"${existing?.private ? " checked" : ""}> Private channel</label>
       <p class="field-help">Everyone in the workspace sees an open channel. A private one shows only to the owner and the people ticked below.</p>
       <div class="chan-checks" id="room-people"${existing?.private ? "" : " hidden"}>${folks.length ? folks.map(r => `<label class="chan-check"><input type="checkbox" class="room-person" value="${esc(r.id)}"${inRoom.has(r.id) || r.you ? " checked" : ""}${r.you ? " disabled" : ""}> ${esc(r.name)} <small>${esc(r.role)}</small></label>`).join("") : `<p class="field-help">Nobody invited yet. Invite people on the Team page.</p>`}</div>`}
@@ -2066,6 +2066,17 @@ async function renderRoomForm(name){
       toast(existing ? "Channel saved ✓" : "Channel created ✓");
     } catch (err) { toast("✗ " + err.message); }
   };
+  // The lead is picked among the ticked members only: never a bot outside the channel.
+  const leadSel = $("#room-form [name=lead]"), saveBtn = $("#room-form [type=submit]");
+  const syncLead = () => {
+    const picked = active.filter(b => document.querySelector(`.room-member[value="${CSS.escape(b.id)}"]`)?.checked);
+    const keep = picked.some(b => b.id === leadSel.value) ? leadSel.value : (picked.find(b => b.id === lead) || picked[0])?.id;
+    leadSel.innerHTML = picked.length ? picked.map(b => `<option value="${esc(b.id)}"${b.id === keep ? " selected" : ""}>${esc(botDisplayLabel(b))}</option>`).join("")
+      : `<option value="">Tick members first</option>`;
+    leadSel.disabled = saveBtn.disabled = !picked.length;
+  };
+  document.querySelectorAll(".room-member").forEach(i => i.onchange = syncLead);
+  syncLead();
   const privBox = $("#room-private");
   if (privBox) privBox.onchange = () => { $("#room-people").hidden = !privBox.checked; };
   const del = $("#room-del");
