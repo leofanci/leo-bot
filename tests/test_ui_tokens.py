@@ -66,12 +66,21 @@ class UiTokens(unittest.TestCase):
     def test_canvas_js_reads_css_tokens(self):
         js = (DASHBOARD / "app.js").read_text(encoding="utf-8")
         assert 'cssPx("--canvas-w"' in js
-        assert 'cssPx("--ui-breakpoint-canvas-overlay", 1280)' in js
+        assert 'cssPx("--ui-breakpoint-canvas-overlay", 860)' in js
 
     def test_responsive_breakpoints(self):
         css = (DASHBOARD / "app.css").read_text(encoding="utf-8")
-        assert "@media (max-width:1280px)" in css   # canvas becomes overlay
-        assert "@media (max-width:860px)" in css    # sidebar becomes drawer
+        assert "@media (max-width:1280px)" in css   # canvas shares the row and gives up width first
+        assert "@media (max-width:860px)" in css    # sidebar becomes drawer, canvas floats over the chat
+
+    def test_canvas_shares_the_row_until_phone_width(self):
+        css = (DASHBOARD / "app.css").read_text(encoding="utf-8").replace(" ", "")
+        wide = css.split("@media(max-width:1280px){", 1)[1].split("}\n}", 1)[0]
+        assert "position:fixed" not in wide  # the chat is never covered on a desktop window
+        assert "minmax(var(--ui-shell-assistant-min),1fr)minmax(0,var(--canvas-w))" in wide
+        phone = css.split("@media(max-width:860px){", 1)[1]
+        assert ".right-col{position:fixed;" in phone
+        assert "--ui-breakpoint-canvas-overlay:860px" in _tokens().replace(" ", "")
 
     def test_css_debt_removed(self):
         css = (DASHBOARD / "app.css").read_text(encoding="utf-8")
@@ -189,7 +198,7 @@ class UiTokens(unittest.TestCase):
     def test_harbor_is_the_default_palette(self):
         t = _tokens().replace(" ", "")
         root = t[t.index(":root{"):t.index("}", t.index(":root{"))]
-        for decl in ("--ui-color-canvas:#CFE7F5", "--ui-color-surface:#FBF6EC", "--ui-color-rail:#0A3F63",
+        for decl in ("--ui-color-canvas:#EADCC0", "--ui-color-surface:#FBF6EC", "--ui-color-rail:#0A3F63",
                      "--ui-color-accent:#0A3F63", '--ui-font-sans:"BricolageGrotesque"'):
             assert decl in root, decl
 
@@ -197,7 +206,7 @@ class UiTokens(unittest.TestCase):
         light = {"text": "#0A3F63", "text-secondary": "#2D5878", "text-muted": "#4A6377"}
         for name, color in light.items():
             assert f"--ui-color-{name}: {color};" in _tokens(), name
-            for ground in ("#FBF6EC", "#CFE7F5", "#F6EFE0"):  # surface, canvas, surface-subtle
+            for ground in ("#FBF6EC", "#EADCC0", "#F6EFE0"):  # surface, canvas, surface-subtle
                 assert _contrast_ratio(color, ground) >= 4.5, (name, ground)
         for color in ("#F3EEE3", "#C9D6DF", "#93AABB"):  # dark text, secondary, muted
             for ground in ("#062236", "#0A2D47", "#0D3452"):  # dark canvas, surface, surface-subtle
@@ -299,9 +308,36 @@ class UiTokens(unittest.TestCase):
 
     def test_compact_type_and_radius_scale(self):
         t = _tokens().replace(" ", "")
-        for decl in ("--ui-type-body:14px", "--ui-radius-card:18px", "--ui-radius-control:999px",
+        for decl in ("--ui-type-body:14px", "--ui-radius-card:14px", "--ui-radius-control:8px",
                      "--ui-control-default:28px", "--ws-bar-w:56px", "--canvas-w:540px"):
             assert decl in t
+
+    def test_people_and_bots_share_one_avatar_shape(self):
+        css = (DASHBOARD / "app.css").read_text(encoding="utf-8")
+        rule = re.search(r"^\.av\{([^}]+)\}", css, re.M)
+        assert rule and "border-radius:var(--ui-radius-avatar)" in rule[1]
+        assert ".av.bot{border-radius" not in css
+        assert "--ui-radius-avatar: 30%;" in _tokens()
+
+    def test_lamp_is_set_and_readable_in_every_palette(self):
+        # The lamp marks live work and things waiting on you: its ink must read on its soft fill and
+        # on the surface, and the text on a lamp fill (badge, send) must read on the lamp.
+        blocks = {"harbor": self._token_block(":root {")}
+        for pid in ("graphite", "grove", "clay", "glass"):
+            blocks[pid] = self._palette_block(f':root[data-palette="{pid}"]')
+        for pid, c in blocks.items():
+            lamp, soft, ink, on = (c[f"--ui-color-{n}"] for n in ("lamp", "lamp-soft", "lamp-ink", "on-lamp"))
+            surface = c["--ui-color-surface"]
+            if soft.startswith("#"):
+                assert _contrast_ratio(ink, soft) >= 4.5, (pid, "ink on soft")
+            if surface.startswith("#"):
+                assert _contrast_ratio(ink, surface) >= 4.5, (pid, "ink on surface")
+            assert _contrast_ratio(on, lamp) >= 4.5, (pid, "on-lamp on lamp")
+
+    def _token_block(self, opener):
+        css = re.sub(r"/\*.*?\*/", "", _tokens(), flags=re.S)
+        start = css.index(opener) + len(opener)
+        return dict(re.findall(r"(--ui-color-[\w-]+)\s*:\s*([^;]+);", css[start:css.index("}", start)]))
 
     def test_multiline_settings_use_bounded_corners(self):
         css = (DASHBOARD / "app.css").read_text(encoding="utf-8")

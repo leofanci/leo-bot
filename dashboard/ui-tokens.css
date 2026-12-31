@@ -12,7 +12,7 @@
   color-scheme: light;
 
   /* Harbor (default palette): navy, sand and sky. Text values meet WCAG AA on primary surfaces. */
-  --ui-color-canvas: #CFE7F5;
+  --ui-color-canvas: #EADCC0;
   --ui-color-surface: #FBF6EC;
   --ui-color-surface-subtle: #F6EFE0;
   --ui-color-surface-muted: #EEE5D2;
@@ -56,6 +56,11 @@
   /* Behind logos in both themes: most marks are dark ink on transparent. */
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #0F6BA8;
+  /* Lamp: live work and things waiting on you (steps, badges, send, mentions, the current place). */
+  --ui-color-lamp: #F2AE45;
+  --ui-color-lamp-soft: #FFF1D8;
+  --ui-color-lamp-ink: #8F5400;
+  --ui-color-on-lamp: #2A1A00;
 
   /* Post status: always dot + label, never color alone. */
   --ui-status-idea: #8A5A00;
@@ -134,17 +139,19 @@
   --ui-space-6-5: 26px;
   --ui-space-8: 32px;
 
-  /* Shape and elevation. Controls are pills; multi-line fields take the card radius. */
+  /* Shape and elevation. Controls are rounded squares; multi-line fields take the card radius. */
   --ui-radius-inline: 6px;
-  --ui-radius-small: 10px;
-  --ui-radius-control: 999px;
-  --ui-radius-card: 18px;
-  --ui-radius-calendar: 16px;
-  --ui-radius-menu: 16px;
-  --ui-radius-panel: 22px;
+  --ui-radius-small: 8px;
+  --ui-radius-control: 8px;
+  --ui-radius-card: 14px;
+  --ui-radius-calendar: 12px;
+  --ui-radius-menu: 12px;
+  --ui-radius-panel: 14px;
+  --ui-radius-composer: 18px;
   --ui-radius-pill: 999px;
-  --ui-radius-avatar-bot: 999px;
-  --ui-shadow-raise: 0 4px 14px rgba(10, 63, 99, .10);
+  /* People and bots share one avatar shape: a share of the size, so it scales. */
+  --ui-radius-avatar: 30%;
+  --ui-shadow-raise: 0 0 0 1px var(--ui-color-border);
   --ui-shadow-sticky: 0 2px 8px rgba(10, 63, 99, .10);
   --ui-shadow-menu: 0 10px 30px rgba(10, 63, 99, .18);
   --ui-shadow-modal: 0 16px 48px rgba(10, 63, 99, .22);
@@ -157,8 +164,9 @@
   --ui-control-touch: 44px;
   --ui-icon: 16px;
   --ui-avatar: 24px;
+  --ui-avatar-msg: 32px;
   --ui-scrollbar-size: 8px;
-  --ui-rail-row: 26px;
+  --ui-rail-row: 30px;
 
   /* Shell and reading geometry. */
   --ws-bar-w: 56px;
@@ -173,7 +181,7 @@
   --ui-page-padding-wide: 24px;
   --ui-doc-width: 680px;
   --ui-form-width: 640px;
-  --ui-header-height: 52px;
+  --ui-header-height: 56px;
   --ui-terminal-collapsed: 32px;
   --ui-terminal-open: 360px;
   --ui-terminal-font-size: 12px;
@@ -187,8 +195,9 @@
   --ui-canvas-cell-min: 96px;
   --ui-canvas-view-max: 480px;
   --ui-canvas-drawer: 300px;
-  /* CSS media queries mirror these breakpoints because custom properties are not valid media-query operands. */
-  --ui-breakpoint-canvas-overlay: 1280px;
+  /* CSS media queries mirror these breakpoints because custom properties are not valid media-query operands.
+     Above the overlay width the canvas shares the row with the chat; at or below it, it floats over the chat. */
+  --ui-breakpoint-canvas-overlay: 860px;
   --ui-breakpoint-nav-drawer: 860px;
 
   /* Motion. Operational rows never translate on hover. */
@@ -201,7 +210,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --ui-color-canvas: #062236;
+    --ui-color-canvas: #0B2133;
     --ui-color-surface: #0A2D47;
     --ui-color-surface-subtle: #0D3452;
     --ui-color-surface-muted: #123E5F;
@@ -220,6 +229,10 @@
     --ui-color-accent-line: rgba(207, 231, 245, .38);
     --ui-color-on-accent: #0A3F63;
     --ui-color-focus: #7CC0EA;
+    --ui-color-lamp: #F2AE45;
+    --ui-color-lamp-soft: rgba(242, 174, 69, .14);
+    --ui-color-lamp-ink: #F2AE45;
+    --ui-color-on-lamp: #2A1A00;
     --ui-color-success: #5CC28A;
     --ui-color-success-soft: rgba(92, 194, 138, .13);
     --ui-color-warning: #E0B04A;
@@ -272,7 +285,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ui-color-canvas: #062236;
+  --ui-color-canvas: #0B2133;
   --ui-color-surface: #0A2D47;
   --ui-color-surface-subtle: #0D3452;
   --ui-color-surface-muted: #123E5F;
@@ -291,6 +304,10 @@
   --ui-color-accent-line: rgba(207, 231, 245, .38);
   --ui-color-on-accent: #0A3F63;
   --ui-color-focus: #7CC0EA;
+  --ui-color-lamp: #F2AE45;
+  --ui-color-lamp-soft: rgba(242, 174, 69, .14);
+  --ui-color-lamp-ink: #F2AE45;
+  --ui-color-on-lamp: #2A1A00;
   --ui-color-success: #5CC28A;
   --ui-color-success-soft: rgba(92, 194, 138, .13);
   --ui-color-warning: #E0B04A;

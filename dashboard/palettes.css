@@ -56,7 +56,11 @@
   --ui-color-toast: rgba(23, 24, 28, .94);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: var(--ui-color-accent);
-  --ui-shadow-raise: 0 4px 14px rgba(20, 22, 28, .07);
+  --ui-color-lamp: #5B5EEA;
+  --ui-color-lamp-soft: #EEEFFE;
+  --ui-color-lamp-ink: #4338CA;
+  --ui-color-on-lamp: #FFFFFF;
+  --ui-shadow-raise: 0 0 0 1px var(--ui-color-border);
   --ui-shadow-sticky: 0 2px 8px rgba(20, 22, 28, .08);
   --ui-shadow-menu: 0 10px 30px rgba(20, 22, 28, .16);
   --ui-shadow-modal: 0 16px 48px rgba(20, 22, 28, .18);
@@ -101,6 +105,10 @@
     --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
     --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
     --ui-color-focus: #8B8CF8;
+    --ui-color-lamp: #8B8CF8;
+    --ui-color-lamp-soft: rgba(139, 140, 248, .14);
+    --ui-color-lamp-ink: #A9AAFA;
+    --ui-color-on-lamp: #11122A;
   }
 }
 
@@ -142,6 +150,10 @@
   --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
   --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
   --ui-color-focus: #8B8CF8;
+  --ui-color-lamp: #8B8CF8;
+  --ui-color-lamp-soft: rgba(139, 140, 248, .14);
+  --ui-color-lamp-ink: #A9AAFA;
+  --ui-color-on-lamp: #11122A;
 }
 
 /* Grove: moss + cream. */
@@ -189,7 +201,11 @@
   --ui-color-toast: rgba(35, 58, 44, .94);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #3F7A52;
-  --ui-shadow-raise: 0 4px 14px rgba(31, 51, 38, .07);
+  --ui-color-lamp: #D9A441;
+  --ui-color-lamp-soft: #F6ECD2;
+  --ui-color-lamp-ink: #7A5500;
+  --ui-color-on-lamp: #2A1E00;
+  --ui-shadow-raise: 0 0 0 1px var(--ui-color-border);
   --ui-shadow-sticky: 0 2px 8px rgba(31, 51, 38, .08);
   --ui-shadow-menu: 0 10px 30px rgba(31, 51, 38, .16);
   --ui-shadow-modal: 0 16px 48px rgba(31, 51, 38, .18);
@@ -234,6 +250,10 @@
     --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
     --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
     --ui-color-focus: #8FC79F;
+    --ui-color-lamp: #E2B654;
+    --ui-color-lamp-soft: rgba(226, 182, 84, .14);
+    --ui-color-lamp-ink: #E2B654;
+    --ui-color-on-lamp: #2A1E00;
   }
 }
 
@@ -275,6 +295,10 @@
   --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
   --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
   --ui-color-focus: #8FC79F;
+  --ui-color-lamp: #E2B654;
+  --ui-color-lamp-soft: rgba(226, 182, 84, .14);
+  --ui-color-lamp-ink: #E2B654;
+  --ui-color-on-lamp: #2A1E00;
 }
 
 /* Clay: terracotta + stone. */
@@ -322,7 +346,11 @@
   --ui-color-toast: rgba(58, 38, 32, .94);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #C0582F;
-  --ui-shadow-raise: 0 4px 14px rgba(46, 31, 26, .07);
+  --ui-color-lamp: #E8894F;
+  --ui-color-lamp-soft: #FBE7D9;
+  --ui-color-lamp-ink: #9A3E1E;
+  --ui-color-on-lamp: #2A140C;
+  --ui-shadow-raise: 0 0 0 1px var(--ui-color-border);
   --ui-shadow-sticky: 0 2px 8px rgba(46, 31, 26, .08);
   --ui-shadow-menu: 0 10px 30px rgba(46, 31, 26, .16);
   --ui-shadow-modal: 0 16px 48px rgba(46, 31, 26, .18);
@@ -367,6 +395,10 @@
     --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
     --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
     --ui-color-focus: #F0936E;
+    --ui-color-lamp: #F0936E;
+    --ui-color-lamp-soft: rgba(240, 147, 110, .14);
+    --ui-color-lamp-ink: #F0936E;
+    --ui-color-on-lamp: #2A140C;
   }
 }
 
@@ -408,6 +440,10 @@
   --ui-shadow-menu: 0 12px 32px -6px rgba(0, 0, 0, .6), 0 0 0 1px rgba(255, 255, 255, .06);
   --ui-shadow-modal: 0 16px 48px rgba(0, 0, 0, .6);
   --ui-color-focus: #F0936E;
+  --ui-color-lamp: #F0936E;
+  --ui-color-lamp-soft: rgba(240, 147, 110, .14);
+  --ui-color-lamp-ink: #F0936E;
+  --ui-color-on-lamp: #2A140C;
 }
 
 /* Glass: clear panes over a colored backdrop (the desktop itself in the Mac app); black and white
@@ -460,6 +496,10 @@
   --ui-color-toast: rgba(17, 19, 23, .06);
   --ui-color-logo-bg: #FFFFFF;
   --ui-color-focus: #111317;
+  --ui-color-lamp: #111317;
+  --ui-color-lamp-soft: rgba(17, 19, 23, .07);
+  --ui-color-lamp-ink: #111317;
+  --ui-color-on-lamp: #FFFFFF;
   --ui-shadow-raise: inset 0 1px 0 rgba(255, 255, 255, .7), 0 6px 20px rgba(17, 19, 23, .07);
   --ui-shadow-sticky: inset 0 -1px 0 rgba(255, 255, 255, .5), 0 2px 10px rgba(17, 19, 23, .06);
   --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 0 0 1px rgba(255, 255, 255, .35), 0 14px 36px rgba(17, 19, 23, .16);
@@ -512,6 +552,10 @@
     --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -6px rgba(0, 0, 0, .7);
     --ui-shadow-modal: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px rgba(255, 255, 255, .10), 0 20px 56px rgba(0, 0, 0, .7);
     --ui-color-focus: #F2F3F5;
+    --ui-color-lamp: #F2F3F5;
+    --ui-color-lamp-soft: rgba(255, 255, 255, .09);
+    --ui-color-lamp-ink: #F2F3F5;
+    --ui-color-on-lamp: #0C0D0F;
   }
 }
 
@@ -560,6 +604,10 @@
   --ui-shadow-menu: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px rgba(255, 255, 255, .10), 0 14px 36px -6px rgba(0, 0, 0, .7);
   --ui-shadow-modal: inset 0 1px 0 rgba(255, 255, 255, .08), inset 0 0 0 1px rgba(255, 255, 255, .10), 0 20px 56px rgba(0, 0, 0, .7);
   --ui-color-focus: #F2F3F5;
+  --ui-color-lamp: #F2F3F5;
+  --ui-color-lamp-soft: rgba(255, 255, 255, .09);
+  --ui-color-lamp-ink: #F2F3F5;
+  --ui-color-on-lamp: #0C0D0F;
 }
 
 /* Glass only: panes are see-through, so the page gets a soft grey backdrop and every pane, menu,
@@ -602,11 +650,9 @@
    instead, so the grid stays clear glass too. */
 :root[data-palette="glass"] .cal { background: transparent; }
 :root[data-palette="glass"] :is(.cal .day, .cal .dow) { outline: 1px solid var(--ui-color-border-subtle); }
-/* Where the side pane floats over the rest (narrower windows), it keeps the same gap from the edges. */
-@media (max-width: 1280px) {
-  :root[data-palette="glass"] .app:not(.settings-open) > .right-col { right: var(--gl-gap); bottom: var(--gl-gap); background: var(--gl-float); }
-}
+/* Where the side pane floats over the rest (phone widths), it keeps the same gap from the edges. */
 @media (max-width: 860px) {
+  :root[data-palette="glass"] .app:not(.settings-open) > .right-col { right: var(--gl-gap); bottom: var(--gl-gap); background: var(--gl-float); }
   :root[data-palette="glass"] .app { padding-left: var(--gl-gap); }
   :root[data-palette="glass"] .app:not(.settings-open) > .right-col { width: calc(100% - 2 * var(--gl-gap)); }
 }

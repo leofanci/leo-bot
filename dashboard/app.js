@@ -3,6 +3,25 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const esc = s => (s==null?"":String(s)).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // One outline icon set: the sprite in app.html, symbol ids "i-<name>".
 const icon = (name, cls = "") => `<svg class="i${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+// A tool name from the engine stream as a step row: an icon and a plain label. App tools
+// (mcp__<app>__<action>) name the app and show the action as code; unknown tools show their name.
+function stepView(name){
+  const raw = String(name || "tool"), t = raw.toLowerCase();
+  const mcp = raw.match(/^mcp__([^_]+(?:_[^_]+)*?)__(.+)$/);
+  if (mcp) return { ic: "link", label: `Used ${mcp[1].replace(/[-_]+/g, " ")}`, code: mcp[2] };
+  const rules = [
+    [/^(bash|shell|exec|run_shell|terminal)/, "terminal", "Ran a command"],
+    [/^(websearch|web_search|search_web)/, "search", "Searched the web"],
+    [/^(webfetch|web_fetch|fetch|browser|navigate|open_url)/, "globe", "Opened a page"],
+    [/^(read|view|cat|open_file)/, "doc", "Read a file"],
+    [/^(write|edit|multiedit|str_replace|notebookedit|apply_patch|create_file)/, "compose", "Edited a file"],
+    [/^(glob|grep|ls|list|search|find)/, "search", "Searched files"],
+    [/^(task|agent|delegate)/, "users", "Asked a helper"],
+    [/^(todowrite|todo|plan)/, "list-check", "Updated its plan"],
+  ];
+  for (const [re, ic, label] of rules) if (re.test(t)) return { ic, label, code: "" };
+  return { ic: "zap", label: raw, code: "" };
+}
 const EMPTY = "n/a";
 function normalizeDashes(s){ return String(s==null?"":s).replace(/\s*—\s*/g,", "); }
 
@@ -3188,24 +3207,28 @@ function relAge(ts){
   const d = Date.now() / 1000 - (ts || 0);
   return d < 60 ? "now" : d < 3600 ? `${Math.floor(d / 60)}m` : d < 86400 ? `${Math.floor(d / 3600)}h` : `${Math.floor(d / 86400)}d`;
 }
+// The tag on an approval card: what kind of yes it asks for.
+const AP_KIND = { app_action: "app action", job: "job", contradiction: "check", verdict: "verdict" };
 async function renderApprovals(){
   const items = _APPROVALS;
   const rows = items.length ? items.map(a => {
     const b = botById(a.bot) || { id: a.bot, name: a.bot };
     const room = (a.room || "").split("/")[1] || "general";
     const where = `${wsById(a.ws)?.name || a.ws} · ${room.startsWith("dm-") ? "DM" : "#" + room.replace(/^t-/, "")}`;
-    if (isHeld(a)) return `<div class="post approval-row app-row" data-app-id="${esc(a.id)}">
-      ${botAvatar(b)}
-      <div class="t"><small>${esc(b.name)} · ${esc(where)} · ${relAge(a.created)}</small>
-        <div class="approval-bar app-card">${appCardHtml(a, batchSize(a, items))}</div></div>
-      <button class="go" data-ap-go="${esc(a.id)}">Open</button>
+    // A card: who asks and from where, what it wants, then the answers in a footer.
+    const head = `<div class="ap-head">${botAvatar(b)}<span class="ap-who">${esc(b.name)}<small>${esc(where)} · ${relAge(a.created)}</small></span>
+        <span class="ap-kind">${esc(AP_KIND[a.kind] || "save")}</span></div>`;
+    if (isHeld(a)) return `<div class="post approval-row ap-card app-row" data-app-id="${esc(a.id)}">
+      ${head}
+      <div class="ap-body"><div class="approval-bar app-card">${appCardHtml(a, batchSize(a, items))}</div></div>
+      <div class="ap-foot"><button class="go" data-ap-go="${esc(a.id)}">Open thread</button></div>
     </div>`;
-    return `<div class="post approval-row">
-      ${botAvatar(b)}
-      <div class="t">${esc(a.summary)}<small>${esc(b.name)} · ${esc(where)} · ${relAge(a.created)}</small></div>
-      <button class="go" data-ap-go="${esc(a.id)}">Open</button>
-      <button class="go primary-go" data-ap-ok="${esc(a.id)}">Approve</button>
-      <button class="more" data-ap-no="${esc(a.id)}">Dismiss</button>
+    return `<div class="post approval-row ap-card">
+      ${head}
+      <div class="ap-body">${esc(a.summary)}</div>
+      <div class="ap-foot"><button class="go primary-go" data-ap-ok="${esc(a.id)}">Approve</button>
+        <button class="go" data-ap-go="${esc(a.id)}">Open</button>
+        <button class="more" data-ap-no="${esc(a.id)}">Dismiss</button></div>
     </div>`;
   }).join("") : `<div class="empty">Nothing waiting on you.</div>`;
   let outside = [];
@@ -7013,8 +7036,8 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   const CANVAS_W_MIN = cssPx("--ui-shell-center-min", 440);
   const CHAT_W_MIN = cssPx("--ui-shell-assistant-min", 320);
   const CANVAS_W_DEFAULT = cssPx("--canvas-w", 540);
-  // At or below this width the canvas floats over the chat (see app.css).
-  const CANVAS_OVERLAY_BP = cssPx("--ui-breakpoint-canvas-overlay", 1280);
+  // At or below this width the canvas floats over the chat; above it, it shares the row (see app.css).
+  const CANVAS_OVERLAY_BP = cssPx("--ui-breakpoint-canvas-overlay", 860);
   // Like a Slack canvas: closed until you need it (the panel button, a sidebar view, or a bot
   // saving something). Only its width is remembered.
   let canvasW = CANVAS_W_DEFAULT, canvasHidden = true;
@@ -8172,28 +8195,44 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
   document.addEventListener("keydown", e => { if (e.key === "Escape" && reactPickerShown()) { e.stopPropagation(); closeReactPicker(true); } }, true);
   stream.addEventListener("scroll", () => closeReactPicker());
 
-  // While a reply streams, one quiet "working… N steps" line sits under the
-  // bot's name; it goes away when the reply is complete.
-  let stepLabels = [], stepEl = null, stepAnchor = null;
+  // While a reply streams, a steps card sits above its text: one row per tool the bot ran,
+  // the current one lit. When the reply is complete it folds to one line ("Worked through 4
+  // steps · 38s") that opens again on click. Steps live on screen only: a reload drops them.
+  let steps = [], stepEl = null, stepAnchor = null, stepStart = 0, stepTimer = null;
 
-  function startTurnSteps(anchor){ stepLabels = []; stepEl = null; stepAnchor = anchor; }
+  function startTurnSteps(anchor){ steps = []; stepEl = null; stepAnchor = anchor; stepStart = 0; clearInterval(stepTimer); stepTimer = null; }
 
   function addStep(text){
-    stepLabels.push(text);
+    const view = stepView(text), last = steps[steps.length - 1];
+    if (last && last.label === view.label && last.code === view.code) last.n += 1;   // same tool again: one row, ×N
+    else steps.push({ ...view, n: 1 });
     if (!stepEl){
-      stepEl = document.createElement("div");
-      stepEl.className = "tool-chip tool-summary";
+      stepStart = Date.now();
+      stepEl = document.createElement("details");
+      stepEl.className = "steps";
+      stepEl.open = true;
       stepAnchor.before(stepEl);   // above the answer text, inside its row
+      stepTimer = setInterval(() => paintSteps(false), 1000);
     }
-    const n = stepLabels.length;
-    stepEl.textContent = `working… ${n} step${n > 1 ? "s" : ""}`;
-    stepEl.title = stepLabels.join("  ·  ");
+    paintSteps(false);
     stream.scrollTop = stream.scrollHeight;
   }
 
+  function paintSteps(done){
+    if (!stepEl) return;
+    const secs = Math.max(1, Math.round((Date.now() - stepStart) / 1000));
+    const count = steps.reduce((t, s) => t + s.n, 0);
+    const head = done ? `${icon("check")}Worked through ${count} step${count > 1 ? "s" : ""}<span class="steps-n">${secs}s</span>`
+      : `${icon("clock")}Working<span class="steps-n">step ${count} · ${secs}s</span>`;
+    stepEl.innerHTML = `<summary>${head}${icon("chevron", "steps-chev")}</summary><ol>${steps.map((s, i) =>
+      `<li${!done && i === steps.length - 1 ? ' class="now"' : ""}><span class="step-ic">${icon(s.ic)}</span><span>${esc(s.label)}</span>${
+        s.code || s.n > 1 ? `<code>${esc([s.code, s.n > 1 ? `×${s.n}` : ""].filter(Boolean).join(" "))}</code>` : ""}</li>`).join("")}</ol>`;
+  }
+
   function finalizeSteps(){
-    if (stepEl) stepEl.remove();
-    stepEl = null; stepLabels = [];
+    clearInterval(stepTimer); stepTimer = null;
+    if (stepEl){ stepEl.open = false; paintSteps(true); }
+    stepEl = null; steps = [];
   }
 
   // Token-lean context: inject heavy profile/post bodies only when the turn
@@ -8636,7 +8675,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       }
     } finally {
       chatAbort = null;
-      finalizeSteps();                // the reply is complete: the steps line goes
+      finalizeSteps();                // the reply is complete: the steps card folds to one line
       busy = false; document.documentElement.classList.toggle("chat-busy", false); sendBtn.disabled = false; input.focus();
       refreshViews().catch(()=>{});   // act directly → show result
       replies.forEach(r => {
