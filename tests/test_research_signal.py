@@ -13,14 +13,26 @@ def run_cli(argv):
     return code, json.loads(line)
 
 
+# The engine lists clusters best match first; engagement is only one input to that order.
 MOCK_ENGINE_JSON = json.dumps({
     "query": "demo topic",
     "generated_at": "2026-07-20T00:00:00Z",
     "clusters": [
-        {"title": "Low signal", "summary": "quiet", "sources": ["github"], "engagement_total": 3},
-        {"title": "High signal", "summary": "people are talking", "sources": ["reddit"], "engagement_total": 120},
-        {"title": "Mid signal", "summary": "some chatter", "sources": ["hackernews"], "engagement_total": 40},
+        {"title": "Best match", "summary": "people describe the problem", "sources": ["reddit"],
+         "engagement_total": 3},
+        {"title": "Popular but loose", "summary": "Popular but loose", "sources": ["hackernews"],
+         "engagement_total": 120},
+        {"title": "Mid match", "summary": "some chatter", "sources": ["github"], "engagement_total": 40},
     ],
+    "results": [
+        {"cluster": "0", "title": "Best match", "url": "https://example.com/a",
+         "published_at": "2026-07-18", "relevance_score": 0.81},
+        {"cluster": "0", "title": "Best match, second item", "url": "https://example.com/a2",
+         "published_at": "2026-07-17", "relevance_score": 0.62},
+        {"cluster": "1", "title": "Popular but loose", "url": "https://example.com/b",
+         "published_at": "2026-07-10", "relevance_score": 0.31},
+    ],
+    "source_status": {"reddit": "ok", "hackernews": "rate-limited"},
 })
 
 
@@ -50,13 +62,44 @@ class ResearchSignalTest(unittest.TestCase):
             return r
         subprocess.run = mock_run
 
-    def test_returns_clusters_sorted_by_engagement_descending(self):
+    def test_keeps_the_engine_relevance_order(self):
+        # Re-sorting by engagement put popular off-topic posts above the ones on the problem.
         self._mock_success()
         result = fileops.research_signal("demo topic")
         titles = [c["title"] for c in result["clusters"]]
-        self.assertEqual(titles, ["High signal", "Mid signal", "Low signal"])
+        self.assertEqual(titles, ["Best match", "Popular but loose", "Mid match"])
         self.assertEqual(result["query"], "demo topic")
         self.assertEqual(result["generated_at"], "2026-07-20T00:00:00Z")
+
+    def test_each_cluster_carries_its_best_link_and_date(self):
+        self._mock_success()
+        first = fileops.research_signal("demo topic")["clusters"][0]
+        self.assertEqual(first["url"], "https://example.com/a")
+        self.assertEqual(first["published_at"], "2026-07-18")
+        self.assertEqual(first["relevance"], 0.81)
+
+    def test_summary_left_out_when_it_only_repeats_the_title(self):
+        self._mock_success()
+        clusters = fileops.research_signal("demo topic")["clusters"]
+        self.assertNotIn("summary", clusters[1])
+        self.assertEqual(clusters[0]["summary"], "people describe the problem")
+
+    def test_coverage_names_every_source_asked_for(self):
+        # A source that failed or never ran must not read as "nobody talks about it".
+        self._mock_success()
+        result = fileops.research_signal("demo topic")
+        self.assertEqual(result["coverage"]["reddit"], "ok")
+        self.assertEqual(result["coverage"]["hackernews"], "rate-limited")
+        self.assertEqual(result["coverage"]["github"], "not run")
+        self.assertIn("hackernews", result["coverage_note"])
+        self.assertIn("github", result["coverage_note"])
+        self.assertNotIn("reddit", result["coverage_note"])
+
+    def test_no_coverage_note_when_every_source_ran(self):
+        engine = json.loads(MOCK_ENGINE_JSON)
+        engine["source_status"] = {s: "ok" for s in fileops.LAST30DAYS_ZERO_CONFIG_SOURCES.split(",")}
+        self._mock_success(stdout=json.dumps(engine))
+        self.assertNotIn("coverage_note", fileops.research_signal("demo topic"))
 
     def test_query_can_never_become_an_engine_flag(self):
         # The query is bot-written: "--output=<path>" would write a file anywhere,
@@ -107,7 +150,7 @@ class ResearchSignalTest(unittest.TestCase):
         code, out = run_cli(["research-signal", "--query", "demo topic"])
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])
-        self.assertEqual(out["clusters"][0]["title"], "High signal")
+        self.assertEqual(out["clusters"][0]["title"], "Best match")
 
 
 if __name__ == "__main__":

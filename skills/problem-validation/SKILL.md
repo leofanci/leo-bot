@@ -41,9 +41,12 @@ project, recommend running `venture-intake` then full problem-validation.
 ## Optional: real-world discourse evidence
 Before calling evidence "weak" for lack of data, offer to check what real people
 say online: `python3 -m dashboard.osctl research-signal --query "<problem statement, in the customer's words>"`.
-Read-only, zero-config (Reddit/HN/Polymarket/GitHub, no API keys). Returns
-engagement-ranked clusters — fold any that actually corroborate the problem into
-`evidence` as `{"signal": "<cluster summary>", "source": "social", "strength": "..."}`.
+Read-only, zero-config (Reddit/HN/GitHub, no API keys). Returns clusters best match
+first, each with a link, date and `relevance` (0-1; under 0.5 is loosely related). Fold
+any that actually corroborate the problem into `evidence` as
+`{"signal": "<cluster title or summary>", "source": "<url>", "strength": "..."}`.
+Read `coverage` first: a source that is not `ok` was not searched cleanly (blocked,
+rate-limited, not run), so never call that platform quiet; say it was not checked.
 Judge strength same as any other evidence; a thin/irrelevant cluster set is still
 "weak"/"unvalidated" — do not inflate strength because the tool ran.
 

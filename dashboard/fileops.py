@@ -2439,9 +2439,11 @@ def run_plan(profile_slug, params):
 
 
 # last30days research signal — real online-discourse evidence for problem-validation.
-# Zero-config sources only (no API keys): reddit, hackernews, polymarket, github.
+# Zero-config sources only (no API keys).
 LAST30DAYS_SCRIPT = Path.home() / ".agents" / "skills" / "last30days" / "scripts" / "last30days.py"
-LAST30DAYS_ZERO_CONFIG_SOURCES = "reddit,hackernews,polymarket,github"
+# Polymarket left out: betting odds say nothing about a customer's problem, and the
+# engine's doctor reports it broken.
+LAST30DAYS_ZERO_CONFIG_SOURCES = "reddit,hackernews,github"
 LAST30DAYS_TIMEOUT_SECONDS = 90
 
 
@@ -2477,21 +2479,41 @@ def research_signal(query, max_clusters=5):
     except json.JSONDecodeError as exc:
         raise ActionError(f"last30days returned non-JSON output: {res.stdout.strip()[:400]}") from exc
 
-    clusters = sorted(
-        data.get("clusters") or [],
-        key=lambda c: c.get("engagement_total") or 0,
-        reverse=True,
-    )[:max_clusters]
-    return {
+    # The engine lists clusters best match first. Re-sorting by engagement put popular
+    # off-topic posts above the ones about the problem, so its order is kept.
+    clusters = (data.get("clusters") or [])[:max_clusters]
+    best = {}  # cluster index -> its most relevant result, for a link and a date
+    for r in data.get("results") or []:
+        key = str(r.get("cluster"))
+        if key not in best or (r.get("relevance_score") or 0) > (best[key].get("relevance_score") or 0):
+            best[key] = r
+    out = []
+    for i, c in enumerate(clusters):
+        item = {"title": c.get("title"), "sources": c.get("sources") or [],
+                "engagement_total": c.get("engagement_total") or 0}
+        summary = c.get("summary")
+        if summary and summary.strip() != (c.get("title") or "").strip():
+            item["summary"] = summary
+        top = best.get(str(i))
+        if top:
+            item["url"] = top.get("url")
+            item["published_at"] = top.get("published_at")
+            if top.get("relevance_score") is not None:
+                item["relevance"] = round(float(top["relevance_score"]), 2)
+        out.append(item)
+    # Every source asked for, with how it went: a source that failed, was blocked or never
+    # ran says nothing about whether people talk about the topic there.
+    status = data.get("source_status") or {}
+    coverage = {s: status.get(s, "not run") for s in LAST30DAYS_ZERO_CONFIG_SOURCES.split(",")}
+    result = {
         "query": query.strip(),
         "generated_at": data.get("generated_at"),
-        "clusters": [
-            {
-                "title": c.get("title"),
-                "summary": c.get("summary"),
-                "sources": c.get("sources") or [],
-                "engagement_total": c.get("engagement_total") or 0,
-            }
-            for c in clusters
-        ],
+        "clusters": out,
+        "coverage": coverage,
     }
+    gaps = [f"{s} ({v})" for s, v in coverage.items() if v != "ok"]
+    if gaps:
+        result["coverage_note"] = ("No conclusion about these sources, they did not return a clean "
+                                   "search: " + ", ".join(gaps) + ". \"no-results\" can also mean the "
+                                   "site blocked the request.")
+    return result
