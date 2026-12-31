@@ -12,7 +12,7 @@ function formatInlineMd(s){
   t=t.replace(/\[([^\[\]\n]+)\]\((#\/settings\/[a-z0-9\/-]+)\)/g,'<a href="$2">$1</a>');
   // A bot's own browser is logged out of a site (core/owner_steps.py log_in): a button that opens the
   // login window for that bot, on that site only. The site's name is on the button.
-  t=t.replace(/\[([^\[\]\n]+)\]\(#\/login\/([a-z0-9-]+)\/((?:[a-z0-9-]+\.)+[a-z]{2,})\)/gi,
+  t=t.replace(/\[([^\[\]\n]+)\]\(#\/login\/([a-z0-9-]+)\/((?:[a-z0-9-]+\.)+[a-z]{2,})(?:\/[^\s()"'<>]*)?\)/gi,
     '<button type="button" class="btn sm primary chat-login" data-login-bot="$2" data-login-host="$3">$1</button>');
   // A web source reads as its words and its site, never as a link: the site shows where it goes.
   t=t.replace(/\[([^\[\]\n]+)\]\(https?:\/\/(?:www\.)?([a-z0-9.-]+)[^\s()]*\)/gi,'$1 <span class="md-src">($2)</span>');

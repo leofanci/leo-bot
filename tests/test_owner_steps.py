@@ -90,8 +90,10 @@ class ChatLinks(unittest.TestCase):
         self.assertIn('<button type="button" class="btn sm primary chat-login" data-login-bot="social" '
                       'data-login-host="www.acme.example">Log in to www.acme.example</button>', html)
         for bad in ("#/login/social/acme", "#/login/so cial/acme.example", '#/login/social/acme.example" x="',
-                    "#/login/social/acme.example/path", "#/login/../acme.example"):
+                    "#/login/../acme.example", "#/login/social/acme.example/a b"):
             self.assertNotIn("<button", chat_html(f"[go]({bad})"), bad)
+        path = chat_html("[Log in](#/login/social/www.acme.example/accounts/login/?next=1)")
+        self.assertIn('data-login-host="www.acme.example">Log in</button>', path)  # the host only
         self.assertIn('data-login-done="${esc(b.id)}"', APP_JS)  # Settings keeps its own Done
         self.assertIn('"/api/browser/login/done", { ws, bot }', APP_JS)
 
