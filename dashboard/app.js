@@ -7786,6 +7786,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     paintSender(div, { avatar: botAvatar(b), name: botDisplayLabel(b),
       note: asker ? `asked by @${asker.handle}` : via });
     div.classList.toggle("consulted", !!asker);
+    div.classList.remove("unnamed");
   }
 
   // Under a bot reply: what it saved (one slim row each) and the approval it
@@ -8046,6 +8047,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       const who = senderOf(by, byName);
       paintSender(div, { avatar: msgAvatar(by || "ceo", who.name === "You" ? (_ME.name || "You") : who.name), name: who.name });
     }
+    else if (bot === false) div.classList.add("unnamed");   // a reply the server has not named a bot for yet
     else botLabel(div, bot || roomById(activeRoomId)?.lead || "cos", handoffFrom || null, askedBy, hop);
     const bubble = div.querySelector(".b");
     setMsgContent(bubble, role, text);
@@ -8496,7 +8498,11 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
         decorateReply(bubble.closest(".msg"), turnMeta);
         bubble.closest(".msg").classList.remove("streaming");
       }
-      bubble = addMsg("assistant", "", null, null, Date.now() / 1000); bubble.innerHTML = ""; full = ""; turnMeta = {};
+      // The server picks who answers (a tag, the last bot to speak, a skill's owner): the row shows
+      // no bot until its bot event names one, never a guess. A DM answers only as its own bot.
+      const room = roomById(activeRoomId);
+      bubble = addMsg("assistant", "", room?.kind === "dm" ? room.lead : false, null, Date.now() / 1000);
+      bubble.innerHTML = ""; full = ""; turnMeta = {};
       bubble.closest(".msg").classList.add("streaming");   // typing dots until text arrives
       replies.push({ bubble, meta: turnMeta });
       startTurnSteps(bubble);
@@ -8622,7 +8628,13 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
       finalizeSteps();                // the reply is complete: the steps line goes
       busy = false; document.documentElement.classList.toggle("chat-busy", false); sendBtn.disabled = false; input.focus();
       refreshViews().catch(()=>{});   // act directly → show result
-      replies.forEach(r => { const row = r.bubble.closest(".msg"); row.classList.remove("streaming"); decorateReply(row, r.meta); });
+      replies.forEach(r => {
+        const row = r.bubble.closest(".msg");
+        row.classList.remove("streaming");
+        // No bot event came (a zero-model line, an error, a Stop before it): the room speaks.
+        if (row.classList.contains("unnamed")) botLabel(row, roomById(activeRoomId)?.lead || "cos");
+        decorateReply(row, r.meta);
+      });
       // You approved and the teammate saved it: show you the result.
       const saved = replies.flatMap(r => r.meta.deliverables || []);
       if (saved.some(d => d.kind === "canvas")) {   // a bot made or changed a canvas: tabs and page follow
