@@ -42,6 +42,20 @@ class Planning(unittest.TestCase):
     def test_mentioned_all(self):
         self.assertEqual(self.team.mentioned_all("@cmo and @gtm, @cmo again"), ["cmo", "gtm"])
 
+    def test_co_tagged_skips_lead_and_handoff(self):
+        self.assertEqual(server._co_tagged(self.team, "research", "cmo", "@cmo @social @research rivals?"),
+                         ["social"])
+        self.assertEqual(server._co_tagged(self.team, "cmo", None, "@cmo @cmo pricing?"), [])
+
+    def test_bot_area_is_one_bounded_line(self):
+        area = server._bot_area(self.team.get("research"))
+        self.assertTrue(area.startswith("Research Analyst: Shared research desk"), area)
+        self.assertNotIn("\n", area)
+        self.assertLessEqual(len(area), 200)
+        bare = bots.Bot(id="x", name="X", handle="x", icon="", reports_to="", skills=("a", "b"),
+                        default_skill="a")
+        self.assertEqual(server._bot_area(bare), "X: a, b")  # no role text: its skills say the area
+
 
 class Flow(unittest.TestCase):
     def setUp(self):
@@ -145,6 +159,42 @@ class Flow(unittest.TestCase):
         ap = [e for e in events if "approval" in e]
         self.assertEqual((ap[0]["approval"]["summary"], ap[0]["msg"]), ("Positioning memo", 0))
         self.assertNotIn("APPROVAL", [e for e in events if e.get("msg") == 0 and "clean" in e][-1]["clean"])
+
+    def test_co_tagged_bot_answers_its_own_area(self):
+        reply = "Price at 29.\n" + "x" * 3000 + "\nEND-OF-LEAD"
+        _events, mates, lead_prompts = self.turn(
+            [[("delta", reply), ("done", {"tokens": 1000, "cost": 0.01})]],
+            user_msg="@cmo @research set our pricing")
+        self.assertIn("also tagged", lead_prompts[0])
+        self.assertIn("@research (Research Analyst: Shared research desk", lead_prompts[0])
+        prompt = mates[0].prompt
+        self.assertIn("END-OF-LEAD", prompt)  # the lead's whole reply, not its first 800 chars
+        self.assertIn("@cmo (CMO) answered first", prompt)
+        self.assertIn("only for your own area", prompt)
+        self.assertNotIn("Your teammate already answered", prompt)
+
+    def test_lead_reply_is_quoted_up_to_its_cap(self):
+        reply = "y" * (server.LEAD_SAID_MAX + 500) + "TAIL-PAST-CAP"
+        _events, mates, _p = self.turn([[("delta", reply), ("done", {"tokens": 1000, "cost": 0.01})]],
+                                       user_msg="@cmo @research set our pricing")
+        self.assertNotIn("TAIL-PAST-CAP", mates[0].prompt)
+
+    def test_tagged_skill_owner_leads_and_the_first_tag_still_answers(self):
+        events, mates, lead_prompts = self.turn(
+            [[("delta", "Three rivals: A, B, C."), ("done", {"tokens": 1000, "cost": 0.01})]],
+            user_msg="@cmo @research who are our competitors?")
+        starts = [e["msg_start"] for e in events if "msg_start" in e]
+        self.assertEqual([x["id"] for x in starts], ["cmo"])  # research led, cmo answers after it
+        self.assertIn("also tagged @cmo", lead_prompts[0])
+        self.assertNotIn("Handoff:", lead_prompts[0])
+        self.assertIn("@research (Research Analyst) answered first", mates[0].prompt)
+
+    def test_no_line_without_a_second_bot(self):
+        _events, mates, lead_prompts = self.turn(
+            [[("delta", "Go with 29/month."), ("done", {"tokens": 1000, "cost": 0.01})]],
+            user_msg="@cmo @cmo set our pricing")
+        self.assertNotIn("also tagged", lead_prompts[0])
+        self.assertEqual(mates, [])
 
     def test_failed_lead_run_stops_the_turn(self):
         events, mates, lead_prompts = self.turn([

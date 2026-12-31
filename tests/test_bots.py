@@ -162,6 +162,14 @@ class Routing(unittest.TestCase):
         self.assertEqual(self.route("@cmo who are our competitors?"),
                          ("research", "competitor-scan", True, "cmo"))
 
+    def test_tagged_skill_owner_leads_without_a_handoff(self):
+        # The owner tagged both: the owner of the skill the wording matches leads, and the bot
+        # tagged first is not "handed off from" (it answers after the lead, co-tagged).
+        self.assertEqual(self.route("@cmo @research who are our competitors?"),
+                         ("research", "competitor-scan", True, None))
+        self.assertEqual(self.route("/competitor-scan @cmo @research rivals in acme"),
+                         ("research", "competitor-scan", True, None))
+
     def test_bot_tag_write_without_match_uses_default_skill(self):
         self.assertEqual(self.route("@social draft three posts"),
                          ("social", "content-brief", True, None))

@@ -159,7 +159,7 @@ When a workflow step needs a fact only you can give, the run pauses and shows th
 
 ## Bots passing work on
 
-In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` line. Bots do not call teammates in for advice: to hear several areas, tag them yourself in a `#` thread. It can also send up to 3 read-only lookups in one message with `FIND /<skill>: <question>` lines, each answered by whoever holds that skill, and then answer you with what came back. The teammate that gets the work may pass it on again, so one message can travel along a chain of bots (for example research, then marketing, then social). Every link shows in the thread (`from @bot · hop 2`), and your next untagged message goes to the last bot.
+In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` line. Bots do not call teammates in for advice: to hear several areas, tag them yourself in a `#` thread. The bot that answers first knows who else you tagged and keeps to its own area; each bot after it reads that reply and adds only what its own area brings. A bot can also send up to 3 read-only lookups in one message with `FIND /<skill>: <question>` lines, each answered by whoever holds that skill, and then answer you with what came back. The teammate that gets the work may pass it on again, so one message can travel along a chain of bots (for example research, then marketing, then social). Every link shows in the thread (`from @bot · hop 2`), and your next untagged message goes to the last bot.
 
 - Each bot keeps its own engine, access and approvals. A chain never widens what one bot may do.
 - A bot can pass work only to an active bot in the same room.
