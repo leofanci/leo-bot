@@ -66,7 +66,7 @@ console.log(JSON.stringify(stream.children[0].children.map(button => {
     def test_chat_sender_shows_its_own_handle_not_the_handoff_handle(self):
         sender = app_code("  function botLabel(", "  // Under a bot reply")
         rendered = run_js('''
-const botAvatar = () => '', div = {classList: {toggle() {}, remove() {}}}, senders = [];
+const botAvatar = () => '', div = {classList: {toggle() {}}}, senders = [];
 const paintSender = (_, {name, note}) => senders.push([name, note]);
 function show() {
 ''' + sender + '''

@@ -407,6 +407,29 @@ def long_result_note(text, path, preview=3000):
             f"It starts:\n{text[:preview]}")
 
 
+def shorten_reply(reply, folder, prefix, limit):
+    """An MCP tool reply whose text runs past `limit` characters: its text goes to a file in the
+    folder `folder()` gives (a workspace's results_dir, asked only for a long reply) and the bot
+    gets the path and the start (long_result_note); other parts (a screenshot) stay. Claude Code
+    would otherwise save it under its own config folder, which every bot is denied. The reply as
+    it came when it is short or the file cannot be made."""
+    result = reply.get("result") if isinstance(reply, dict) else None
+    parts = result.get("content") if isinstance(result, dict) else None
+    if not isinstance(parts, list):
+        return reply
+    text = "\n".join(p.get("text") or "" for p in parts if isinstance(p, dict) and p.get("type") == "text")
+    if len(text) <= limit:
+        return reply
+    try:
+        path = save_result(text, folder(), prefix=prefix)
+    except OSError:
+        path = None
+    if path:
+        result["content"] = [p for p in parts if not (isinstance(p, dict) and p.get("type") == "text")] + [
+            {"type": "text", "text": long_result_note(text, path)}]
+    return reply
+
+
 def remove_bot_tmpdir():
     global _BOT_TMPDIR
     with _BOT_TMPDIR_LOCK:
