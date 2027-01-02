@@ -30,6 +30,13 @@ class Helpers(unittest.TestCase):
                          [{"key": "fields", "values": {"cap": 1}}, {"key": "arguments", "values": {"to": "a"}},
                           {"key": "fields", "values": {}}])
 
+    def test_lesson_card_is_held_and_has_no_edit(self):
+        self.assertTrue(_run(["isHeld"], 'isHeld({kind:"lesson"})'))
+        html = _run(["appCardHtml"], 'appCardHtml({kind:"lesson", preview:{title:"Note for @cmo?", fields:[]}}, 1)',
+                    prelude=APP_JS.splitlines()[2] + "\n")
+        self.assertIn("Nothing changes until you approve.", html)
+        self.assertNotIn('data-app="edit"', html)
+
     def test_job_meta_line(self):
         out = _run(["jobMetaText"],
                    '[jobMetaText({bot:"cmo", skill:"positioning", schedule:"daily 09:00", enabled:false}, "Acme", 100),'

@@ -1,8 +1,10 @@
 """A lesson a bot noted (osctl remember --quote) is checked against the owner's own words when
 its reply ends, saved, and shown with Undo."""
 import io
+import time
 import unittest
 import uuid
+from pathlib import Path
 from unittest import mock
 
 from core import approvals, bots, jobs, memory
@@ -21,7 +23,7 @@ class NoteTurn(unittest.TestCase):
                 "project": WS, "type": "preference", "text": "no calendar proposals",
                 "quote": "I decide what goes out", "replaces": None, **kw}
 
-    def owner_ask(self, msg, lessons=(), room=f"{WS}/dm-cmo"):
+    def owner_ask(self, msg, lessons=(), room=f"{WS}/dm-cmo", **body):
         """An owner turn whose bot ran `osctl remember --quote` (simulated: queued lessons)."""
         test = self
 
@@ -41,7 +43,7 @@ class NoteTurn(unittest.TestCase):
             return made[-1]
         with mock.patch.object(server.chat_session.ChatSession, "ask", ask), \
                 mock.patch.object(server, "get_chat_session", side_effect=session):
-            h._handle_ask({"messages": [{"role": "user", "content": msg}], "room_id": room})
+            h._handle_ask({"messages": [{"role": "user", "content": msg}], "room_id": room, **body})
         return made[-1].session_id, h.wfile.getvalue().decode()
 
     def thread(self, *messages):
@@ -51,12 +53,16 @@ class NoteTurn(unittest.TestCase):
                                 "messages": [{"role": r, "content": c, "ts": 0, **x} for r, c, x in messages]})
         return chat
 
-    def collect(self, chat, user_msg, *lessons, allowed=True, outside=False):
+    def collect(self, chat, user_msg, *lessons, allowed=True, outside=False, since=0.0, held=None):
         for rec in lessons:
             jobs.add_lesson(self.root, {"chat": chat, "ws": WS, **rec})
         said = []
-        cards = server._note_receipts_for_turn(chat, WS, {"id": f"{WS}/dm-cmo"}, "cmo", allowed, said.append,
-                                               user_msg, outside=outside)
+        cards, waiting = server._note_receipts_for_turn(chat, WS, {"id": f"{WS}/dm-cmo"}, "cmo", allowed,
+                                                        said.append, user_msg, outside=outside, since=since)
+        if held is not None:
+            held.extend(waiting)
+        else:
+            self.assertEqual(waiting, [])
         return cards, said
 
     def cmo_lines(self):
@@ -127,15 +133,67 @@ class NoteTurn(unittest.TestCase):
         self.assertEqual(str(old.exception), "too old to undo: forget it in Settings, the bot's Memory")
         self.assertEqual(len(self.cmo_lines()), 1)
 
-    def test_outside_turn_says_so_on_the_receipt(self):
-        [rec], _ = self.collect(self.thread(), "I decide what goes out", self.lesson(), outside=True)
-        self.assertEqual(dict(rec["preview"]["fields"])["Read outside content"], "yes")
+    def test_outside_turn_holds_the_lesson_for_approval(self):
+        held = []
+        cards, said = self.collect(self.thread(), "I decide what goes out", self.lesson(), outside=True, held=held)
+        self.assertEqual((cards, said, self.cmo_lines()), ([], [], []))  # nothing saved before Approve
+        [card] = held
+        self.assertEqual((card["kind"], card["status"], card["preview"]["title"]),
+                         (approvals.LESSON, "pending", "Note for @cmo?"))
+        self.assertEqual(dict(card["preview"]["fields"])["Read outside content"], "yes")
+        self.assertEqual([a["id"] for a in approvals.pending(self.root, WS)], [card["id"]])
+        out = server._approve_lesson_card(card["id"])
+        self.assertEqual((out["status"], out["result"]), ("done", "Noted for @cmo. Forget it in Settings, the bot's Memory."))
+        [line] = self.cmo_lines()
+        self.assertTrue(line.endswith('no calendar proposals · said: "I decide what goes out"'))
+        with self.assertRaises(server._AppRefused):
+            server._approve_lesson_card(card["id"])  # once
+        self.assertEqual(len(self.cmo_lines()), 1)
 
-    def test_turns_that_may_not_note_drop_the_queue(self):
+    def test_held_lesson_skipped_saves_nothing(self):
+        held = []
+        self.collect(self.thread(), "I decide what goes out", self.lesson(target=memory.EVERYONE), outside=True,
+                     held=held)
+        self.assertEqual(held[0]["preview"]["title"], f"Note for every bot in {WS}?")
+        approvals.reject(held[0]["id"], self.root)
+        self.assertEqual(memory.everyone_block(WS, self.root), "")
+
+    def test_held_lesson_quote_is_still_checked(self):
+        held = []
+        cards, said = self.collect(self.thread(), "ok", self.lesson(), outside=True, held=held)
+        self.assertEqual((cards, held), ([], []))
+        self.assertEqual(said, [server.NOT_SAID])
+
+    def test_a_lesson_an_earlier_turn_left_is_held(self):
+        chat, held = self.thread(), []
+        jobs.add_lesson(self.root, {"chat": chat, "ws": WS, **self.lesson()}, now=time.time() - 100)
+        cards, said = self.collect(chat, "I decide what goes out", since=time.time() - 50, held=held)
+        self.assertEqual((cards, said, self.cmo_lines()), ([], [], []))
+        self.assertEqual(len(held), 1)
+
+    def test_turns_that_may_not_note_say_so(self):
         chat = self.thread()
         cards, said = self.collect(chat, "I decide what goes out", self.lesson(), allowed=False)
-        self.assertEqual((cards, said, self.cmo_lines()), ([], [], []))
+        self.assertEqual((cards, said, self.cmo_lines()), ([], [server.NOT_HERE], []))
         self.assertEqual(jobs.take_lessons(self.root, chat), [])
+
+    def test_canned_messages_are_not_the_owners_words(self):
+        for body in ({"canned": True}, {"approval": "approved"}):
+            approvals_before = len(approvals.receipts(self.root, WS))
+            chat, out = self.owner_ask("Yes, approved. I decide what goes out", [self.lesson()], **body)
+            self.assertEqual(self.cmo_lines(), [], body)
+            self.assertEqual(len(approvals.receipts(self.root, WS)), approvals_before)
+            self.assertIn("Not noted: those words are not in your messages.", out)
+            [asked] = [m for m in server.chat_store.load(chat)["messages"] if m["role"] == "user"]
+            self.assertTrue(asked.get("auto"), body)
+
+    def test_client_sends_bot_written_text_as_canned(self):
+        js = (Path(__file__).resolve().parents[1] / "dashboard" / "app.js").read_text(encoding="utf-8")
+        for part in ("send(task, { canned: true });",  # Ask @teammate: a bot's HANDOFF text
+                     "done, I logged in to ${host}`, { canned: true });",
+                     '{ reply_in_thread: true, ...(note ? {} : { canned: true }) }',
+                     '["app_action", "job", "contradiction", "verdict", "lesson"].includes(a.kind)'):
+            self.assertTrue(part in js, part)
 
     def test_full_list_is_a_notice(self):
         path = memory.memory_path(memory.EVERYONE, WS, self.root)

@@ -3414,7 +3414,7 @@ function wireBotSetup(box, saved = () => {}){
   });
 }
 function isHeld(a){
-  return !!a && (a.kind === "app_action" || a.kind === "job" || a.kind === "contradiction" || a.kind === "verdict");
+  return !!a && ["app_action", "job", "contradiction", "verdict", "lesson"].includes(a.kind);
 }
 // What Edit on a card changes: an app action's arguments, a job card's fields.
 function heldEditable(a){
@@ -3612,9 +3612,10 @@ function appCardHtml(a, n){
       <button class="btn sm ghost" data-app="reject-all">No to all</button>` : "";
   // A browser send is never run from here: Approve lets the bot's own click send exactly that text.
   const web = a.action?.toolkit === "browser";
-  const sub = a.kind === "job" || a.kind === "contradiction" || a.kind === "verdict" ? "Nothing changes until you approve."
+  // A job, a contradiction, a verdict or a lesson saves something only on Approve.
+  const sub = ["job", "contradiction", "verdict", "lesson"].includes(a.kind) ? "Nothing changes until you approve."
     : web ? "Not sent yet. Approve lets the bot send it on its next run." : "Not run yet. It runs only when you approve.";
-  const edit = a.kind === "contradiction" || a.kind === "verdict" || web ? "" : `<button class="btn sm" data-app="edit">Edit</button>`;
+  const edit = a.kind === "contradiction" || a.kind === "verdict" || a.kind === "lesson" || web ? "" : `<button class="btn sm" data-app="edit">Edit</button>`;
   return `<div class="app-card-h"><b>${esc(p.title)}</b><small>${sub}</small></div>
     <dl class="app-fields">${(p.fields || []).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     <div class="app-btns"><button class="btn sm primary" data-app="approve">Approve</button>
@@ -3655,7 +3656,7 @@ function wireAppCard(el, a){
     try {
       const r = await jpost(`/api/approvals/${encodeURIComponent(a.id)}/${verb}`, body || {});
       _APPROVALS = _APPROVALS.filter(x => x.id !== a.id);
-      el.innerHTML = `<div class="app-result">${esc(r.status === "rejected" ? (a.kind === "job" || a.kind === "contradiction" || a.kind === "verdict" ? "Not saved." : "Not sent.") : r.result || r.status)}</div>`;
+      el.innerHTML = `<div class="app-result">${esc(r.status === "rejected" ? (["job", "contradiction", "verdict", "lesson"].includes(a.kind) ? "Not saved." : "Not sent.") : r.result || r.status)}</div>`;
       renderRail().catch(() => {});
     } catch (e) { toast("✗ " + e.message); lock(false); }
   };
@@ -7158,7 +7159,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     if (busy) return busyNote();
     await selectRoom(`${_WS}/dm-${botId}`);
     newThread();
-    send(task);
+    send(task, { canned: true });   // the bot's words, not the owner's: no lesson rests on them
   }
   // Jump to an approval's thread (any workspace); optionally answer it.
   async function openThread(a, answer){
@@ -7924,7 +7925,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
     // A rejection is saved on the original card. Never send its note in a new context.
     if (!sameThread()) return;
     const handle = botById(got.bot)?.handle || got.bot;
-    send(`@${handle} ${note || fallback}`, { reply_in_thread: true }, sameThread);
+    send(`@${handle} ${note || fallback}`, { reply_in_thread: true, ...(note ? {} : { canned: true }) }, sameThread);
   }
   function cardStillInThread(){
     const ws = _WS, room = activeRoomId, chat = activeChatId, seq = chatSeq;
@@ -8178,7 +8179,7 @@ async function renderConfirmDeleteChannel(channelSlug, profileSlug){
         b.textContent = `Logged in to ${host}`;
         b.classList.remove("primary");
         const who = botById(bot);
-        if (!busy) send(`${who ? "@" + who.handle + " " : ""}done, I logged in to ${host}`);
+        if (!busy) send(`${who ? "@" + who.handle + " " : ""}done, I logged in to ${host}`, { canned: true });
         return;
       }
       await jpost("/api/browser/login", { ws, bot, url: `https://${host}/` });

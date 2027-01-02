@@ -1195,7 +1195,8 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
                          "words>\" --text \"<one line>\"`, adding `--for everyone` when it is about how they want "
                          "every bot here to work. Note only what they said, for where they said it: no reasons "
                          "they did not give, no wider rule, nothing for a one-off request. If it changes an older "
-                         "line, add `--replaces \"<part of that line>\"`. It saves when your reply ends and the "
+                         "line, add `--replaces \"<part of that line>\"`. Quote a few of their words (10 "
+                         "characters or more) or their whole message. It saves when your reply ends and the "
                          "owner sees it with Undo. Facts: `--type fact`, no quote. Never secrets.")
     else:
         lines.append(f"(speaking as @{b.handle})")
@@ -3377,11 +3378,14 @@ def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True, s
 
 
 NOT_SAID = "Not noted: those words are not in your messages."
+NOT_HERE = "Not noted: bots note your words only in your own chat replies, never in a workflow step."
+OUTSIDE_FIELD = "Read outside content"
 
 
 def _note_sources(chat, user_msg):
-    """The owner's own words in this thread: this turn's message, then every earlier one they
-    typed. Never a bot's reply, an invited person's message or one the server wrote (`auto`)."""
+    """The owner's own words in this thread: this turn's message (None when the client wrote
+    it), then every earlier one they typed. Never a bot's reply, an invited person's message or
+    one the server or the client wrote (`auto`)."""
     rec = chat_store.load(chat) if isinstance(chat, str) and chat else None
     said = [user_msg] if isinstance(user_msg, str) else []
     for m in (rec or {}).get("messages") or []:
@@ -3390,54 +3394,117 @@ def _note_sources(chat, user_msg):
     return said
 
 
-def _note_receipts_for_turn(chat, ws, room, bot_id, allowed, notice, user_msg, outside=False):
-    """Take this thread's queued lessons (osctl remember --quote); when `allowed`, save each whose
-    quote is in the owner's own words (memory.said_in) and return its receipt, with Undo. Else
-    drop them. `outside`: the turn read outside content, which the receipt says."""
+def _lesson_for(rec, ws, defs):
+    """Who a queued lesson is for ("every bot here" or "@handle"), or None when it is not this
+    workspace's or its bot is gone. Never another workspace's memory: osctl fills --project with
+    the thread's."""
+    target, project = rec.get("target"), rec.get("project") or None
+    everyone = target == memory.EVERYONE
+    if (project or bots.HQ) != ws or (not everyone and target not in defs):
+        return None
+    return "every bot here" if everyone else f"@{defs[target].handle}"
+
+
+def _save_lesson(rec):
+    """memory.note for one queued lesson; ValueError when it cannot be saved."""
+    everyone = rec.get("target") == memory.EVERYONE
+    return memory.note(rec.get("target"), rec.get("text"), rec.get("project") or None, ROOT, type=rec.get("type"),
+                       quote=rec.get("quote"), replaces=rec.get("replaces"),
+                       expected_instance=None if everyone else rec.get("instance"))
+
+
+def _note_receipts_for_turn(chat, ws, room, bot_id, allowed, notice, user_msg, outside=False, since=0.0):
+    """Take this thread's queued lessons (osctl remember --quote); when `allowed`, check each
+    quote against the owner's own words (memory.said_in) and return (receipts, held cards).
+    A lesson is saved at once, with a receipt and Undo, unless the turn read outside content
+    (`outside`) or an earlier turn left it (queued before `since`, this turn's start): then it
+    is held as a card and saved only on Approve. Not `allowed`: dropped, with a notice."""
     if not isinstance(chat, str) or not chat:
-        return []
+        return [], []
     try:
         queued = jobs.take_lessons(ROOT, chat)
     except (OSError, ValueError):
         traceback.print_exc()
-        return []
-    if not queued or not allowed:
-        return []
+        return [], []
+    if not queued:
+        return [], []
+    if not allowed:
+        notice(NOT_HERE)
+        return [], []
     said, defs = _note_sources(chat, user_msg), bots.load_defs(data=ROOT)
     place = next((p.get("name") for p in db.tree() if p.get("slug") == ws), None) or (
         "HQ" if ws == bots.HQ else ws)
-    cards = []
+    cards, held = [], []
     for rec in queued:
-        target, project = rec.get("target"), rec.get("project") or None
-        everyone = target == memory.EVERYONE
-        if (project or bots.HQ) != ws or (not everyone and target not in defs):
-            continue  # never another workspace's memory: osctl fills --project with the thread's
+        who = _lesson_for(rec, ws, defs)
+        if who is None:
+            continue
         if not memory.said_in(rec.get("quote"), said):
             notice(NOT_SAID)
             continue
+        everyone = rec.get("target") == memory.EVERYONE
+        stem = f"every bot in {place}" if everyone else who
+        quote = " ".join(str(rec.get("quote")).split()).replace('"', "'")
+        fields = [["Lesson", " ".join(str(rec.get("text")).split())], ["You said", f'"{quote}"']]
+        left = float(rec.get("created") or 0) < since
+        if outside or left:
+            if rec.get("replaces"):
+                fields.append(["Replaces the line with", " ".join(str(rec["replaces"]).split())])
+            fields.append([OUTSIDE_FIELD, "yes" if outside else "maybe: an earlier reply left it"])
+            title = f"Note for {stem}?"
+            held.append(approvals.add_lesson_card(
+                ROOT, ws=ws, room=(room or {}).get("id"), chat=chat, bot=rec.get("bot") or bot_id,
+                lesson={k: rec.get(k) for k in ("bot", "instance", "target", "project", "type", "text", "quote",
+                                                "replaces")},
+                summary=title, preview={"title": title, "fields": fields}))
+            continue
         try:
-            got = memory.note(target, rec.get("text"), project, ROOT, type=rec.get("type"), quote=rec.get("quote"),
-                              replaces=rec.get("replaces"),
-                              expected_instance=None if everyone else rec.get("instance"))
+            got = _save_lesson(rec)
         except ValueError as e:
             notice(f"Not noted: {e}")
             continue
         if got.get("duplicate"):
             continue
-        quote = " ".join(str(rec.get("quote")).split()).replace('"', "'")
-        who = "every bot here" if everyone else f"@{defs[target].handle}"
-        title = f"Noted for every bot in {place}" if everyone else f"Noted for {who}"
-        fields = [["Lesson", " ".join(str(rec.get("text")).split())], ["You said", f'"{quote}"']]
+        title = f"Noted for {stem}"
         if got.get("replaced"):
             fields.append(["Replaces", memory.parse(got["replaced"]).text])
-        if outside:
-            fields.append(["Read outside content", "yes"])
         cards.append(approvals.add_note_receipt(
             ROOT, ws=ws, room=(room or {}).get("id"), chat=chat, bot=rec.get("bot") or bot_id, summary=title,
             result=f"{who[0].upper()}{who[1:]} reads this from now on.",
-            undo={"op": "note", "bot": target, "project": project, "line": got["line"], "restore": got.get("replaced")},
-            preview={"title": title, "fields": fields}, note={"for": "everyone" if everyone else target, "quote": quote}))
-    return cards
+            undo={"op": "note", "bot": rec.get("target"), "project": rec.get("project") or None, "line": got["line"],
+                  "restore": got.get("replaced")},
+            preview={"title": title, "fields": fields},
+            note={"for": "everyone" if everyone else rec.get("target"), "quote": quote}))
+    return cards, held
+
+
+def _approve_lesson_card(aid):
+    """Save a held lesson (a reply that read outside content noted it), exactly once, after
+    checking its workspace and bot again."""
+    rec = approvals.get(aid, ROOT)
+    if not rec or rec.get("kind") != approvals.LESSON:
+        raise LookupError("no such card")
+    if rec.get("status") != "pending":
+        raise _AppRefused(f"already {rec.get('status')}")
+    with approvals.execution(ROOT) as track:
+        try:
+            claimed = approvals.claim(aid, ROOT, track=track)
+        except ValueError as e:
+            raise _AppRefused(str(e)) from None
+        lesson = claimed.get("lesson") or {}
+        who = _lesson_for(lesson, claimed.get("ws") or bots.HQ, bots.load_defs(data=ROOT))
+        try:
+            if who is None:
+                raise ValueError("that bot or workspace is gone")
+            got = _save_lesson(lesson)
+            status, line = "done", ("Already noted." if got.get("duplicate") else
+                                    f"Noted for {who}. Forget it in Settings, the bot's Memory.")
+        except ValueError as e:
+            status, line = "failed", f"Not noted: {e}"
+        out = approvals.finish(aid, status, line, ROOT)
+    if out.get("chat"):
+        chat_store.append_note(out["chat"], out["bot"], line)
+    return out
 
 
 def _undo_apply(undo):
@@ -4956,6 +5023,9 @@ class Handler(BaseHTTPRequestHandler):
         if not messages or messages[-1].get("role") != "user":
             return self._send(400, {"error": "no user message"})
         user_msg = messages[-1]["content"]
+        # Text the client wrote, not the owner: Approve and Skip, a bot's handoff sent to its teammate,
+        # a login done. Saved as `auto`, so no lesson ever rests on it.
+        canned = body.get("approval") in ("approved", "rejected") or body.get("canned") is True
         # Plans (dashboard/workflow_turns.py): an owner's chat turn, never a workflow step or an
         # invited person's turn, may answer with a PLAN block; `/plan <request>` asks for one.
         plan_turn = viewer.get("kind") in ("owner", "job") and not viewer.get("workflow")
@@ -6216,16 +6286,19 @@ class Handler(BaseHTTPRequestHandler):
                 receipts = []
             # Lessons this turn noted (osctl remember --quote): saved only when the quote is the
             # owner's own words, each with a receipt and Undo. Only in the owner's own reply.
+            cards = []
             try:
-                receipts += _note_receipts_for_turn(getattr(sess, "session_id", None), ws, room, bot_id,
-                                                    allowed=not job and not shared and not person and not wf_ctx,
-                                                    notice=lambda t: _quiet(notice, t), user_msg=user_msg,
-                                                    outside=bool(turn.outside))
+                noted, held_notes = _note_receipts_for_turn(
+                    getattr(sess, "session_id", None), ws, room, bot_id,
+                    allowed=not job and not shared and not person and not wf_ctx,
+                    notice=lambda t: _quiet(notice, t), user_msg=None if canned else user_msg,
+                    outside=bool(turn.outside), since=turn_started)
+                receipts += noted
+                cards += held_notes
             except Exception:  # noqa: BLE001 - the turn is still saved
                 traceback.print_exc()
             if receipts:
                 _quiet(emit, {"job_receipts": receipts, "msg": len(msgs) - 1})
-            cards = []
             try:
                 cards += _contradiction_cards_for_turn(
                     getattr(sess, "session_id", None), ws, room, bot_id,
@@ -6280,7 +6353,8 @@ class Handler(BaseHTTPRequestHandler):
                         shared=shared, reactions=reacts, ws=ws,
                         job=job["id"] if job else None,
                         title=f"Job: {job['name']}" if job else None,
-                        auto=bool(job or wf_ctx),  # the server wrote this message: never the owner's words
+                        # The server or the client wrote this message: never the owner's words.
+                        auto=bool(job or wf_ctx or canned),
                         # Saved replies after each engine's last run: its next recap carries them.
                         engines_seen=chain.missed(thread_runs, [bool(m.get("content") or chat_store.kept(m))
                                                                 for m in msgs]))
@@ -7208,6 +7282,8 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(200, _approve_verdict_card(aid))
                         if held.get("kind") == approvals.CONTRA:
                             return self._send(200, _approve_contradiction_card(aid))
+                        if held.get("kind") == approvals.LESSON:
+                            return self._send(200, _approve_lesson_card(aid))
                         if held.get("kind") == approvals.JOB:
                             fields = body.get("fields")
                             return self._send(200, _approve_job_card(aid, fields if isinstance(fields, dict) else None))

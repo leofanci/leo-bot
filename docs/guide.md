@@ -162,11 +162,12 @@ When a workflow step needs a fact only you can give, the run pauses and shows th
 When you correct how a bot works, or state a lasting preference or decision, the bot notes it once, in your own words. Nothing is noted for a one-off request ("for this one only"), and a bot adds no reasons or wider rules you did not give.
 
 - **Where it lands.** A lesson about how you want every bot here to work goes on the list every bot in that workspace reads. A lesson about one bot's own work goes in that bot's memory for the workspace. HQ has its own list.
-- **In your words.** Each note quotes what you said. Leo Bot checks the quote against the messages you typed in that thread. A quote from a bot's reply, an invited person or a message Leo Bot wrote is refused with "Not noted: those words are not in your messages."
+- **In your words.** Each note quotes what you said: at least 10 characters of it, or your whole message (a plain "yes" counts). Leo Bot checks the quote against the messages you typed in that thread. A quote from a bot's reply, an invited person or a message Leo Bot wrote is refused with "Not noted: those words are not in your messages." So is the text of the Approve and Skip buttons, and a bot's handoff you send on with *Ask @teammate*.
 - **You see it.** The reply ends with a Noted card: the lesson, what you said, and the older line it replaces, if any. Undo takes it out (and puts a replaced line back) for 7 days.
+- **After outside content, you approve first.** When the reply read a page, a mail or app data, the lesson comes as a "Note for ...?" card instead, and nothing is saved until you approve it. The same goes for a lesson left by a reply that did not finish.
 - **Replaced, not deleted.** When a new lesson changes an older one, the older line stays in the file marked replaced. Bots no longer read it. Settings, a bot, Memory shows it struck through, with Forget.
 - **Settings.** Each bot's Memory starts with "Every bot here": that list, where you can add or forget a rule yourself. It takes preferences and decisions.
-- **Never noted from** shared threads, invited people's messages, scheduled jobs or workflow steps. A bot notes at most 3 lessons per reply. A teammate asked for advice reads the list but notes nothing.
+- **Never noted from** shared threads, invited people's messages, scheduled jobs or workflow steps (a workflow step that tries says "Not noted" on the reply). A bot notes at most 3 lessons per reply. A teammate asked for advice reads the list but notes nothing.
 
 ## Bots passing work on
 

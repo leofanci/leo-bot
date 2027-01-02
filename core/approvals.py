@@ -55,9 +55,10 @@ RECEIPT_TTL = 7 * 86400  # a job or note receipt offers Undo this long
 APP = "app_action"
 JOB = "job"
 NOTE = "note"  # a lesson a bot noted from the owner's words: a receipt only, never a card
+LESSON = "lesson"  # the same lesson from a reply that read outside content: saved only on Approve
 CONTRA = "contradiction"
 VERDICT = "verdict"
-HELD = (APP, JOB, CONTRA, VERDICT)  # answered only through their own card
+HELD = (APP, JOB, CONTRA, VERDICT, LESSON)  # answered only through their own card
 APP_TTL = 7 * 86400
 PLAN_TTL = 7 * 86400  # an approved browser send can be used this long after its approval
 BROWSER = "browser"
@@ -67,6 +68,7 @@ DAY = 86400
 RUNNING_STALE = 600
 STALE_NOTE = "May or may not have gone out. Check the app."
 JOB_STALE_NOTE = "May or may not be saved. Check Team, Scheduled jobs."
+LESSON_STALE_NOTE = "May or may not be saved. Check the bot's Memory in Settings."
 # Every read-modify-write holds this: the relay thread writes here too.
 LOCK = threading.RLock()
 _LIVE = {}  # (store path, approval id) -> executions; guarded by LOCK
@@ -282,8 +284,8 @@ def _housekeep(rows, root):
             r["status"], r["resolved"], changed = "expired", now, True
         elif (r.get("status") == "running" and now - (r.get("started") or 0) > RUNNING_STALE
               and (path, r.get("id")) not in _LIVE):
-            r.update(status="failed", result=JOB_STALE_NOTE if r.get("kind") in (JOB, CONTRA, VERDICT) else STALE_NOTE,
-                     resolved=now)
+            r.update(status="failed", result=LESSON_STALE_NOTE if r.get("kind") == LESSON else
+                     JOB_STALE_NOTE if r.get("kind") in (JOB, CONTRA, VERDICT) else STALE_NOTE, resolved=now)
             changed = True
     return changed
 
@@ -569,6 +571,26 @@ def add_note_receipt(root=bots.ROOT, *, ws, room, chat, bot, summary, result, un
            "preview": preview, "note": note}
     with LOCK:
         rows = load(root)
+        rows.append(rec)
+        _save(root, rows)
+    return rec
+
+
+def add_lesson_card(root=bots.ROOT, *, ws, room, chat, bot, lesson, summary, preview):
+    """Hold one lesson a bot noted in a reply that read outside content (`lesson`: the queued
+    row, see osctl remember) for an Approve click: nothing is saved before it. The same lesson
+    pending in the thread is not repeated."""
+    key = (lesson.get("target"), lesson.get("project"), " ".join(str(lesson.get("text") or "").split()).casefold())
+    with LOCK:
+        rows = load(root)
+        for r in rows:
+            held = r.get("lesson") or {}
+            if r.get("kind") == LESSON and r.get("status") == "pending" and r.get("chat") == chat and key == (
+                    held.get("target"), held.get("project"), " ".join(str(held.get("text") or "").split()).casefold()):
+                return r
+        rec = {"id": uuid.uuid4().hex[:12], "kind": LESSON, "ws": ws, "room": room, "chat": chat,
+               "bot": bot, "status": "pending", "created": time.time(), "lesson": lesson,
+               "summary": str(summary)[:SUMMARY_MAX], "preview": preview}
         rows.append(rec)
         _save(root, rows)
     return rec

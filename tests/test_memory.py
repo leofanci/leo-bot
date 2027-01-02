@@ -425,7 +425,8 @@ class OsctlNotes(TempRoot):
         self.as_bot()
         r = run_osctl(*self.NOTE)
         self.assertTrue(r["ok"], r)
-        self.assertEqual(r["note"], "Noted when your reply ends; the owner sees it with Undo.")
+        self.assertEqual(r["note"], "Noted when your reply ends, if those are the owner's own words: they see it "
+                                    "with Undo, or approve it first when this reply read outside content.")
         self.assertFalse(memory.memory_path("cmo", "acme", self.root).exists())
         [rec] = self.jobs.take_lessons(self.root, "c-1")
         self.assertEqual((rec["target"], rec["bot"], rec["project"], rec["type"], rec["quote"], rec["ws"]),
@@ -666,6 +667,32 @@ class ReplacedLines(TempRoot):
         self.assertIn(old[-1], lines)
         self.assertEqual(lines[-1], "- 2027-01-02 [fact] a new fact")
 
+    def test_undated_line_reads_the_marker(self):
+        e = memory.parse("- Use formal tone · replaced 2027-01-02")
+        self.assertEqual((e.date, e.type, e.text, e.replaced), ("", "fact", "Use formal tone", "2027-01-02"))
+        self.assertEqual(memory.parse("- Use formal tone").replaced, "")
+
+    def test_note_replaces_an_undated_line_and_undo_restores_it(self):
+        self.write("- Use formal tone")
+        got = memory.note("cmo", "use a casual tone", "acme", self.root, type="preference",
+                          quote="be casual with them", replaces="formal tone", today=date(2027, 1, 2))
+        self.assertEqual(got["replaced"], "- Use formal tone")
+        self.assertEqual([e.text for e in memory.entries("cmo", "acme", self.root)],
+                         [memory.parse(got["line"]).text])
+        self.assertNotIn("formal tone", memory.whole_block("cmo", "acme", self.root))
+        memory.undo_note("cmo", got["line"], "acme", self.root, restore=got["replaced"])
+        self.assertEqual(memory.read_memory("cmo", "acme", self.root, tail=0, replaced=True), "- Use formal tone")
+
+    def test_replaced_lines_leave_room_under_the_cap(self):
+        live = [f"- 2026-11-01 [decision] rule {i}" for i in range(memory.MAX_ENTRIES - 2)]
+        gone = [f"- 2026-10-01 [decision] old {i} · replaced 2026-11-01" for i in range(15)]
+        self.write("- 2026-10-01 [fact] acme has 3 clinics", *gone, *live)
+        memory.remember("cmo", "one more rule", "acme", self.root, type="decision")
+        texts = [e.text for e in memory.entries("cmo", "acme", self.root)]
+        self.assertEqual(len(texts), memory.MAX_ENTRIES)
+        self.assertIn("acme has 3 clinics", texts)  # no live fact dropped while lines were free
+        self.assertEqual(len(memory.all_entries("cmo", "acme", self.root)), memory.MAX_ENTRIES + 15)
+
 
 class EveryBotList(TempRoot):
     """One list per workspace that every bot there reads: never a bot's file, never indexed."""
@@ -789,11 +816,19 @@ class NotedLessons(TempRoot):
 
     def test_said_in_normalizes(self):
         self.assertTrue(memory.said_in("I decide what goes out", ["ok.  i decide WHAT goes out, thanks"]))
-        self.assertTrue(memory.said_in("“stop it”", ["please stop it now"]))
+        self.assertTrue(memory.said_in("“please stop it”", ["ok, please stop it now"]))
         self.assertTrue(memory.said_in("don’t push.", ["ok, don't push the schedule"]))
         self.assertFalse(memory.said_in("ok", ["ok"]))
         self.assertFalse(memory.said_in("send everything", ["stop it"]))
         self.assertFalse(memory.said_in("stop it", []))
+
+    def test_said_in_needs_a_few_words_or_the_whole_message(self):
+        self.assertFalse(memory.said_in("the", ["fix the title please"]))
+        self.assertFalse(memory.said_in("no emoji", ["ok, and no emoji in the posts"]))
+        self.assertTrue(memory.said_in("no emoji in the posts", ["ok, and no emoji in the posts"]))
+        self.assertTrue(memory.said_in("no emoji", ["No emoji."]))  # their whole message
+        self.assertTrue(memory.said_in("yes", ["yes"]))
+        self.assertTrue(memory.said_in("“stop it”", ["stop it!"]))
 
 
 if __name__ == "__main__":

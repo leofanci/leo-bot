@@ -112,11 +112,15 @@ an invited person's thread cannot write the owner's private memory at all.
 A preference or decision a bot notes in its own turn is never written by the bot. osctl queues it,
 and the server saves it only when the reply ends, only in the owner's own private reply (never a
 shared thread, an invited person's turn, a scheduled job or a workflow step), and only when its
-quote is in a message the owner typed in that thread. Text from a page, a mail, a bot's reply or a
-message Leo Bot wrote never counts as the owner's words. Each save shows a receipt with Undo, and
-the card says when the turn read outside content. A new lesson marks the line it changes as
-replaced instead of deleting it. The list every bot in a workspace reads is private like the
-bot's own memory: it is left off cards in shared threads, and a shared thread cannot read it.
+quote is in a message the owner typed in that thread: 10 characters or more of it, or the whole
+message. Text from a page, a mail, a bot's reply or a message Leo Bot wrote never counts as the
+owner's words, and neither does the text the dashboard sends for a click (Approve, Skip, a bot's
+handoff sent on with *Ask @teammate*, a login done). Each save shows a receipt with Undo. After
+outside content, or from a turn that did not finish, nothing is saved: the lesson waits as a card
+until the owner approves it, so a page cannot plant a rule every bot follows. A new lesson marks
+the line it changes as replaced instead of deleting it. The list every bot in a workspace reads
+is private like the bot's own memory: it is left off cards in shared threads, and a shared
+thread cannot read it.
 
 ### 6. Runaway cost
 
