@@ -23,6 +23,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -2536,6 +2537,9 @@ def research_signal(query, max_clusters=5):
 SOCIAL_ROUTER_ENV = "SOCIAL_ROUTER"
 SOCIAL_PLATFORMS = ("reddit", "youtube", "tiktok", "instagram", "x", "web")
 SOCIAL_TIMEOUT_SECONDS = 120
+# The router starts no new source after this and caps every wait to it, so it answers (with what
+# it tried) before the timeout above.
+SOCIAL_DEADLINE_SECONDS = 90
 _SOCIAL_ACTION = re.compile(r"^[a-z][a-z-]{0,30}$")
 
 
@@ -2543,6 +2547,20 @@ def social_router():
     env = (os.environ.get(SOCIAL_ROUTER_ENV) or "").strip()
     p = Path(env) if env else Path.home() / ".agents" / "bin" / "social"
     return p if p.is_file() else None
+
+
+def _kill_group(proc):
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # Windows: no process groups here
+            proc.kill()
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        pass
 
 
 def social_read(platform, action, q=None, url=None, id=None, user=None, limit=25):
@@ -2555,23 +2573,40 @@ def social_read(platform, action, q=None, url=None, id=None, user=None, limit=25
     targets = {"q": q, "url": url, "id": id, "user": user}
     if not any((v or "").strip() for v in targets.values()):
         raise ActionError("give one of --q, --url, --id, --user")
+    u = (url or "").strip()
+    if u and not re.match(r"^https?://[^\s/]", u, re.I):
+        raise ActionError("--url must be a public http:// or https:// address")
+    for k in ("id", "user"):
+        if (targets[k] or "").strip().startswith("-"):
+            raise ActionError(f"--{k} may not start with '-'")
     router = social_router()
     if router is None:
         raise ActionError("social router not installed")
     # Every value rides inside its own "--flag=value": bot-written text can never become a flag.
     cmd = [str(router), "read", platform, action]
     cmd += [f"--{k}={v.strip()}" for k, v in targets.items() if (v or "").strip()]
-    cmd += [f"--limit={max(1, min(int(limit), 100))}", "--caller", "bot"]
+    cmd += [f"--limit={max(1, min(int(limit), 100))}", "--caller", "bot",
+            f"--deadline={min(SOCIAL_DEADLINE_SECONDS, max(1, SOCIAL_TIMEOUT_SECONDS - 30))}"]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=SOCIAL_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        raise ActionError(f"social read timed out after {SOCIAL_TIMEOUT_SECONDS}s") from exc
+        # Its own process group: on timeout every helper it started (a headless browser too) goes with it.
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                text=True, start_new_session=True)
     except OSError as exc:
         raise ActionError(f"social router failed to start: {exc}") from exc
     try:
-        data = json.loads(res.stdout)
+        stdout, stderr = proc.communicate(timeout=SOCIAL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        _kill_group(proc)
+        try:  # the router's own browser session lives outside the group: ask it to close
+            subprocess.run([str(router), "cleanup"], capture_output=True, text=True, timeout=20,
+                           stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        raise ActionError(f"social read timed out after {SOCIAL_TIMEOUT_SECONDS}s") from exc
+    try:
+        data = json.loads(stdout)
     except json.JSONDecodeError as exc:
-        raise ActionError(f"social router returned non-JSON output: {(res.stdout or res.stderr).strip()[:400]}") from exc
+        raise ActionError(f"social router returned non-JSON output: {(stdout or stderr).strip()[:400]}") from exc
     if not isinstance(data, dict):
         raise ActionError("social router returned an unexpected reply")
     return data
