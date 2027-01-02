@@ -248,7 +248,7 @@ class Card(TempRoot):
         self.assertNotIn("weekly note 49", text)
         self.assertIn("recall --bot cmo", text)
         self.assertIn("recall first, then ask only if nothing matches", text)
-        self.assertIn("--type decision|preference|fact", text)
+        self.assertIn("--type preference|decision --quote", text)
 
     def test_bot_block_names_the_workspace_by_its_display_name(self):
         team = bots.team(self.root, "acme", {"slug": "acme"})
@@ -561,6 +561,60 @@ class OsctlRecall(TempRoot):
         r = self.run_recall({"LEOBOT_WORKSPACE": "acme", "LEOBOT_READONLY": "1"}, "--query", "pricing")
         self.assertTrue(r["ok"], r)
         self.assertEqual(self.texts(r), ["PRIVATE pricing"])
+
+
+class EveryBotCard(TempRoot):
+    """Every bot's card in a private turn carries the workspace's every-bot list."""
+    LINE = "Every bot here follows these (the owner's words, noted by a teammate or the owner):"
+
+    def card(self, bot="cmo", ws="acme", **kw):
+        team = bots.team(self.root, ws, {"slug": ws} if ws != bots.HQ else None)
+        with mock.patch.object(server, "ROOT", self.root):
+            return server._bot_block(team, bot, None, None if ws == bots.HQ else ws, fresh=True, **kw)
+
+    def setUp(self):
+        super().setUp()
+        memory.remember(memory.EVERYONE, 'no calendar proposals · said: "I decide"', "acme", self.root,
+                        type="preference")
+
+    def test_card_carries_every_bot_list(self):
+        text = self.card()
+        self.assertIn(self.LINE + "\n- ", text)
+        self.assertIn("no calendar proposals", text)
+        self.assertLess(text.index("no calendar proposals"), text.index("Your memory (acme)"))
+        self.assertNotIn("no calendar proposals", self.card(ws="demo"))
+
+    def test_shared_card_lacks_every_bot_list(self):
+        text = self.card(shared=True)
+        self.assertNotIn("no calendar proposals", text)
+        self.assertNotIn(self.LINE, text)
+
+    def test_teammate_card_reads_the_list(self):
+        team = bots.team(self.root, "acme", {"slug": "acme"})
+        with mock.patch.object(server, "ROOT", self.root):
+            text = server._teammate_prompt(team, "research", "cmo", "what do rivals charge?", "", [], "acme")
+        self.assertIn("no calendar proposals", text)
+        self.assertNotIn("--quote", text)  # read-only: it reads the list, it notes nothing
+
+    def test_hq_card_carries_hq_list(self):
+        memory.remember(memory.EVERYONE, "weekly digest on fridays", None, self.root, type="decision")
+        text = self.card(bot="cos", ws=bots.HQ)
+        self.assertIn("weekly digest on fridays", text)
+        self.assertNotIn("no calendar proposals", text)
+
+    def test_card_rule_asks_for_the_owners_words(self):
+        text = self.card()
+        self.assertIn("When the owner corrects how you work", text)
+        self.assertIn('remember --bot cmo --project acme --type preference|decision --quote', text)
+        self.assertIn("--for everyone", text)
+        self.assertIn("--replaces", text)
+        self.assertIn("nothing for a one-off request", text)
+        self.assertNotIn("lasting decision or preference, save one line", text)
+
+    def test_job_card_has_no_note_rule(self):
+        text = self.card(notes=False)
+        self.assertNotIn("--quote", text)
+        self.assertIn("no calendar proposals", text)  # a job still follows the list
 
 
 class ReplacedLines(TempRoot):

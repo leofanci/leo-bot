@@ -131,8 +131,9 @@ def _data_root(tmp, ext, case):
         for bot in case["active"]:
             bots.set_active(bot, True, root, WS, {"slug": WS, "kind": "venture"})
     for key, lines in (case.get("memory") or {}).items():
-        scope, _, bot = key.rpartition(":")  # "cmo" or "shared:cmo"
-        path = proj / "team" / ("shared" if scope else "") / f"{bot}.md"
+        scope, _, bot = key.rpartition(":")  # "cmo", "shared:cmo" or "all" (the list every bot reads)
+        path = (proj / "team" / "all" / "notes.md" if key == "all" else
+                proj / "team" / ("shared" if scope else "") / f"{bot}.md")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(f"{ln}\n" for ln in lines), encoding="utf-8")
     return root

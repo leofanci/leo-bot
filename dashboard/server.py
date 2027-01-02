@@ -1097,9 +1097,11 @@ def _skill_menu(team, bot_id):
 
 def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fresh=False,
                members=None, readonly=False, shared=False, query="", code_index=False, apps_on=False,
-               handed_by_bot=False, dm=False):
+               handed_by_bot=False, dm=False, notes=True):
     """Persona for the speaking bot. Full card (job, team, memory) when the
     session is fresh or the speaker changed; a one-line marker otherwise.
+    `notes`: this turn answers the owner's own message, so the card asks the bot to note the
+    owner's corrections (never a job run, a workflow step or an invited person's turn).
     `query`: the message that opened the card, to pick the memory it carries. `code_index`:
     this turn has an indexed linked folder (the card names `code-context`). `apps_on`: this run
     has the connected apps mounted (only then the card says "Your apps"). `handed_by_bot`: a
@@ -1168,6 +1170,11 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
         # Like a DM: what the owner tells a bot privately never reaches a thread people can see.
         # HQ has no team memory (nobody joins HQ), so a shared thread there carries none.
         no_mem = shared and not project_slug
+        # What the owner asked every bot here, in their own words: private like "About the owner".
+        every = "" if shared else memory.everyone_block(project_slug or None, ROOT)
+        if every:
+            lines.append("Every bot here follows these (the owner's words, noted by a teammate or the owner):\n"
+                         + every)
         scope_ = (bot_id, project_slug or None, ROOT)
         whole = "" if no_mem else memory.whole_block(*scope_, shared=shared)
         mem = "" if no_mem or whole else memory.card_block(*scope_, shared=shared, query=query)
@@ -1182,10 +1189,14 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
             lines.append(f"Older entries: `recall --bot {b.id} --query \"...\"`. A question about the past "
                          "(what happened, why, what we decided): recall first, then ask only if nothing matches.")
         scope = f" --project {project_slug}" if project_slug else ""
-        if not readonly and not shared:
-            lines.append("When the user states a lasting decision or preference, save one line: "
-                         f"`remember --bot {b.id}{scope} --type decision|preference|fact "
-                         "--text \"...\"`. Never secrets.")
+        if notes and not readonly and not shared:
+            lines.append("When the owner corrects how you work, or states a lasting decision or preference, note "
+                         f"it once: `remember --bot {b.id}{scope} --type preference|decision --quote \"<their exact "
+                         "words>\" --text \"<one line>\"`, adding `--for everyone` when it is about how they want "
+                         "every bot here to work. Note only what they said, for where they said it: no reasons "
+                         "they did not give, no wider rule, nothing for a one-off request. If it changes an older "
+                         "line, add `--replaces \"<part of that line>\"`. It saves when your reply ends and the "
+                         "owner sees it with Undo. Facts: `--type fact`, no quote. Never secrets.")
     else:
         lines.append(f"(speaking as @{b.handle})")
         # The card opened on an earlier message; this one still gets the entries it matches,
@@ -5382,7 +5393,7 @@ class Handler(BaseHTTPRequestHandler):
                            handoff_from, fresh=sess.is_fresh(), shared=shared, query=user_msg, readonly=wf_advice,
                            code_index=bool(graph_folder), apps_on=bool(mount),
                            members=(room["members"] if room and room["kind"] == "topic" else None),
-                           dm=dm_room),
+                           dm=dm_room, notes=not job and not wf_ctx and not person),
             only_project=(project_slug or None),
         )
         if held_ran:  # the owner's Approve already ran them: the bot must not ask or do them again
@@ -5878,7 +5889,7 @@ class Handler(BaseHTTPRequestHandler):
                     bot=_bot_block(team, target, sess, project_slug if project_record else None, from_bot,
                                    fresh=True, shared=shared, query=task, code_index=bool(hst.graph_folder),
                                    apps_on=bool(hst.mount), handed_by_bot=True,
-                                   members=members),
+                                   members=members, notes=not job and not wf_ctx and not person),
                     only_project=(project_slug or None))
                 # Another engine, or one that missed part of this message: what it did not see.
                 h_text = "\n\n".join([*said_since(hst.engine.id), h_text])
