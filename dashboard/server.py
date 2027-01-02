@@ -6615,8 +6615,10 @@ class Handler(BaseHTTPRequestHandler):
                 bot_id = (qs.get("bot") or [""])[0]
                 if bot_id not in bots.load_defs():
                     return self._send(400, {"error": f"unknown bot: {bot_id}"})
-                team_scope = bool(record) and (qs.get("scope") or [""])[0] == "team"
-                text = bots.read_memory(bot_id, record and ws, ROOT, tail=0, shared=team_scope)
+                scope = (qs.get("scope") or [""])[0]  # "all": the list every bot in the workspace reads
+                team_scope = bool(record) and scope == "team"
+                text = bots.read_memory(memory.EVERYONE if scope == "all" else bot_id, record and ws, ROOT, tail=0,
+                                        shared=team_scope, replaced=True)
                 return self._send(200, {"ws": ws, "bot": bot_id, "lines": text.splitlines() if text else []})
             if path == "/api/bots/history":
                 if not self._authorized():
@@ -7066,15 +7068,20 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/memory", "/api/memory/delete"):
                 ws, record = _resolve_workspace(body.get("ws"), db.tree())
                 bot_id, project = str(body.get("bot") or ""), (ws if record else None)
+                everyone = body.get("scope") == "all"  # the list every bot in the workspace reads
                 team_scope = bool(record) and body.get("scope") == "team"
+                who = memory.EVERYONE if everyone else bot_id
                 if path == "/api/memory":
-                    bots.remember(bot_id, body.get("text"), project, ROOT, shared=team_scope,
-                                  type=str(body.get("type") or "fact"))
-                    memory_consolidate.maybe_start(ROOT, project or bots.HQ, bot_id, shared=team_scope,
-                                                   records=_spend_records)
-                elif not bots.forget(bot_id, body.get("line"), project, ROOT, shared=team_scope):
+                    kind = str(body.get("type") or "fact")
+                    if everyone and kind not in memory.PINNED:
+                        raise ValueError("the list every bot reads takes a preference or decision")
+                    bots.remember(who, body.get("text"), project, ROOT, shared=team_scope, type=kind)
+                    if not everyone:  # the list is short and the owner's own: never merged by a model
+                        memory_consolidate.maybe_start(ROOT, project or bots.HQ, bot_id, shared=team_scope,
+                                                       records=_spend_records)
+                elif not bots.forget(who, body.get("line"), project, ROOT, shared=team_scope):
                     raise ValueError("memory line not found")
-                text = bots.read_memory(bot_id, project, ROOT, tail=0, shared=team_scope)
+                text = bots.read_memory(who, project, ROOT, tail=0, shared=team_scope, replaced=True)
                 return self._send(200, {"lines": text.splitlines() if text else []})
             if path.startswith("/api/engines/"):
                 if not self._authorized(require_origin=True):

@@ -8,6 +8,7 @@ from unittest import mock
 from core import approvals, bots, jobs, memory
 import dashboard.server as server
 from tests import test_jobs_server as job_tests
+from tests import test_server_people as http
 
 WS = job_tests.WS
 
@@ -149,6 +150,53 @@ class NoteTurn(unittest.TestCase):
         server.chat_store._record_turn(sess, (WS,), "thanks", "ok", bot="cmo")
         asked = [m for m in server.chat_store.load(sess.session_id)["messages"] if m["role"] == "user"]
         self.assertEqual([m.get("auto") for m in asked], [True, None])
+
+
+
+class EveryBotListApi(http.Base):
+    """Settings reads and edits the list every bot in a workspace reads (scope=all)."""
+
+    def call(self, method, path, body=None):
+        with mock.patch.object(server.memory_consolidate, "maybe_start") as start:
+            code, got, _ = http.request(method, path, body, owner=True)
+        self.assertFalse(start.called)  # the list is never consolidated
+        return code, got
+
+    def test_memory_api_reads_and_writes_the_list(self):
+        code, got = self.call("POST", "/api/memory", {"ws": "acme", "bot": "cmo", "scope": "all",
+                                                      "text": "weekly review on mondays", "type": "decision"})
+        self.assertEqual(code, 200, got)
+        [line] = got["lines"]
+        self.assertTrue(line.endswith("[decision] weekly review on mondays"))
+        self.assertIn("weekly review on mondays", memory.everyone_block("acme", self.root))
+        self.assertEqual(memory.read_memory("cmo", "acme", self.root, tail=0), "")
+        code, got = self.call("GET", "/api/memory?ws=acme&bot=cmo&scope=all")
+        self.assertEqual((code, got["lines"]), (200, [line]))
+        code, got = self.call("POST", "/api/memory/delete", {"ws": "acme", "bot": "cmo", "scope": "all", "line": line})
+        self.assertEqual((code, got["lines"]), (200, []))
+
+    def test_memory_api_list_takes_a_preference_or_decision(self):
+        code, got = self.call("POST", "/api/memory", {"ws": "acme", "bot": "cmo", "scope": "all",
+                                                      "text": "acme has 3 clinics", "type": "fact"})
+        self.assertEqual(code, 400, got)
+        self.assertEqual(memory.everyone_block("acme", self.root), "")
+
+    def test_memory_api_hq_list(self):
+        code, got = self.call("POST", "/api/memory", {"ws": "hq", "bot": "cos", "scope": "all",
+                                                      "text": "weekly digest on fridays", "type": "decision"})
+        self.assertEqual(code, 200, got)
+        self.assertIn("weekly digest on fridays", memory.everyone_block(None, self.root))
+
+    def test_memory_api_shows_replaced_lines(self):
+        memory.remember("cmo", "post every day", "acme", self.root, type="decision")
+        memory.note("cmo", "post twice a week", "acme", self.root, type="decision", quote="twice a week",
+                    replaces="every day")
+        code, got = self.call("GET", "/api/memory?ws=acme&bot=cmo")
+        self.assertEqual(code, 200, got)
+        self.assertEqual(len(got["lines"]), 2)
+        self.assertRegex(got["lines"][0], r"post every day · replaced \d{4}-\d{2}-\d{2}$")
+        code, got = self.call("POST", "/api/memory/delete", {"ws": "acme", "bot": "cmo", "line": got["lines"][0]})
+        self.assertEqual((code, len(got["lines"])), (200, 1))
 
 
 if __name__ == "__main__":
