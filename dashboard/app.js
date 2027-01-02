@@ -3235,7 +3235,7 @@ async function renderApprovals(){
   try { outside = (await api(`/api/outside-content?ws=${encodeURIComponent(_WS || "hq")}`)).items || []; } catch {}
   $("#main").innerHTML = `
     <div class="topbar"><div><div class="crumbs">${esc(_WS === "hq" ? "Every workspace" : wsById(_WS)?.name || "")}</div><h1 class="title">Approvals</h1></div></div>
-    <div class="scroll"><div class="help">Saves your bots proposed and are waiting on. Approve sends "yes" in that thread; the bot then writes it. App actions (an email, a post, an event) and scheduled jobs run only when you approve them here or in the thread.</div><div class="rowc">${rows}</div>
+    <div class="scroll"><div class="help">Saves your bots proposed and are waiting on. Approve sends "yes" in that thread; the bot then writes it. App actions (an email, a post, an event) and scheduled jobs run only when you approve them here or in the thread. So does a lesson a bot noted after reading outside content.</div><div class="rowc">${rows}</div>
     ${outside.length ? `<h4 class="sec-h">Saved from outside content</h4>
     <div class="help">A bot saved these after reading mail, pages or app data, so they may carry someone else's words. Until you read and trust each one, bots in that workspace do not act on their own: their actions wait for one Approve all. Delete a file where it lives if you do not want it.</div>
     <div class="rowc">${outside.map(o => `<div class="post approval-row outside-row" data-out="${esc(o.path)}">
