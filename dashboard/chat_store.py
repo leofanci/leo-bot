@@ -290,7 +290,7 @@ def _paths(value):
 
 def _record_turn(sess, scope, user_msg, reply, bot=None, room=None, meta=None, extra=None,
                 by=None, by_name=None, shared=False, reactions=None, asked_at=None, ws=None,
-                job=None, title=None, engines_seen=None):
+                job=None, title=None, engines_seen=None, auto=False):
     """Append one exchange to the chat backing `sess` and snapshot its resume state.
     `bot` = id of the teammate that answered (shown on the reply when reopened);
     `room` = channel/DM the thread started in (core.rooms; kept once set);
@@ -306,7 +306,8 @@ def _record_turn(sess, scope, user_msg, reply, bot=None, room=None, meta=None, e
     `asked_at` = when `user_msg` was sent (default: now);
     `ws` = the workspace the turn ran in, kept on its spend row for workspace caps;
     `job` = the scheduled job this turn ran for (on the thread and its spend row, for the
-    job's cap); `title` = a new thread's title (default: from `user_msg`).
+    job's cap); `title` = a new thread's title (default: from `user_msg`); `auto` = the server
+    wrote `user_msg` (a job's or a workflow step's message), so it never counts as the owner's words.
     A reply with no text (only an emoji, or only an approval) is still kept when it
     carries an approval, deliverables, spend or a cap notice: cost roll-ups read the messages."""
     rec = load(sess.session_id) or {
@@ -321,7 +322,7 @@ def _record_turn(sess, scope, user_msg, reply, bot=None, room=None, meta=None, e
     if "engines" not in rec:  # an older record's turns all ran on Claude Code
         rec["engines"] = {"claude-code": {"seen": len(rec["messages"])}} if rec.get("started") else {}
     asked = {"role": "user", "content": user_msg, "ts": asked_at or time.time(),
-             **({"by": by, "by_name": by_name} if by else {})}
+             **({"by": by, "by_name": by_name} if by else {}), **({"auto": True} if auto else {})}
     rec["messages"].append(asked)
     for bot_id, emoji in reactions or ():
         e = clean_emoji(emoji)

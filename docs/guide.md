@@ -157,6 +157,17 @@ A bot with no role text yet asks you a few questions, then proposes its own role
 
 When a workflow step needs a fact only you can give, the run pauses and shows the question on the run bar. Answer in the run's thread. Your next message there is the answer, whatever it says: it goes into the run's brief, and the step runs again with it. Continue resumes the run without an answer.
 
+### What bots note about you
+
+When you correct how a bot works, or state a lasting preference or decision, the bot notes it once, in your own words. Nothing is noted for a one-off request ("for this one only"), and a bot adds no reasons or wider rules you did not give.
+
+- **Where it lands.** A lesson about how you want every bot here to work goes on the list every bot in that workspace reads. A lesson about one bot's own work goes in that bot's memory for the workspace. HQ has its own list.
+- **In your words.** Each note quotes what you said. Leo Bot checks the quote against the messages you typed in that thread. A quote from a bot's reply, an invited person or a message Leo Bot wrote is refused with "Not noted: those words are not in your messages."
+- **You see it.** The reply ends with a Noted card: the lesson, what you said, and the older line it replaces, if any. Undo takes it out (and puts a replaced line back) for 7 days.
+- **Replaced, not deleted.** When a new lesson changes an older one, the older line stays in the file marked replaced. Bots no longer read it. Settings, a bot, Memory shows it struck through, with Forget.
+- **Settings.** Each bot's Memory starts with "Every bot here": that list, where you can add or forget a rule yourself. It takes preferences and decisions.
+- **Never noted from** shared threads, invited people's messages, scheduled jobs or workflow steps. A bot notes at most 3 lessons per reply. A teammate asked for advice reads the list but notes nothing.
+
 ## Bots passing work on
 
 In chat a bot can pass the work to a teammate with a `HANDOFF @handle: <task>` line. Bots do not call teammates in for advice: to hear several areas, tag them yourself in a `#` thread. The bot that answers first knows who else you tagged and keeps to its own area; each bot after it reads that reply and adds only what its own area brings. A bot can also send up to 3 read-only lookups in one message with `FIND /<skill>: <question>` lines, each answered by whoever holds that skill, and then answer you with what came back. The teammate that gets the work may pass it on again, so one message can travel along a chain of bots (for example research, then marketing, then social). Every link shows in the thread (`from @bot · hop 2`), and your next untagged message goes to the last bot.

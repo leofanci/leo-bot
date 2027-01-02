@@ -154,6 +154,18 @@ class LiveGrading(unittest.TestCase):
         self.assertEqual(live.grade(case, {"teammates": [], "handoff": "research"}), [])
         self.assertEqual(len(live.grade(case, {"teammates": ["cmo"], "handoff": None})), 1)
 
+    def test_noted_is_graded_as_a_set(self):
+        case = {"expect": {"noted": ["everyone"]}}
+        self.assertEqual(len(live.grade(case, {"noted": []})), 1)
+        self.assertEqual(live.grade(case, {"noted": ["everyone"]}), [])
+        self.assertEqual(live.grade(case, {"noted": ["everyone", "everyone"]}), [])
+        self.assertEqual(len(live.grade({"expect": {"noted": []}}, {"noted": ["cmo"]})), 1)
+        self.assertEqual(live.grade({"expect": {"noted": []}}, {"noted": []}), [])
+
+    def test_noted_is_a_turn_outcome(self):
+        from evals import turns
+        self.assertEqual(turns.run({"id": "x", "msg": "what is on today?"})["noted"], [])
+
     def test_loaded_is_a_turn_outcome(self):
         from evals import turns
         self.assertIn("loaded", turns._EQUAL)

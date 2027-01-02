@@ -109,6 +109,15 @@ from replacing the whole folder.
 Bot memory is a file like any other: a tainted request that writes to it labels it (see 1), and
 an invited person's thread cannot write the owner's private memory at all.
 
+A preference or decision a bot notes in its own turn is never written by the bot. osctl queues it,
+and the server saves it only when the reply ends, only in the owner's own private reply (never a
+shared thread, an invited person's turn, a scheduled job or a workflow step), and only when its
+quote is in a message the owner typed in that thread. Text from a page, a mail, a bot's reply or a
+message Leo Bot wrote never counts as the owner's words. Each save shows a receipt with Undo, and
+the card says when the turn read outside content. A new lesson marks the line it changes as
+replaced instead of deleting it. The list every bot in a workspace reads is private like the
+bot's own memory: it is left off cards in shared threads, and a shared thread cannot read it.
+
 ### 6. Runaway cost
 
 Daily caps per invited person (on by default), per workspace and for the owner's own turns, and

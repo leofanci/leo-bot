@@ -1097,9 +1097,11 @@ def _skill_menu(team, bot_id):
 
 def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fresh=False,
                members=None, readonly=False, shared=False, query="", code_index=False, apps_on=False,
-               handed_by_bot=False, dm=False):
+               handed_by_bot=False, dm=False, notes=True):
     """Persona for the speaking bot. Full card (job, team, memory) when the
     session is fresh or the speaker changed; a one-line marker otherwise.
+    `notes`: this turn answers the owner's own message, so the card asks the bot to note the
+    owner's corrections (never a job run, a workflow step or an invited person's turn).
     `query`: the message that opened the card, to pick the memory it carries. `code_index`:
     this turn has an indexed linked folder (the card names `code-context`). `apps_on`: this run
     has the connected apps mounted (only then the card says "Your apps"). `handed_by_bot`: a
@@ -1168,6 +1170,11 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
         # Like a DM: what the owner tells a bot privately never reaches a thread people can see.
         # HQ has no team memory (nobody joins HQ), so a shared thread there carries none.
         no_mem = shared and not project_slug
+        # What the owner asked every bot here, in their own words: private like "About the owner".
+        every = "" if shared else memory.everyone_block(project_slug or None, ROOT)
+        if every:
+            lines.append("Every bot here follows these (the owner's words, noted by a teammate or the owner):\n"
+                         + every)
         scope_ = (bot_id, project_slug or None, ROOT)
         whole = "" if no_mem else memory.whole_block(*scope_, shared=shared)
         mem = "" if no_mem or whole else memory.card_block(*scope_, shared=shared, query=query)
@@ -1182,10 +1189,14 @@ def _bot_block(team, bot_id, session, project_slug=None, handoff_from=None, fres
             lines.append(f"Older entries: `recall --bot {b.id} --query \"...\"`. A question about the past "
                          "(what happened, why, what we decided): recall first, then ask only if nothing matches.")
         scope = f" --project {project_slug}" if project_slug else ""
-        if not readonly and not shared:
-            lines.append("When the user states a lasting decision or preference, save one line: "
-                         f"`remember --bot {b.id}{scope} --type decision|preference|fact "
-                         "--text \"...\"`. Never secrets.")
+        if notes and not readonly and not shared:
+            lines.append("When the owner corrects how you work, or states a lasting decision or preference, note "
+                         f"it once: `remember --bot {b.id}{scope} --type preference|decision --quote \"<their exact "
+                         "words>\" --text \"<one line>\"`, adding `--for everyone` when it is about how they want "
+                         "every bot here to work. Note only what they said, for where they said it: no reasons "
+                         "they did not give, no wider rule, nothing for a one-off request. If it changes an older "
+                         "line, add `--replaces \"<part of that line>\"`. It saves when your reply ends and the "
+                         "owner sees it with Undo. Facts: `--type fact`, no quote. Never secrets.")
     else:
         lines.append(f"(speaking as @{b.handle})")
         # The card opened on an earlier message; this one still gets the entries it matches,
@@ -3365,6 +3376,78 @@ def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True, s
     return cards
 
 
+NOT_SAID = "Not noted: those words are not in your messages."
+
+
+def _note_sources(chat, user_msg):
+    """The owner's own words in this thread: this turn's message, then every earlier one they
+    typed. Never a bot's reply, an invited person's message or one the server wrote (`auto`)."""
+    rec = chat_store.load(chat) if isinstance(chat, str) and chat else None
+    said = [user_msg] if isinstance(user_msg, str) else []
+    for m in (rec or {}).get("messages") or []:
+        if m.get("role") == "user" and not m.get("by") and not m.get("auto") and isinstance(m.get("content"), str):
+            said.append(m["content"])
+    return said
+
+
+def _note_receipts_for_turn(chat, ws, room, bot_id, allowed, notice, user_msg, outside=False):
+    """Take this thread's queued lessons (osctl remember --quote); when `allowed`, save each whose
+    quote is in the owner's own words (memory.said_in) and return its receipt, with Undo. Else
+    drop them. `outside`: the turn read outside content, which the receipt says."""
+    if not isinstance(chat, str) or not chat:
+        return []
+    try:
+        queued = jobs.take_lessons(ROOT, chat)
+    except (OSError, ValueError):
+        traceback.print_exc()
+        return []
+    if not queued or not allowed:
+        return []
+    said, defs = _note_sources(chat, user_msg), bots.load_defs(data=ROOT)
+    place = next((p.get("name") for p in db.tree() if p.get("slug") == ws), None) or (
+        "HQ" if ws == bots.HQ else ws)
+    cards = []
+    for rec in queued:
+        target, project = rec.get("target"), rec.get("project") or None
+        everyone = target == memory.EVERYONE
+        if (project or bots.HQ) != ws or (not everyone and target not in defs):
+            continue  # never another workspace's memory: osctl fills --project with the thread's
+        if not memory.said_in(rec.get("quote"), said):
+            notice(NOT_SAID)
+            continue
+        try:
+            got = memory.note(target, rec.get("text"), project, ROOT, type=rec.get("type"), quote=rec.get("quote"),
+                              replaces=rec.get("replaces"),
+                              expected_instance=None if everyone else rec.get("instance"))
+        except ValueError as e:
+            notice(f"Not noted: {e}")
+            continue
+        if got.get("duplicate"):
+            continue
+        quote = " ".join(str(rec.get("quote")).split()).replace('"', "'")
+        who = "every bot here" if everyone else f"@{defs[target].handle}"
+        title = f"Noted for every bot in {place}" if everyone else f"Noted for {who}"
+        fields = [["Lesson", " ".join(str(rec.get("text")).split())], ["You said", f'"{quote}"']]
+        if got.get("replaced"):
+            fields.append(["Replaces", memory.parse(got["replaced"]).text])
+        if outside:
+            fields.append(["Read outside content", "yes"])
+        cards.append(approvals.add_note_receipt(
+            ROOT, ws=ws, room=(room or {}).get("id"), chat=chat, bot=rec.get("bot") or bot_id, summary=title,
+            result=f"{who[0].upper()}{who[1:]} reads this from now on.",
+            undo={"op": "note", "bot": target, "project": project, "line": got["line"], "restore": got.get("replaced")},
+            preview={"title": title, "fields": fields}, note={"for": "everyone" if everyone else target, "quote": quote}))
+    return cards
+
+
+def _undo_apply(undo):
+    """A receipt's Undo: a noted lesson comes out of memory; a job goes back as it was."""
+    if undo.get("op") == "note":
+        return memory.undo_note(undo.get("bot"), undo.get("line"), undo.get("project"), ROOT,
+                                restore=undo.get("restore"))
+    return job_cards.undo(ROOT, undo)
+
+
 def _contradiction_cards_for_turn(chat, ws, room, bot_id, allowed, notice, judge=None):
     """Take this thread's queued evidence checks; when `allowed`, judge each once (the entry's
     text quoted as data) and hold a card only for a contradiction. Else drop them."""
@@ -5310,7 +5393,7 @@ class Handler(BaseHTTPRequestHandler):
                            handoff_from, fresh=sess.is_fresh(), shared=shared, query=user_msg, readonly=wf_advice,
                            code_index=bool(graph_folder), apps_on=bool(mount),
                            members=(room["members"] if room and room["kind"] == "topic" else None),
-                           dm=dm_room),
+                           dm=dm_room, notes=not job and not wf_ctx and not person),
             only_project=(project_slug or None),
         )
         if held_ran:  # the owner's Approve already ran them: the bot must not ask or do them again
@@ -5806,7 +5889,7 @@ class Handler(BaseHTTPRequestHandler):
                     bot=_bot_block(team, target, sess, project_slug if project_record else None, from_bot,
                                    fresh=True, shared=shared, query=task, code_index=bool(hst.graph_folder),
                                    apps_on=bool(hst.mount), handed_by_bot=True,
-                                   members=members),
+                                   members=members, notes=not job and not wf_ctx and not person),
                     only_project=(project_slug or None))
                 # Another engine, or one that missed part of this message: what it did not see.
                 h_text = "\n\n".join([*said_since(hst.engine.id), h_text])
@@ -6131,6 +6214,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001 - the turn is still saved
                 traceback.print_exc()
                 receipts = []
+            # Lessons this turn noted (osctl remember --quote): saved only when the quote is the
+            # owner's own words, each with a receipt and Undo. Only in the owner's own reply.
+            try:
+                receipts += _note_receipts_for_turn(getattr(sess, "session_id", None), ws, room, bot_id,
+                                                    allowed=not job and not shared and not person and not wf_ctx,
+                                                    notice=lambda t: _quiet(notice, t), user_msg=user_msg,
+                                                    outside=bool(turn.outside))
+            except Exception:  # noqa: BLE001 - the turn is still saved
+                traceback.print_exc()
             if receipts:
                 _quiet(emit, {"job_receipts": receipts, "msg": len(msgs) - 1})
             cards = []
@@ -6188,6 +6280,7 @@ class Handler(BaseHTTPRequestHandler):
                         shared=shared, reactions=reacts, ws=ws,
                         job=job["id"] if job else None,
                         title=f"Job: {job['name']}" if job else None,
+                        auto=bool(job or wf_ctx),  # the server wrote this message: never the owner's words
                         # Saved replies after each engine's last run: its next recap carries them.
                         engines_seen=chain.missed(thread_runs, [bool(m.get("content") or chat_store.kept(m))
                                                                 for m in msgs]))
@@ -6522,8 +6615,10 @@ class Handler(BaseHTTPRequestHandler):
                 bot_id = (qs.get("bot") or [""])[0]
                 if bot_id not in bots.load_defs():
                     return self._send(400, {"error": f"unknown bot: {bot_id}"})
-                team_scope = bool(record) and (qs.get("scope") or [""])[0] == "team"
-                text = bots.read_memory(bot_id, record and ws, ROOT, tail=0, shared=team_scope)
+                scope = (qs.get("scope") or [""])[0]  # "all": the list every bot in the workspace reads
+                team_scope = bool(record) and scope == "team"
+                text = bots.read_memory(memory.EVERYONE if scope == "all" else bot_id, record and ws, ROOT, tail=0,
+                                        shared=team_scope, replaced=True)
                 return self._send(200, {"ws": ws, "bot": bot_id, "lines": text.splitlines() if text else []})
             if path == "/api/bots/history":
                 if not self._authorized():
@@ -6973,15 +7068,20 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/memory", "/api/memory/delete"):
                 ws, record = _resolve_workspace(body.get("ws"), db.tree())
                 bot_id, project = str(body.get("bot") or ""), (ws if record else None)
+                everyone = body.get("scope") == "all"  # the list every bot in the workspace reads
                 team_scope = bool(record) and body.get("scope") == "team"
+                who = memory.EVERYONE if everyone else bot_id
                 if path == "/api/memory":
-                    bots.remember(bot_id, body.get("text"), project, ROOT, shared=team_scope,
-                                  type=str(body.get("type") or "fact"))
-                    memory_consolidate.maybe_start(ROOT, project or bots.HQ, bot_id, shared=team_scope,
-                                                   records=_spend_records)
-                elif not bots.forget(bot_id, body.get("line"), project, ROOT, shared=team_scope):
+                    kind = str(body.get("type") or "fact")
+                    if everyone and kind not in memory.PINNED:
+                        raise ValueError("the list every bot reads takes a preference or decision")
+                    bots.remember(who, body.get("text"), project, ROOT, shared=team_scope, type=kind)
+                    if not everyone:  # the list is short and the owner's own: never merged by a model
+                        memory_consolidate.maybe_start(ROOT, project or bots.HQ, bot_id, shared=team_scope,
+                                                       records=_spend_records)
+                elif not bots.forget(who, body.get("line"), project, ROOT, shared=team_scope):
                     raise ValueError("memory line not found")
-                text = bots.read_memory(bot_id, project, ROOT, tail=0, shared=team_scope)
+                text = bots.read_memory(who, project, ROOT, tail=0, shared=team_scope, replaced=True)
                 return self._send(200, {"lines": text.splitlines() if text else []})
             if path.startswith("/api/engines/"):
                 if not self._authorized(require_origin=True):
@@ -7092,8 +7192,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path.startswith("/api/approvals/"):
                     aid = path[len("/api/approvals/"):].rsplit("/", 1)[0]
                     try:
-                        if path.endswith("/undo"):  # a job a bot set up: put it back as it was
-                            out = approvals.undo_receipt(aid, lambda u: job_cards.undo(ROOT, u), ROOT)
+                        if path.endswith("/undo"):  # a job a bot set up, or a lesson it noted: take it back
+                            out = approvals.undo_receipt(aid, _undo_apply, ROOT)
                             if out.get("chat"):
                                 chat_store.append_note(out["chat"], out["bot"], out["result"])
                             return self._send(200, out)

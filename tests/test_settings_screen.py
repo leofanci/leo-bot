@@ -35,6 +35,14 @@ class BotPickerRoster(unittest.TestCase):
 
 
 class SettingsScreen(unittest.TestCase):
+    def test_memory_box_shows_the_list_every_bot_reads(self):
+        box = APP_JS.split("async function toggleMemory(", 1)[1].split("\nfunction latestMemo(", 1)[0]
+        self.assertIn('["all", "Every bot here reads these: your own rules and lessons bots noted from your words.", '
+                      '"Add a rule for every bot here…"]', box)
+        self.assertLess(box.index('["all"'), box.index('["team"'))
+        self.assertIn("mem-replaced", box)
+        self.assertIn(".mem-replaced", APP_CSS)
+
     def test_gear_lives_at_the_bottom_of_the_workspace_bar(self):
         bar = APP_JS.split("function renderWsBar(){", 1)[1].split("async function switchWorkspace", 1)[0]
         self.assertIn('id="ws-settings"', bar)

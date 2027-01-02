@@ -725,6 +725,7 @@ summary.pf-head::-webkit-details-marker{display:none}
 .mem-line{display:flex;align-items:flex-start;gap:var(--ui-space-2);padding:3px 0;font-size:var(--ui-type-label)}
 .mem-line span{flex:1}
 .mem-line .mem-type{flex:none;margin:0}
+.mem-replaced > span:not(.mem-type){text-decoration:line-through;color:var(--ui-color-text-muted)}
 .mem-line .cl-del{display:grid;place-items:center;border:0;background:none;color:var(--ui-color-text-muted)}
 .mem-empty{font-size:var(--ui-type-label);color:var(--ui-color-text-muted)}
 .mem-add{display:flex;gap:var(--ui-space-1-5);margin-top:var(--ui-space-1-5)}

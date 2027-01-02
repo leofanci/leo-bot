@@ -131,8 +131,9 @@ def _data_root(tmp, ext, case):
         for bot in case["active"]:
             bots.set_active(bot, True, root, WS, {"slug": WS, "kind": "venture"})
     for key, lines in (case.get("memory") or {}).items():
-        scope, _, bot = key.rpartition(":")  # "cmo" or "shared:cmo"
-        path = proj / "team" / ("shared" if scope else "") / f"{bot}.md"
+        scope, _, bot = key.rpartition(":")  # "cmo", "shared:cmo" or "all" (the list every bot reads)
+        path = (proj / "team" / "all" / "notes.md" if key == "all" else
+                proj / "team" / ("shared" if scope else "") / f"{bot}.md")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("".join(f"{ln}\n" for ln in lines), encoding="utf-8")
     return root
@@ -276,6 +277,10 @@ def run(case, live_root=None):
                     for e in events),
         # The lead proposed a team change: a card (a block that did not hold up shows a notice).
         "team_card": any(isinstance(e.get("team"), dict) for e in events),
+        # Lessons the turn noted (osctl remember --quote) and the server saved: whose memory, or
+        # "everyone" for the list every bot reads.
+        "noted": [r["note"]["for"] for e in events for r in e.get("job_receipts") or []
+                  if isinstance(r, dict) and isinstance(r.get("note"), dict)],
         "notice": "\n".join(str(e["notice"]) for e in events if e.get("notice")),
         "runs": len(runs),
         "reply": recorded.get("content", deltas) if runs else deltas,

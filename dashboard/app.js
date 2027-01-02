@@ -4606,24 +4606,29 @@ async function renderApps(){
 async function toggleMemory(row, botId, ws){
   const box = row.querySelector(".mem-box");
   if (!box.hidden) { box.hidden = true; return; }
-  // A project workspace has two: your DMs' private one, and what the team's threads can see.
-  const scopes = ws === "hq" ? [["", "", "Add a fact this bot should remember here…"]] : [
+  // First the list every bot here reads (private, like the bot's own); then a project workspace
+  // has two: your DMs' private one, and what the team's threads can see.
+  const every = ["all", "Every bot here reads these: your own rules and lessons bots noted from your words.", "Add a rule for every bot here…"];
+  const scopes = ws === "hq" ? [every, ["", "This bot's own memory.", "Add a fact this bot should remember here…"]] : [every,
     ["", "Private: your DMs and channels with no people. Nobody you invite sees this.", "Add a private fact…"],
     ["team", "Team: channels with people, and invited people's own DMs. Anyone there can get the bot to repeat this.", "Add a fact for the team…"],
   ];
   box.innerHTML = scopes.map((_, i) => `<div class="mem-scope" data-i="${i}"></div>`).join("");
-  // One entry per line: "- YYYY-MM-DD [type] text"; an untyped or odd line is a fact.
+  // One entry per line: "- YYYY-MM-DD [type] text"; an untyped or odd line is a fact. A line a
+  // newer lesson replaced ends " · replaced YYYY-MM-DD": kept for the record, never on a card.
   const entry = l => {
-    const m = l.match(/^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\] )?(.*)$/);
-    return m ? { date: m[1], type: m[2] || "fact", text: m[3] } : { date: "", type: "fact", text: l.replace(/^- /, "") };
+    const gone = (l.match(/ · replaced (\d{4}-\d{2}-\d{2})$/) || [])[1] || "";
+    const m = l.replace(/ · replaced \d{4}-\d{2}-\d{2}$/, "").match(/^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\] )?(.*)$/);
+    return m ? { date: m[1], type: m[2] || "fact", text: m[3], gone } : { date: "", type: "fact", text: l.replace(/^- /, ""), gone };
   };
   const line = l => {
     const e = entry(l);
-    return `<div class="mem-line"${e.date ? ` title="${esc(e.date)}"` : ""}><span class="tool-chip mem-type">${esc(e.type)}</span><span>${esc(e.text)}</span><button class="cl-del" data-mem-del="${esc(l)}" title="Forget">Forget</button></div>`;
+    const title = [e.date, e.gone && `replaced ${e.gone}`].filter(Boolean).join(", ");
+    return `<div class="mem-line${e.gone ? " mem-replaced" : ""}"${title ? ` title="${esc(title)}"` : ""}><span class="tool-chip mem-type">${esc(e.type)}</span>${e.gone ? `<span class="tool-chip mem-type">replaced</span>` : ""}<span>${esc(e.text)}</span><button class="cl-del" data-mem-del="${esc(l)}" title="Forget">Forget</button></div>`;
   };
   const draw = (el, [scope, head, hint], lines) => {
     el.innerHTML = `${head ? `<div class="mem-head">${esc(head)}</div>` : ""}${lines.length ? lines.map(line).join("") : `<div class="mem-empty">Nothing remembered here yet.</div>`}
-      <form class="mem-add"><input name="text" aria-label="${esc(hint)}" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type"><option value="fact">Fact</option><option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
+      <form class="mem-add"><input name="text" aria-label="${esc(hint)}" placeholder="${esc(hint)}" maxlength="300"><select name="type" aria-label="Type">${scope === "all" ? "" : `<option value="fact">Fact</option>`}<option value="preference">Preference</option><option value="decision">Decision</option></select><button class="btn" type="submit">Add</button></form>`;
     const redraw = async (url, extra) => {
       try { draw(el, [scope, head, hint], (await jpost(url, { ws, bot: botId, scope, ...extra })).lines); } catch (e) { toast("✗ " + e.message); }
     };

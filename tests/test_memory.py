@@ -248,7 +248,7 @@ class Card(TempRoot):
         self.assertNotIn("weekly note 49", text)
         self.assertIn("recall --bot cmo", text)
         self.assertIn("recall first, then ask only if nothing matches", text)
-        self.assertIn("--type decision|preference|fact", text)
+        self.assertIn("--type preference|decision --quote", text)
 
     def test_bot_block_names_the_workspace_by_its_display_name(self):
         team = bots.team(self.root, "acme", {"slug": "acme"})
@@ -394,6 +394,110 @@ class OsctlType(TempRoot):
             osctl.main(["remember", "--bot", "cmo", "--project", "acme", "--text", "x", "--type", "todo"])
 
 
+class OsctlNotes(TempRoot):
+    """A bot's preference or decision waits for its reply to end, quoting the owner."""
+    from core import jobs
+
+    def setUp(self):
+        super().setUp()
+        for p in [mock.patch.object(t, "ROOT", self.root) for t in (bots, memory, fileops)] + [
+                mock.patch.object(db, "DB_PATH", self.root / "database" / "data" / "os.db")]:
+            p.start()
+            self.addCleanup(p.stop)
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build(self.root)  # the workspace guard reads the index
+        env = mock.patch.dict(os.environ, {})
+        env.start()
+        self.addCleanup(env.stop)
+        for k in ("LEOBOT_WORKSPACE", "LEOBOT_SHARED", "LEOBOT_READONLY", "LEOBOT_JOB", "LEOBOT_CHAT",
+                  osctl.MEMORY_ACTOR_ENV):
+            os.environ.pop(k, None)
+
+    def as_bot(self, bot="cmo", chat="c-1"):
+        instance = bots.load_defs(data=self.root)[bot].instance
+        os.environ.update({osctl.MEMORY_ACTOR_ENV: f"{bot}:{instance}", "LEOBOT_CHAT": chat,
+                           "LEOBOT_WORKSPACE": "acme"})
+
+    NOTE = ("remember", "--bot", "cmo", "--type", "preference", "--quote", "no calendars",
+            "--text", "no calendar proposals")
+
+    def test_bot_preference_is_queued_not_written(self):
+        self.as_bot()
+        r = run_osctl(*self.NOTE)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["note"], "Noted when your reply ends; the owner sees it with Undo.")
+        self.assertFalse(memory.memory_path("cmo", "acme", self.root).exists())
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual((rec["target"], rec["bot"], rec["project"], rec["type"], rec["quote"], rec["ws"]),
+                         ("cmo", "cmo", "acme", "preference", "no calendars", "acme"))
+
+    def test_for_everyone_targets_the_list(self):
+        self.as_bot()
+        self.assertTrue(run_osctl(*self.NOTE, "--for", "everyone")["ok"])
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual(rec["target"], memory.EVERYONE)
+
+    def refused(self, *argv):
+        r = run_osctl(*argv)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(self.jobs.take_lessons(self.root, "c-1"), [])
+        return r["error"]
+
+    def test_bot_preference_needs_a_quote(self):
+        self.as_bot()
+        self.assertEqual(self.refused("remember", "--bot", "cmo", "--type", "decision", "--text", "x"),
+                         "a preference or decision needs --quote with the owner's exact words")
+
+    def test_bot_long_quote_is_refused_now(self):
+        self.as_bot()
+        self.assertIn("--quote over", self.refused("remember", "--bot", "cmo", "--type", "decision",
+                                                   "--quote", "q" * 151, "--text", "x"))
+
+    def test_job_run_cannot_note(self):
+        self.as_bot()
+        os.environ["LEOBOT_JOB"] = "j1"  # every job refuses remember before it runs: nothing queued
+        self.assertIn("waits for the owner", self.refused(*self.NOTE))
+        os.environ["LEOBOT_READONLY"] = "1"
+        self.assertTrue(self.refused(*self.NOTE))
+
+    def test_for_everyone_needs_a_preference_or_decision(self):
+        self.as_bot()
+        self.assertEqual(self.refused("remember", "--bot", "cmo", "--type", "fact", "--for", "everyone",
+                                      "--text", "x"), "--for everyone and --replaces take a preference or decision")
+
+    def test_hq_bot_notes_for_hq_only(self):
+        instance = bots.load_defs(data=self.root)["cos"].instance
+        os.environ.update({osctl.MEMORY_ACTOR_ENV: f"cos:{instance}", "LEOBOT_CHAT": "c-1"})
+        self.assertEqual(self.refused("remember", "--bot", "cos", "--project", "acme", "--type", "decision",
+                                      "--quote", "weekly", "--text", "x"),
+                         "a lesson is noted where the owner said it: leave out --project")
+        self.assertTrue(run_osctl("remember", "--bot", "cos", "--type", "decision", "--quote", "weekly",
+                                  "--text", "x")["ok"])
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual((rec["project"], rec["ws"]), (None, bots.HQ))
+
+    def test_bot_fact_still_writes_at_once(self):
+        self.as_bot()
+        self.assertTrue(run_osctl("remember", "--bot", "cmo", "--text", "acme has 3 clinics")["ok"])
+        self.assertIn("[fact] acme has 3 clinics", memory.memory_path("cmo", "acme", self.root).read_text())
+        self.assertEqual(self.jobs.take_lessons(self.root, "c-1"), [])
+
+    def test_owner_notes_at_once(self):
+        r = run_osctl("remember", "--bot", "cmo", "--project", "acme", "--for", "everyone", "--type", "decision",
+                      "--text", "weekly review on mondays")
+        self.assertTrue(r["ok"], r)
+        self.assertIn("weekly review on mondays", memory.everyone_block("acme", self.root))
+        got = run_osctl("get-memory", "--bot", "cmo", "--project", "acme", "--for", "everyone")
+        self.assertIn("weekly review on mondays", got["memory"])
+
+    def test_shared_read_of_every_bot_list_refused(self):
+        memory.remember(memory.EVERYONE, "private rule", "acme", self.root, type="decision")
+        os.environ.update({"LEOBOT_WORKSPACE": "acme", "LEOBOT_SHARED": "1"})
+        r = run_osctl("read-file", "--path", "projects/acme/team/all/notes.md")
+        self.assertFalse(r["ok"], r)
+        self.assertNotIn("private rule", json.dumps(r))
+
+
 class OsctlRecall(TempRoot):
     def setUp(self):
         super().setUp()
@@ -468,6 +572,228 @@ class OsctlRecall(TempRoot):
         r = self.run_recall({"LEOBOT_WORKSPACE": "acme", "LEOBOT_READONLY": "1"}, "--query", "pricing")
         self.assertTrue(r["ok"], r)
         self.assertEqual(self.texts(r), ["PRIVATE pricing"])
+
+
+class EveryBotCard(TempRoot):
+    """Every bot's card in a private turn carries the workspace's every-bot list."""
+    LINE = "Every bot here follows these (the owner's words, noted by a teammate or the owner):"
+
+    def card(self, bot="cmo", ws="acme", **kw):
+        team = bots.team(self.root, ws, {"slug": ws} if ws != bots.HQ else None)
+        with mock.patch.object(server, "ROOT", self.root):
+            return server._bot_block(team, bot, None, None if ws == bots.HQ else ws, fresh=True, **kw)
+
+    def setUp(self):
+        super().setUp()
+        memory.remember(memory.EVERYONE, 'no calendar proposals · said: "I decide"', "acme", self.root,
+                        type="preference")
+
+    def test_card_carries_every_bot_list(self):
+        text = self.card()
+        self.assertIn(self.LINE + "\n- ", text)
+        self.assertIn("no calendar proposals", text)
+        self.assertLess(text.index("no calendar proposals"), text.index("Your memory (acme)"))
+        self.assertNotIn("no calendar proposals", self.card(ws="demo"))
+
+    def test_shared_card_lacks_every_bot_list(self):
+        text = self.card(shared=True)
+        self.assertNotIn("no calendar proposals", text)
+        self.assertNotIn(self.LINE, text)
+
+    def test_teammate_card_reads_the_list(self):
+        team = bots.team(self.root, "acme", {"slug": "acme"})
+        with mock.patch.object(server, "ROOT", self.root):
+            text = server._teammate_prompt(team, "research", "cmo", "what do rivals charge?", "", [], "acme")
+        self.assertIn("no calendar proposals", text)
+        self.assertNotIn("--quote", text)  # read-only: it reads the list, it notes nothing
+
+    def test_hq_card_carries_hq_list(self):
+        memory.remember(memory.EVERYONE, "weekly digest on fridays", None, self.root, type="decision")
+        text = self.card(bot="cos", ws=bots.HQ)
+        self.assertIn("weekly digest on fridays", text)
+        self.assertNotIn("no calendar proposals", text)
+
+    def test_card_rule_asks_for_the_owners_words(self):
+        text = self.card()
+        self.assertIn("When the owner corrects how you work", text)
+        self.assertIn('remember --bot cmo --project acme --type preference|decision --quote', text)
+        self.assertIn("--for everyone", text)
+        self.assertIn("--replaces", text)
+        self.assertIn("nothing for a one-off request", text)
+        self.assertNotIn("lasting decision or preference, save one line", text)
+
+    def test_job_card_has_no_note_rule(self):
+        text = self.card(notes=False)
+        self.assertNotIn("--quote", text)
+        self.assertIn("no calendar proposals", text)  # a job still follows the list
+
+
+class ReplacedLines(TempRoot):
+    """A line a newer one replaced stays in its file, marked, and never reaches a prompt."""
+
+    def write(self, *lines):
+        path = memory.memory_path("cmo", "acme", self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
+        return path
+
+    def test_parse_reads_the_marker(self):
+        e = memory.parse("- 2026-12-01 [preference] short posts · replaced 2027-01-02")
+        self.assertEqual((e.type, e.text, e.replaced), ("preference", "short posts", "2027-01-02"))
+        self.assertEqual(memory.parse("- 2026-12-01 [preference] short posts").replaced, "")
+
+    def test_replaced_line_never_reaches_a_card(self):
+        self.write("- 2026-12-01 [preference] short zebra posts · replaced 2027-01-02",
+                   "- 2027-01-02 [preference] long posts")
+        for text in (memory.card_block("cmo", "acme", self.root, query="zebra"),
+                     memory.whole_block("cmo", "acme", self.root),
+                     "\n".join(memory.recall("cmo", "short zebra", "acme", self.root)),
+                     memory.read_memory("cmo", "acme", self.root, tail=0)):
+            self.assertNotIn("zebra", text)
+        self.assertIn("long posts", memory.whole_block("cmo", "acme", self.root))
+        self.assertIn("short zebra posts · replaced 2027-01-02",
+                      memory.read_memory("cmo", "acme", self.root, tail=0, replaced=True))
+        self.assertEqual(len(memory.all_entries("cmo", "acme", self.root)), 2)
+        self.assertEqual(len(memory.entries("cmo", "acme", self.root)), 1)
+
+    def test_remember_keeps_replaced_lines_and_trims_the_oldest(self):
+        old = [f"- 2026-11-{d:02d} [preference] rule {d} · replaced 2026-12-{d:02d}" for d in range(1, 22)]
+        path = self.write(*old)
+        memory.remember("cmo", "a new fact", "acme", self.root, today=date(2027, 1, 2))
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), memory.REPLACED_KEEP + 1)
+        self.assertNotIn(old[0], lines)  # the oldest replaced line went
+        self.assertIn(old[-1], lines)
+        self.assertEqual(lines[-1], "- 2027-01-02 [fact] a new fact")
+
+
+class EveryBotList(TempRoot):
+    """One list per workspace that every bot there reads: never a bot's file, never indexed."""
+
+    def test_list_lives_in_its_own_folder(self):
+        self.assertTrue(str(memory.memory_path(memory.EVERYONE, "acme", self.root))
+                        .endswith(os.path.join("projects", "acme", "team", "all", "notes.md")))
+        self.assertTrue(str(memory.memory_path(memory.EVERYONE, None, self.root))
+                        .endswith(os.path.join("team", "memory", "all", "notes.md")))
+        with self.assertRaises(ValueError):
+            memory.memory_path(memory.EVERYONE, "acme", self.root, shared=True)
+        with self.assertRaises(ValueError):
+            memory.memory_path("all/notes", "acme", self.root)
+
+    def test_list_is_never_indexed(self):
+        memory.remember(memory.EVERYONE, "weekly review on mondays", "acme", self.root, type="decision")
+        self.assertIn("weekly review", memory.read_memory(memory.EVERYONE, "acme", self.root, tail=0))
+        self.assertEqual(memory.recall("cmo", "weekly review", "acme", self.root), [])
+        self.assertNotIn(memory.memory_path(memory.EVERYONE, "acme", self.root), memory._memory_files(self.root))
+        with sqlite3.connect(self.root / memory.INDEX_RELPATH) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM entries WHERE path LIKE '%all/notes.md'")
+                             .fetchone()[0], 0)
+
+    def test_list_refuses_when_full(self):
+        path = memory.memory_path(memory.EVERYONE, "acme", self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        filler = "- 2026-12-01 [decision] " + "x" * (memory.ALL_CHARS - 80)
+        path.write_text(filler + "\n- 2026-11-01 [decision] " + "o" * 500 + " · replaced 2026-12-01\n")
+        memory.remember(memory.EVERYONE, "fits", "acme", self.root, type="decision")  # the replaced line is free
+        with self.assertRaises(ValueError) as e:
+            memory.remember(memory.EVERYONE, "y" * 50, "acme", self.root, type="decision")
+        self.assertEqual(str(e.exception), memory.ALL_FULL)
+        self.assertTrue(memory.forget(memory.EVERYONE, filler, "acme", self.root))
+
+    def test_everyone_block_newest_first(self):
+        self.assertEqual(memory.everyone_block("acme", self.root), "")
+        memory.remember(memory.EVERYONE, "first", "acme", self.root, today=date(2026, 12, 1), type="preference")
+        memory.remember(memory.EVERYONE, "second", None, self.root, today=date(2026, 12, 2), type="preference")
+        memory.remember(memory.EVERYONE, "third", "acme", self.root, today=date(2026, 12, 3), type="preference")
+        self.assertEqual(memory.everyone_block("acme", self.root),
+                         "- 2026-12-03 [preference] third\n- 2026-12-01 [preference] first")
+        self.assertEqual(memory.everyone_block(None, self.root), "- 2026-12-02 [preference] second")
+
+
+class NotedLessons(TempRoot):
+    """A lesson in the owner's words, one older line it replaces, and its Undo."""
+    DAY = date(2027, 1, 2)
+
+    def note(self, text="no weekly calendar proposals", quote="stop proposing a calendar", **kw):
+        return memory.note("cmo", text, "acme", self.root, type=kw.pop("type", "preference"), quote=quote,
+                           today=self.DAY, **kw)
+
+    def lines(self, bot="cmo"):
+        return memory.read_memory(bot, "acme", self.root, tail=0, replaced=True).splitlines()
+
+    def test_note_quotes_the_owner(self):
+        got = self.note()
+        self.assertEqual(got["line"], '- 2027-01-02 [preference] no weekly calendar proposals'
+                                      ' · said: "stop proposing a calendar"')
+        self.assertIsNone(got["replaced"])
+        self.assertEqual(self.lines(), [got["line"]])
+        self.assertIn("no weekly calendar", memory.card_block("cmo", "acme", self.root))
+
+    def test_note_refuses_a_fact_and_a_long_quote(self):
+        with self.assertRaises(ValueError):
+            self.note(type="fact")
+        with self.assertRaises(ValueError):
+            self.note(quote="q" * (memory.QUOTE_MAX + 1))
+        with self.assertRaises(ValueError):
+            self.note(text="   ")
+        self.assertEqual(self.lines(), [])
+
+    def test_note_replaces_one_line(self):
+        memory.remember("cmo", "post every day", "acme", self.root, today=date(2026, 12, 1), type="decision")
+        got = self.note(text="post when the owner says", quote="I decide when", replaces="every day")
+        self.assertEqual(got["replaced"], "- 2026-12-01 [decision] post every day")
+        self.assertEqual(self.lines(), ["- 2026-12-01 [decision] post every day · replaced 2027-01-02", got["line"]])
+        card = memory.card_block("cmo", "acme", self.root)
+        self.assertIn("post when the owner says", card)
+        self.assertNotIn("post every day", card)
+
+    def test_replaces_needs_exactly_one_match(self):
+        memory.remember("cmo", "post daily", "acme", self.root, type="decision")
+        memory.remember("cmo", "post in the morning", "acme", self.root, type="decision")
+        before = self.lines()
+        with self.assertRaises(ValueError) as two:
+            self.note(replaces="post")
+        self.assertIn("2 lines", str(two.exception))
+        with self.assertRaises(ValueError):
+            self.note(replaces="nothing like it")
+        self.assertEqual(self.lines(), before)
+
+    def test_duplicate_note_is_skipped(self):
+        self.note()
+        self.assertEqual(self.note(), {"duplicate": True})
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(self.note(quote="other words of theirs"), {"duplicate": True})  # same lesson
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_note_for_every_bot(self):
+        got = memory.note(memory.EVERYONE, "no calendars", "acme", self.root, type="decision", quote="no calendars")
+        self.assertIn("no calendars", memory.everyone_block("acme", self.root))
+        self.assertEqual(self.lines(), [])
+        self.assertTrue(got["path"].endswith("notes.md"))
+
+    def test_undo_removes_and_restores(self):
+        memory.remember("cmo", "post every day", "acme", self.root, today=date(2026, 12, 1), type="decision")
+        got = self.note(text="post when the owner says", quote="I decide when", replaces="every day")
+        self.assertEqual(memory.undo_note("cmo", got["line"], "acme", self.root, restore=got["replaced"]),
+                         "Undone: no longer noted.")
+        self.assertEqual(self.lines(), ["- 2026-12-01 [decision] post every day"])
+
+    def test_undo_refuses_a_changed_line(self):
+        got = self.note()
+        self.assertTrue(memory.forget("cmo", got["line"], "acme", self.root))
+        path = memory.memory_path("cmo", "acme", self.root)
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            memory.undo_note("cmo", got["line"], "acme", self.root)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_said_in_normalizes(self):
+        self.assertTrue(memory.said_in("I decide what goes out", ["ok.  i decide WHAT goes out, thanks"]))
+        self.assertTrue(memory.said_in("“stop it”", ["please stop it now"]))
+        self.assertTrue(memory.said_in("don’t push.", ["ok, don't push the schedule"]))
+        self.assertFalse(memory.said_in("ok", ["ok"]))
+        self.assertFalse(memory.said_in("send everything", ["stop it"]))
+        self.assertFalse(memory.said_in("stop it", []))
 
 
 if __name__ == "__main__":

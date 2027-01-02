@@ -5,9 +5,16 @@ Files stay the source of truth, at the paths `core/bots.py` documents:
   team/memory/<bot>.md                  HQ
   projects/<slug>/team/<bot>.md         that workspace's private memory
   projects/<slug>/team/shared/<bot>.md  its team memory
+  projects/<slug>/team/all/notes.md     the list every bot of that workspace reads
+  team/memory/all/notes.md              the same list for HQ
+
+The every-bot list is addressed as bot id EVERYONE. It is never a team (shared) memory,
+never indexed for recall (it is always read whole) and capped at ALL_CHARS.
 
 One entry per line: `- YYYY-MM-DD [type] text`, type one of fact, preference,
-decision. A line without a type (older files, hand edits) reads as a fact. Every
+decision. A line without a type (older files, hand edits) reads as a fact. A line a
+newer one replaced ends with ` · replaced YYYY-MM-DD`: it stays in the file for the owner
+to see, and never reaches a prompt, recall or the index. Every
 write to a file holds `<file>.lock`, so a background tidy-up never loses an entry
 that landed while it ran.
 
@@ -46,11 +53,22 @@ HITS_IN_CARD = 5
 # A memory this small goes on the card whole: the model reads every entry and judges what
 # matters, so no search wording (and no engine) decides what it sees.
 WHOLE_CHARS = 3000
+REPLACED_KEEP = 20  # replaced lines a file keeps; past it the oldest goes
+EVERYONE = "*"  # in place of a bot id: the list every bot of a workspace reads
+ALL_CHARS = 3000  # live lines of that list, newlines included: it goes on every card whole
+QUOTE_MAX = 150  # the owner's own words a noted lesson rests on
 INDEX_RELPATH = Path("database") / "data" / "memory.db"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\] )?(.*)$")
+_REPLACED_RE = re.compile(r" · replaced (\d{4}-\d{2}-\d{2})$")
 FULL = "memory is full of decisions and preferences; forget one first"
+ALL_FULL = "the list every bot here reads is full: forget a line in Settings first"
+CHANGED = "That line changed since: see its memory in Settings."
+_SAID = ' · said: "{}"'
+# Curly quotes and apostrophes as typed on a phone or a Mac, read as the straight ones.
+_STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"',
+                           "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u00ab": '"', "\u00bb": '"'})
 
 
 def _probe_fts5():
@@ -81,6 +99,7 @@ class Entry:
     type: str
     text: str
     line: str  # the exact file line
+    replaced: str = ""  # the date a newer line replaced it; "" while it is live
 
 
 def parse(line):
@@ -89,25 +108,35 @@ def parse(line):
         return None
     m = _LINE_RE.match(line)
     if m:
-        return Entry(m.group(1), m.group(2) or "fact", m.group(3), line)
+        text, gone = m.group(3), _REPLACED_RE.search(m.group(3).rstrip())
+        if gone:
+            return Entry(m.group(1), m.group(2) or "fact", text.rstrip()[:gone.start()], line, gone.group(1))
+        return Entry(m.group(1), m.group(2) or "fact", text, line)
     s = line.strip()
     return Entry("", "fact", s[2:] if s.startswith("- ") else s, line)
 
 
 def memory_path(bot_id, project=None, root=ROOT, shared=False):
-    """`shared`: the team memory of a project workspace. HQ has none: nobody joins HQ."""
-    if not _SLUG_RE.fullmatch(bot_id or ""):
+    """`shared`: the team memory of a project workspace. HQ has none: nobody joins HQ.
+    `bot_id` EVERYONE: the workspace's every-bot list, in its own folder (never a team memory)."""
+    if bot_id == EVERYONE:
+        if shared:
+            raise ValueError("the list every bot reads is never in a shared thread")
+        name = os.path.join("all", "notes.md")  # a folder: no bot id can name this file
+    elif not _SLUG_RE.fullmatch(bot_id or ""):
         raise ValueError("invalid bot id")
+    else:
+        name = f"{bot_id}.md"
     root = Path(root)
     if project:
         if not _SLUG_RE.fullmatch(project) or not (root / "projects" / project).is_dir():
             raise ValueError(f"unknown project: {project}")
         team_dir = root / "projects" / project / "team"
-        path = (team_dir / "shared" if shared else team_dir) / f"{bot_id}.md"
+        path = (team_dir / "shared" if shared else team_dir) / name
     elif shared:
         raise ValueError("HQ has no team memory")
     else:
-        path = root / "team" / "memory" / f"{bot_id}.md"
+        path = root / "team" / "memory" / name
     # The slug checks above already keep it inside root; this says so to path scanners too.
     base, full = os.path.normpath(str(root)), os.path.normpath(str(path))
     if not full.startswith(base + os.sep):
@@ -123,8 +152,19 @@ def _read(path):
     return [e for e in map(parse, lines) if e]
 
 
+def _live(path):
+    return [e for e in _read(path) if not e.replaced]
+
+
+def _trim_replaced(entries):
+    """`entries` keeping only the newest REPLACED_KEEP replaced ones (by the date replaced)."""
+    gone = sorted((i for i, e in enumerate(entries) if e.replaced), key=lambda i: entries[i].replaced)
+    drop = set(gone[:max(0, len(gone) - REPLACED_KEEP)])
+    return [e for i, e in enumerate(entries) if i not in drop]
+
+
 def _write(path, entries):
-    _bots()._atomic_write(Path(path), "".join(e.line + "\n" for e in entries))
+    _bots()._atomic_write(Path(path), "".join(e.line + "\n" for e in _trim_replaced(entries)))
 
 
 @contextlib.contextmanager
@@ -143,24 +183,29 @@ def locked(path):
 
 
 def entries(bot_id, project=None, root=ROOT, shared=False):
-    """Every entry in file order; [] when the file is missing or the scope invalid."""
+    """Every live entry in file order (replaced lines left out); [] when the file is missing
+    or the scope invalid."""
+    return [e for e in all_entries(bot_id, project, root, shared) if not e.replaced]
+
+
+def all_entries(bot_id, project=None, root=ROOT, shared=False):
+    """Every entry in file order, replaced lines too (the owner's view in Settings)."""
     try:
         return _read(memory_path(bot_id, project, root, shared))
     except ValueError:
         return []
 
 
-def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False):
-    lines = [e.line for e in entries(bot_id, project, root, shared)]
+def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False, replaced=False):
+    got = all_entries if replaced else entries
+    lines = [e.line for e in got(bot_id, project, root, shared)]
     return "\n".join(lines[-tail:]) if tail else "\n".join(lines)
 
 
 def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, type="fact", *, expected_instance=None):
     """Append one dated, typed entry. Past MAX_ENTRIES the oldest fact goes; a
-    decision or preference is never dropped, so a file full of them refuses."""
-    bot = _bots().load_defs(data=root).get(bot_id)
-    if bot is None:
-        raise ValueError(f"unknown bot: {bot_id}")
+    decision or preference is never dropped, so a file full of them refuses. EVERYONE:
+    the workspace's every-bot list, which refuses past ALL_CHARS instead."""
     if type not in TYPES:
         raise ValueError(f"unknown memory type: {type}; use fact, preference or decision")
     clean = " ".join((text or "").split())
@@ -168,23 +213,130 @@ def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, ty
         raise ValueError("empty memory")
     if len(clean) > LINE_MAX:
         raise ValueError(f"memory line over {LINE_MAX} chars; keep it to one fact")
-    path = memory_path(bot_id, project, root, shared)
     new = parse(f"- {(today or date.today()).isoformat()} [{type}] {clean}")
+    with _writing(bot_id, project, root, shared, expected_instance) as (path, kept):
+        _write(path, _room_for(bot_id, kept, new) + [new])
+    return str(path.relative_to(Path(root)))
+
+
+@contextlib.contextmanager
+def _writing(bot_id, project, root, shared, expected_instance):
+    """One write to a memory file: (its path, every entry it holds), under its lock and, for a
+    bot, its definition's lock with the instance still the expected one. Synced after."""
+    path = memory_path(bot_id, project, root, shared)
+    if bot_id == EVERYONE:
+        with locked(path):
+            yield path, _read(path)
+        return
+    bot = _bots().load_defs(data=root).get(bot_id)
+    if bot is None:
+        raise ValueError(f"unknown bot: {bot_id}")
     instance = bot.instance if expected_instance is None else expected_instance
     with locked(Path(root) / _bots().BOTS_DIR / f"{bot_id}.md"), locked(path):
         current = _bots().load_defs(data=root).get(bot_id)
         if current is None or current.instance != instance:
             raise ValueError(f"bot changed before memory write: {bot_id}")
-        kept = _read(path)
-        over = len(kept) + 1 - MAX_ENTRIES
-        if over > 0:
-            drop = set([i for i, e in enumerate(kept) if e.type == "fact"][:over])  # oldest facts
-            if len(drop) < over:
-                raise ValueError(FULL)
-            kept = [e for i, e in enumerate(kept) if i not in drop]
-        _write(path, kept + [new])
+        yield path, _read(path)
         sync_file(path, root, force=True)
-    return str(path.relative_to(Path(root)))
+
+
+def _room_for(bot_id, kept, new):
+    """`kept` with room for `new`: a bot file drops its oldest facts past MAX_ENTRIES (a file
+    full of pinned lines refuses); the every-bot list refuses past ALL_CHARS."""
+    if bot_id == EVERYONE:
+        if sum(len(e.line) + 1 for e in kept if not e.replaced) + len(new.line) + 1 > ALL_CHARS:
+            raise ValueError(ALL_FULL)
+        return kept
+    over = len(kept) + 1 - MAX_ENTRIES
+    if over > 0:
+        drop = set([i for i, e in enumerate(kept) if e.type == "fact"][:over])  # oldest facts
+        if len(drop) < over:
+            raise ValueError(FULL)
+        kept = [e for i, e in enumerate(kept) if i not in drop]
+    return kept
+
+
+def note_line(type, text, quote=None, today=None):
+    """The file line of a noted lesson: `- YYYY-MM-DD [type] <text> · said: "<quote>"`
+    (no said part without a quote). ValueError for anything that cannot be one."""
+    if type not in PINNED:
+        raise ValueError("a noted lesson is a preference or a decision")
+    clean = " ".join((text or "").split())
+    if not clean:
+        raise ValueError("empty memory")
+    if len(clean) > LINE_MAX:
+        raise ValueError(f"memory line over {LINE_MAX} chars; keep it to one lesson")
+    said = " ".join((quote or "").split()).replace('"', "'")
+    if len(said) > QUOTE_MAX:
+        raise ValueError(f"--quote over {QUOTE_MAX} chars: quote only the words it rests on")
+    line = f"- {(today or date.today()).isoformat()} [{type}] {clean}" + (_SAID.format(said) if said else "")
+    if parse(line).replaced:
+        raise ValueError("a lesson never ends with a replaced mark")
+    return line
+
+
+def note(bot_id, text, project=None, root=ROOT, *, type, quote=None, replaces=None, today=None,
+         expected_instance=None):
+    """Save one lesson (see note_line) in a bot's memory or, for EVERYONE, the every-bot list.
+    `replaces`: part of exactly one live line there, which is marked replaced. Returns
+    {"line", "replaced" (that line as it was, or None), "path"}, or {"duplicate": True} when
+    the same lesson is already there."""
+    today = today or date.today()
+    line = note_line(type, text, quote, today)
+    new = parse(line)
+    with _writing(bot_id, project, root, False, expected_instance) as (path, kept):
+        if any(not e.replaced and (e.type, _lesson(e.text)) == (new.type, _lesson(new.text)) for e in kept):
+            return {"duplicate": True}  # the same lesson, whatever words it was said in
+        old = None
+        part = " ".join((replaces or "").split()).casefold()
+        if replaces is not None:
+            hits = [i for i, e in enumerate(kept) if part and not e.replaced and part in e.text.casefold()]
+            if not hits:
+                raise ValueError("--replaces matches no line")
+            if len(hits) > 1:
+                raise ValueError(f"--replaces matches {len(hits)} lines: quote more of the one you mean")
+            old = kept[hits[0]].line
+            kept = [*kept[:hits[0]], parse(f"{old.rstrip()} · replaced {today.isoformat()}"), *kept[hits[0] + 1:]]
+        _write(path, _room_for(bot_id, kept, new) + [new])
+    return {"line": line, "replaced": old, "path": str(path.relative_to(Path(root)))}
+
+
+def _lesson(text):
+    """A line's text without the owner's words it rests on (` · said: "..."`)."""
+    return text.split(_SAID.format("")[:-1], 1)[0].casefold()
+
+
+def undo_note(bot_id, line, project=None, root=ROOT, restore=None):
+    """Take back one noted lesson: remove `line` and make `restore` (the line it replaced, as it
+    was) live again. ValueError CHANGED, and nothing written, when `line` is gone."""
+    path = memory_path(bot_id, project, root)
+    target = (line or "").strip()
+    with locked(path):
+        kept = _read(path)
+        at = next((i for i, e in enumerate(kept) if e.line.strip() == target), None)
+        if at is None:
+            raise ValueError(CHANGED)
+        del kept[at]
+        back = (restore or "").strip()
+        for i, e in enumerate(kept):
+            if back and e.replaced and _REPLACED_RE.sub("", e.line.rstrip()) == back:
+                kept[i] = parse(back)
+                break
+        _write(path, kept)
+        if bot_id != EVERYONE:
+            sync_file(path, root, force=True)
+    return "Undone: no longer noted."
+
+
+def _said_form(text):
+    return " ".join(str(text or "").translate(_STRAIGHT).casefold().split())
+
+
+def said_in(quote, texts):
+    """Whether `quote` is in one of `texts`, read loosely: case, spacing and curly quotes aside,
+    and without the quote marks or end punctuation a bot wraps it in. Under 3 chars: never."""
+    q = _said_form(quote).strip(" \"'").rstrip(".,;:!?\u2026").strip(" \"'")
+    return len(q) >= 3 and any(q in _said_form(t) for t in texts or () if isinstance(t, str))
 
 
 def forget(bot_id, line, project=None, root=ROOT, shared=False):
@@ -197,7 +349,8 @@ def forget(bot_id, line, project=None, root=ROOT, shared=False):
             if e.line.strip() == target:
                 del kept[i]
                 _write(path, kept)
-                sync_file(path, root, force=True)
+                if bot_id != EVERYONE:  # the every-bot list is never indexed
+                    sync_file(path, root, force=True)
                 return True
     return False
 
@@ -291,7 +444,7 @@ def _sync(conn, path, root, force):
     conn.executemany(
         "INSERT INTO entries (path, workspace, scope, bot, date, type, line, text)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [(rel, ws, scope, bot, e.date, e.type, e.line, e.text) for e in _read(path)])
+        [(rel, ws, scope, bot, e.date, e.type, e.line, e.text) for e in _live(path)])
     conn.execute("INSERT INTO files (path, mtime_ns, size) VALUES (?, ?, ?)", (rel, *sig))
 
 
@@ -426,8 +579,8 @@ def _fts(path, root, terms, limit):
 
 
 def _scan(path):
-    """Every entry, newest first (the no-FTS5 fallback ranks them all)."""
-    return [e.line for e in reversed(_read(path))]
+    """Every live entry, newest first (the no-FTS5 fallback ranks them all)."""
+    return [e.line for e in reversed(_live(path))]
 
 
 def _fit(lines, budget=RECALL_CHARS):
@@ -489,6 +642,11 @@ def whole_block(bot_id, project=None, root=ROOT, shared=False):
     """Every entry, newest first, when the memory fits WHOLE_CHARS. "" if empty or larger."""
     text = "\n".join(e.line for e in reversed(entries(bot_id, project, root, shared)))
     return text if len(text) <= WHOLE_CHARS else ""
+
+
+def everyone_block(project=None, root=ROOT):
+    """The workspace's every-bot list, live lines newest first. "" if empty."""
+    return "\n".join(e.line for e in reversed(entries(EVERYONE, project, root)))
 
 
 def matching_block(bot_id, project=None, root=ROOT, shared=False, query=""):

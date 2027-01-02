@@ -215,6 +215,28 @@ class Store(unittest.TestCase):
         self.assertEqual(len(jobs.take_proposals(self.root, "c1")), 1)
         self.assertEqual(jobs.take_proposals(self.root, "c1"), [])
 
+    def test_lessons_queue_per_thread(self):
+        jobs.add_lesson(self.root, {"chat": "A", "text": "one"})
+        jobs.add_lesson(self.root, {"chat": "A", "text": "two"})
+        jobs.add_lesson(self.root, {"chat": "B", "text": "three"})
+        self.assertEqual([r["text"] for r in jobs.take_lessons(self.root, "A")], ["one", "two"])
+        self.assertEqual(jobs.take_lessons(self.root, "A"), [])
+        self.assertEqual([r["text"] for r in jobs.take_lessons(self.root, "B")], ["three"])
+        with self.assertRaises(ValueError):
+            jobs.add_lesson(self.root, {"text": "no thread"})
+
+    def test_lessons_capped_per_thread(self):
+        for i in range(jobs.LESSONS_PER_CHAT):
+            jobs.add_lesson(self.root, {"chat": "A", "text": str(i)})
+        with self.assertRaises(ValueError) as e:
+            jobs.add_lesson(self.root, {"chat": "A", "text": "one more"})
+        self.assertEqual(str(e.exception), "at most 3 notes per reply")
+        jobs.add_proposal(self.root, {"chat": "A", "op": "delete", "job_id": "j1"})  # its own queue
+
+    def test_old_lessons_expire(self):
+        jobs.add_lesson(self.root, {"chat": "A", "text": "old"}, now=1000.0)
+        self.assertEqual(jobs.take_lessons(self.root, "A", now=1000.0 + jobs.PROPOSAL_TTL + 1), [])
+
     def test_live_spend_is_the_running_jobs_only(self):
         self.assertEqual(jobs.live_spent(self.root, "j1"), 0.0)
         jobs.set_live(self.root, "j1", 0.25, now=1000.0)

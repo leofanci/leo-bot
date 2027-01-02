@@ -71,6 +71,7 @@ MODES = ("approval", "auto", "report")
 _EDITABLE = {"name", "message", "schedule", "cap", "skill", "enabled", "mode", "check", "notes", "stop"}
 PROPOSALS_PER_CHAT = 5
 PROPOSAL_TTL = 86400  # a proposal no turn collected (crash, spoofed thread) is dropped
+_QUEUES = ("proposals", "checks", "lessons")  # rows a turn leaves for the server to collect at its end
 
 
 def parse_schedule(text):
@@ -154,13 +155,12 @@ def _read(root, strict=False):
     if not isinstance(data, dict):
         if strict:
             raise ValueError(f"{RELPATH} cannot be read: fix or remove it")
-        return {"jobs": [], "digest": {}, "proposals": [], "checks": []}
-    rows, digest, props = data.get("jobs"), data.get("digest"), data.get("proposals")
-    checks = data.get("checks")
+        return {"jobs": [], "digest": {}, **{key: [] for key in _QUEUES}}
+    rows, digest = data.get("jobs"), data.get("digest")
     return {"jobs": [r for r in rows if isinstance(r, dict) and r.get("id")] if isinstance(rows, list) else [],
             "digest": digest if isinstance(digest, dict) else {},
-            "proposals": [r for r in props if isinstance(r, dict)] if isinstance(props, list) else [],
-            "checks": [r for r in checks if isinstance(r, dict)] if isinstance(checks, list) else []}
+            **{key: [r for r in data[key] if isinstance(r, dict)] if isinstance(data.get(key), list) else []
+               for key in _QUEUES}}
 
 
 def _write(root, data):
@@ -468,36 +468,47 @@ def _fresh(rows, now):
     return [p for p in rows if age(p) <= PROPOSAL_TTL]
 
 
-def add_proposal(root, rec, now=None):
-    """Queue one bot proposal for its thread (`rec["chat"]`); the server collects it."""
+def _enqueue(root, key, rec, cap, too_many, no_chat, now=None):
+    """Queue `rec` for its thread (`rec["chat"]`) in queue `key`; the server collects it."""
     chat = rec.get("chat")
     if not isinstance(chat, str) or not chat:
-        raise ValueError("a job is proposed from a chat thread")
+        raise ValueError(no_chat)
     now = time.time() if now is None else now
     row = {**rec, "created": now}
 
     def fn(data):
-        data["proposals"] = _fresh(data["proposals"], now)
-        if sum(1 for p in data["proposals"] if p.get("chat") == chat) >= PROPOSALS_PER_CHAT:
-            raise ValueError(f"at most {PROPOSALS_PER_CHAT} job proposals per thread")
-        data["proposals"].append(row)
+        data[key] = _fresh(data[key], now)
+        if sum(1 for p in data[key] if p.get("chat") == chat) >= cap:
+            raise ValueError(too_many)
+        data[key].append(row)
     _change(root, fn)
     return dict(row)
 
 
-def take_proposals(root, chat, now=None):
-    """Remove and return this thread's proposals; drop any older than PROPOSAL_TTL."""
+def _take(root, key, chat, now=None):
+    """Remove and return this thread's rows of queue `key`; drop any older than PROPOSAL_TTL."""
     now = time.time() if now is None else now
 
     def fn(data):
-        fresh = _fresh(data["proposals"], now)
+        fresh = _fresh(data[key], now)
         mine = [p for p in fresh if p.get("chat") == chat]
-        data["proposals"] = [p for p in fresh if p.get("chat") != chat]
+        data[key] = [p for p in fresh if p.get("chat") != chat]
         return mine
     # Every chat turn ends here: read first, and lock and rewrite only when this thread has some.
-    if not any(p.get("chat") == chat for p in _read(root)["proposals"]):
+    if not any(p.get("chat") == chat for p in _read(root)[key]):
         return []
     return _change(root, fn)
+
+
+def add_proposal(root, rec, now=None):
+    """Queue one bot proposal for its thread (`rec["chat"]`); the server collects it."""
+    return _enqueue(root, "proposals", rec, PROPOSALS_PER_CHAT,
+                    f"at most {PROPOSALS_PER_CHAT} job proposals per thread", "a job is proposed from a chat thread", now)
+
+
+def take_proposals(root, chat, now=None):
+    """Remove and return this thread's proposals; drop any older than PROPOSAL_TTL."""
+    return _take(root, "proposals", chat, now)
 
 
 CHECKS_PER_CHAT = 5
@@ -505,33 +516,27 @@ CHECKS_PER_CHAT = 5
 
 def add_check(root, rec, now=None):
     """Queue one evidence-contradiction check for its thread (`rec["chat"]`); the server collects it."""
-    chat = rec.get("chat")
-    if not isinstance(chat, str) or not chat:
-        raise ValueError("a contradiction check comes from a chat thread")
-    now = time.time() if now is None else now
-    row = {**rec, "created": now}
-
-    def fn(data):
-        data["checks"] = _fresh(data["checks"], now)
-        if sum(1 for p in data["checks"] if p.get("chat") == chat) >= CHECKS_PER_CHAT:
-            raise ValueError(f"at most {CHECKS_PER_CHAT} contradiction checks per thread")
-        data["checks"].append(row)
-    _change(root, fn)
-    return dict(row)
+    return _enqueue(root, "checks", rec, CHECKS_PER_CHAT, f"at most {CHECKS_PER_CHAT} contradiction checks per thread",
+                    "a contradiction check comes from a chat thread", now)
 
 
 def take_checks(root, chat, now=None):
     """Remove and return this thread's queued checks; drop any older than PROPOSAL_TTL."""
-    now = time.time() if now is None else now
+    return _take(root, "checks", chat, now)
 
-    def fn(data):
-        fresh = _fresh(data["checks"], now)
-        mine = [p for p in fresh if p.get("chat") == chat]
-        data["checks"] = [p for p in fresh if p.get("chat") != chat]
-        return mine
-    if not any(p.get("chat") == chat for p in _read(root)["checks"]):
-        return []
-    return _change(root, fn)
+
+LESSONS_PER_CHAT = 3
+
+
+def add_lesson(root, rec, now=None):
+    """Queue one lesson a bot noted (osctl remember) for its thread; saved when the reply ends."""
+    return _enqueue(root, "lessons", rec, LESSONS_PER_CHAT, f"at most {LESSONS_PER_CHAT} notes per reply",
+                    "a lesson is noted from a chat thread", now)
+
+
+def take_lessons(root, chat, now=None):
+    """Remove and return this thread's queued lessons; drop any older than PROPOSAL_TTL."""
+    return _take(root, "lessons", chat, now)
 
 
 def set_live(root, job_id, spent, now=None):
