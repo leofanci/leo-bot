@@ -192,7 +192,8 @@ class NoteTurn(unittest.TestCase):
         for part in ("send(task, { canned: true });",  # Ask @teammate: a bot's HANDOFF text
                      "done, I logged in to ${host}`, { canned: true });",
                      '{ reply_in_thread: true, ...(note ? {} : { canned: true }) }',
-                     '["app_action", "job", "contradiction", "verdict", "lesson"].includes(a.kind)'):
+                     '["app_action", "job", "contradiction", "verdict", "lesson"].includes(a.kind)',
+                     "So does a lesson a bot noted after reading outside content."):  # Approvals intro
             self.assertTrue(part in js, part)
 
     def test_full_list_is_a_notice(self):
