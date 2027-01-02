@@ -450,6 +450,10 @@ def _build_parser():
     p.add_argument("--text", required=True)
     p.add_argument("--type", choices=memory.TYPES, default="fact",
                    help="decision and preference are pinned: always on the bot's card, never dropped")
+    p.add_argument("--quote", help="the owner's exact words it rests on (a bot's preference or decision)")
+    p.add_argument("--for", dest="for_", choices=("everyone",),
+                   help="the list every bot in this workspace reads, not this bot's own memory")
+    p.add_argument("--replaces", help="part of the older line it changes (exactly one line)")
 
     def _remember(a):
         actor = os.environ.get(MEMORY_ACTOR_ENV)
@@ -458,16 +462,50 @@ def _build_parser():
             bot, sep, instance = actor.partition(":")
             if not sep or bot != a.bot:
                 raise fileops.ActionError("a bot turn can only write its own memory")
-        return {"path": memory.remember(a.bot, a.text, a.project, root=bots.ROOT, type=a.type,
-                                        expected_instance=instance)}
+        pinned = a.type in memory.PINNED
+        if (a.for_ or a.replaces is not None) and not pinned:
+            raise fileops.ActionError("--for everyone and --replaces take a preference or decision")
+        target = memory.EVERYONE if a.for_ else a.bot
+        if actor is None or not pinned:  # the owner's own write, or a bot's fact: saved now
+            try:
+                if a.quote or a.replaces is not None or a.for_:
+                    got = memory.note(target, a.text, a.project, root=bots.ROOT, type=a.type, quote=a.quote,
+                                      replaces=a.replaces, expected_instance=instance)
+                    return {"path": got.get("path"), "duplicate": bool(got.get("duplicate"))}
+                return {"path": memory.remember(a.bot, a.text, a.project, root=bots.ROOT, type=a.type,
+                                                expected_instance=instance)}
+            except ValueError as e:
+                raise fileops.ActionError(str(e)) from None
+        # A bot's preference or decision: checked against the owner's words when its reply ends,
+        # then saved with a receipt the owner can undo. A job's run never gets here: every job
+        # refuses remember before it runs (_AUTO_ALLOWED).
+        if not (a.quote or "").strip():
+            raise fileops.ActionError("a preference or decision needs --quote with the owner's exact words")
+        chat = (os.environ.get("LEOBOT_CHAT") or "").strip()
+        try:
+            memory.note_line(a.type, a.text, a.quote)
+            jobs.add_lesson(bots.ROOT, {"chat": chat, "ws": _workspace() or bots.HQ, "bot": a.bot,
+                                        "instance": instance, "target": target, "project": a.project,
+                                        "type": a.type, "text": a.text, "quote": a.quote, "replaces": a.replaces})
+        except ValueError as e:
+            raise fileops.ActionError(str(e)) from None
+        return {"queued": " ".join(a.text.split()),
+                "note": "Noted when your reply ends; the owner sees it with Undo."}
 
     p.set_defaults(_run=_remember)
 
     p = sub.add_parser("get-memory", help="Read a bot's memory (per project, or HQ)")
     p.add_argument("--bot", required=True)
     p.add_argument("--project")
-    p.set_defaults(_run=lambda a: {"memory": bots.read_memory(a.bot, a.project, tail=0,
-                                                              shared=bool(os.environ.get("LEOBOT_SHARED")))})
+    p.add_argument("--for", dest="for_", choices=("everyone",), help="the list every bot in this workspace reads")
+
+    def _get_memory(a):
+        shared = bool(os.environ.get("LEOBOT_SHARED"))
+        if a.for_ and shared:
+            raise fileops.ActionError("the list every bot reads is not readable in a shared thread")
+        return {"memory": bots.read_memory(memory.EVERYONE if a.for_ else a.bot, a.project, bots.ROOT, tail=0,
+                                          shared=shared)}
+    p.set_defaults(_run=_get_memory)
 
     p = sub.add_parser("recall", help="Look up older entries in a bot's memory (this workspace and "
                                       "thread's scope only)")

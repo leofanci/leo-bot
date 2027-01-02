@@ -394,6 +394,99 @@ class OsctlType(TempRoot):
             osctl.main(["remember", "--bot", "cmo", "--project", "acme", "--text", "x", "--type", "todo"])
 
 
+class OsctlNotes(TempRoot):
+    """A bot's preference or decision waits for its reply to end, quoting the owner."""
+    from core import jobs
+
+    def setUp(self):
+        super().setUp()
+        for p in [mock.patch.object(t, "ROOT", self.root) for t in (bots, memory, fileops)] + [
+                mock.patch.object(db, "DB_PATH", self.root / "database" / "data" / "os.db")]:
+            p.start()
+            self.addCleanup(p.stop)
+        with contextlib.redirect_stdout(io.StringIO()):
+            index.build(self.root)  # the workspace guard reads the index
+        env = mock.patch.dict(os.environ, {})
+        env.start()
+        self.addCleanup(env.stop)
+        for k in ("LEOBOT_WORKSPACE", "LEOBOT_SHARED", "LEOBOT_READONLY", "LEOBOT_JOB", "LEOBOT_CHAT",
+                  osctl.MEMORY_ACTOR_ENV):
+            os.environ.pop(k, None)
+
+    def as_bot(self, bot="cmo", chat="c-1"):
+        instance = bots.load_defs(data=self.root)[bot].instance
+        os.environ.update({osctl.MEMORY_ACTOR_ENV: f"{bot}:{instance}", "LEOBOT_CHAT": chat,
+                           "LEOBOT_WORKSPACE": "acme"})
+
+    NOTE = ("remember", "--bot", "cmo", "--type", "preference", "--quote", "no calendars",
+            "--text", "no calendar proposals")
+
+    def test_bot_preference_is_queued_not_written(self):
+        self.as_bot()
+        r = run_osctl(*self.NOTE)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["note"], "Noted when your reply ends; the owner sees it with Undo.")
+        self.assertFalse(memory.memory_path("cmo", "acme", self.root).exists())
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual((rec["target"], rec["bot"], rec["project"], rec["type"], rec["quote"], rec["ws"]),
+                         ("cmo", "cmo", "acme", "preference", "no calendars", "acme"))
+
+    def test_for_everyone_targets_the_list(self):
+        self.as_bot()
+        self.assertTrue(run_osctl(*self.NOTE, "--for", "everyone")["ok"])
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual(rec["target"], memory.EVERYONE)
+
+    def refused(self, *argv):
+        r = run_osctl(*argv)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(self.jobs.take_lessons(self.root, "c-1"), [])
+        return r["error"]
+
+    def test_bot_preference_needs_a_quote(self):
+        self.as_bot()
+        self.assertEqual(self.refused("remember", "--bot", "cmo", "--type", "decision", "--text", "x"),
+                         "a preference or decision needs --quote with the owner's exact words")
+
+    def test_bot_long_quote_is_refused_now(self):
+        self.as_bot()
+        self.assertIn("--quote over", self.refused("remember", "--bot", "cmo", "--type", "decision",
+                                                   "--quote", "q" * 151, "--text", "x"))
+
+    def test_job_run_cannot_note(self):
+        self.as_bot()
+        os.environ["LEOBOT_JOB"] = "j1"  # every job refuses remember before it runs: nothing queued
+        self.assertIn("waits for the owner", self.refused(*self.NOTE))
+        os.environ["LEOBOT_READONLY"] = "1"
+        self.assertTrue(self.refused(*self.NOTE))
+
+    def test_for_everyone_needs_a_preference_or_decision(self):
+        self.as_bot()
+        self.assertEqual(self.refused("remember", "--bot", "cmo", "--type", "fact", "--for", "everyone",
+                                      "--text", "x"), "--for everyone and --replaces take a preference or decision")
+
+    def test_bot_fact_still_writes_at_once(self):
+        self.as_bot()
+        self.assertTrue(run_osctl("remember", "--bot", "cmo", "--text", "acme has 3 clinics")["ok"])
+        self.assertIn("[fact] acme has 3 clinics", memory.memory_path("cmo", "acme", self.root).read_text())
+        self.assertEqual(self.jobs.take_lessons(self.root, "c-1"), [])
+
+    def test_owner_notes_at_once(self):
+        r = run_osctl("remember", "--bot", "cmo", "--project", "acme", "--for", "everyone", "--type", "decision",
+                      "--text", "weekly review on mondays")
+        self.assertTrue(r["ok"], r)
+        self.assertIn("weekly review on mondays", memory.everyone_block("acme", self.root))
+        got = run_osctl("get-memory", "--bot", "cmo", "--project", "acme", "--for", "everyone")
+        self.assertIn("weekly review on mondays", got["memory"])
+
+    def test_shared_read_of_every_bot_list_refused(self):
+        memory.remember(memory.EVERYONE, "private rule", "acme", self.root, type="decision")
+        os.environ.update({"LEOBOT_WORKSPACE": "acme", "LEOBOT_SHARED": "1"})
+        r = run_osctl("read-file", "--path", "projects/acme/team/all/notes.md")
+        self.assertFalse(r["ok"], r)
+        self.assertNotIn("private rule", json.dumps(r))
+
+
 class OsctlRecall(TempRoot):
     def setUp(self):
         super().setUp()
