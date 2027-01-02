@@ -88,10 +88,46 @@ class SocialReadTest(unittest.TestCase):
         self.assertEqual(out["coverage"][0]["state"], "blocked")
 
     def test_values_after_flags(self):
-        fileops.social_read("web", "read", url="--path=agentreach-login")
+        fileops.social_read("reddit", "search", q="--path=demo-login")
         argv = self.argv()
-        self.assertIn("--url=--path=agentreach-login", argv)
+        self.assertIn("--q=--path=demo-login", argv)
         self.assertNotIn("--path", argv)
+
+    def test_url_must_be_http(self):
+        for bad in ("file:///etc/hosts", "--auto-connect", "javascript:alert(1)", "ftp://acme.example/x"):
+            with self.assertRaises(fileops.ActionError):
+                fileops.social_read("web", "read", url=bad)
+        fileops.social_read("web", "read", url="https://acme.example/page")
+        self.assertIn("--url=https://acme.example/page", self.argv())
+
+    def test_id_and_user_never_flag_like(self):
+        for kw in ({"id": "--exec=x"}, {"user": "-v"}):
+            with self.assertRaises(fileops.ActionError):
+                fileops.social_read("youtube", "comments", **kw)
+
+    def test_deadline_shorter_than_timeout(self):
+        fileops.social_read("reddit", "search", q="demo")
+        argv = self.argv()
+        dl = float(next(a for a in argv if a.startswith("--deadline=")).split("=", 1)[1])
+        self.assertLess(dl, fileops.SOCIAL_TIMEOUT_SECONDS)
+
+    def test_timeout_kills_the_group_and_cleans_up(self):
+        slow = self.dir / "slow"
+        slow.write_text("#!/bin/sh\n"
+                        "if [ \"$1\" = cleanup ]; then echo cleaned > \"$0.cleanup\"; echo '{}'; exit 0; fi\n"
+                        "sleep 30 &\necho $! > \"$0.child\"\nwait\n")
+        slow.chmod(slow.stat().st_mode | stat.S_IXUSR)
+        with mock.patch.dict(os.environ, {"SOCIAL_ROUTER": str(slow)}), \
+                mock.patch.object(fileops, "SOCIAL_TIMEOUT_SECONDS", 1):
+            with self.assertRaises(fileops.ActionError) as cm:
+                fileops.social_read("reddit", "search", q="demo")
+        self.assertIn("timed out", str(cm.exception))
+        self.assertTrue(Path(str(slow) + ".cleanup").exists())
+        child = int(Path(str(slow) + ".child").read_text())
+        import time
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
 
     def test_bad_platform_or_action_refused(self):
         for plat, act in (("--path", "search"), ("reddit", "--fresh"), ("Reddit;rm", "search")):
