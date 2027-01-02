@@ -56,6 +56,7 @@ WHOLE_CHARS = 3000
 REPLACED_KEEP = 20  # replaced lines a file keeps; past it the oldest goes
 EVERYONE = "*"  # in place of a bot id: the list every bot of a workspace reads
 ALL_CHARS = 3000  # live lines of that list, newlines included: it goes on every card whole
+QUOTE_MAX = 150  # the owner's own words a noted lesson rests on
 INDEX_RELPATH = Path("database") / "data" / "memory.db"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -63,6 +64,11 @@ _LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\]
 _REPLACED_RE = re.compile(r" · replaced (\d{4}-\d{2}-\d{2})$")
 FULL = "memory is full of decisions and preferences; forget one first"
 ALL_FULL = "the list every bot here reads is full: forget a line in Settings first"
+CHANGED = "That line changed since: see its memory in Settings."
+_SAID = ' · said: "{}"'
+# Curly quotes and apostrophes as typed on a phone or a Mac, read as the straight ones.
+_STRAIGHT = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'", "\u201c": '"',
+                           "\u201d": '"', "\u201e": '"', "\u201f": '"', "\u00ab": '"', "\u00bb": '"'})
 
 
 def _probe_fts5():
@@ -248,6 +254,84 @@ def _room_for(bot_id, kept, new):
             raise ValueError(FULL)
         kept = [e for i, e in enumerate(kept) if i not in drop]
     return kept
+
+
+def note_line(type, text, quote=None, today=None):
+    """The file line of a noted lesson: `- YYYY-MM-DD [type] <text> · said: "<quote>"`
+    (no said part without a quote). ValueError for anything that cannot be one."""
+    if type not in PINNED:
+        raise ValueError("a noted lesson is a preference or a decision")
+    clean = " ".join((text or "").split())
+    if not clean:
+        raise ValueError("empty memory")
+    if len(clean) > LINE_MAX:
+        raise ValueError(f"memory line over {LINE_MAX} chars; keep it to one lesson")
+    said = " ".join((quote or "").split()).replace('"', "'")
+    if len(said) > QUOTE_MAX:
+        raise ValueError(f"--quote over {QUOTE_MAX} chars: quote only the words it rests on")
+    line = f"- {(today or date.today()).isoformat()} [{type}] {clean}" + (_SAID.format(said) if said else "")
+    if parse(line).replaced:
+        raise ValueError("a lesson never ends with a replaced mark")
+    return line
+
+
+def note(bot_id, text, project=None, root=ROOT, *, type, quote=None, replaces=None, today=None,
+         expected_instance=None):
+    """Save one lesson (see note_line) in a bot's memory or, for EVERYONE, the every-bot list.
+    `replaces`: part of exactly one live line there, which is marked replaced. Returns
+    {"line", "replaced" (that line as it was, or None), "path"}, or {"duplicate": True} when
+    the same lesson is already there."""
+    today = today or date.today()
+    line = note_line(type, text, quote, today)
+    new = parse(line)
+    with _writing(bot_id, project, root, False, expected_instance) as (path, kept):
+        if any(not e.replaced and (e.type, e.text) == (new.type, new.text) for e in kept):
+            return {"duplicate": True}
+        old = None
+        part = " ".join((replaces or "").split()).casefold()
+        if replaces is not None:
+            hits = [i for i, e in enumerate(kept) if part and not e.replaced and part in e.text.casefold()]
+            if not hits:
+                raise ValueError("--replaces matches no line")
+            if len(hits) > 1:
+                raise ValueError(f"--replaces matches {len(hits)} lines: quote more of the one you mean")
+            old = kept[hits[0]].line
+            kept = [*kept[:hits[0]], parse(f"{old.rstrip()} · replaced {today.isoformat()}"), *kept[hits[0] + 1:]]
+        _write(path, _room_for(bot_id, kept, new) + [new])
+    return {"line": line, "replaced": old, "path": str(path.relative_to(Path(root)))}
+
+
+def undo_note(bot_id, line, project=None, root=ROOT, restore=None):
+    """Take back one noted lesson: remove `line` and make `restore` (the line it replaced, as it
+    was) live again. ValueError CHANGED, and nothing written, when `line` is gone."""
+    path = memory_path(bot_id, project, root)
+    target = (line or "").strip()
+    with locked(path):
+        kept = _read(path)
+        at = next((i for i, e in enumerate(kept) if e.line.strip() == target), None)
+        if at is None:
+            raise ValueError(CHANGED)
+        del kept[at]
+        back = (restore or "").strip()
+        for i, e in enumerate(kept):
+            if back and e.replaced and _REPLACED_RE.sub("", e.line.rstrip()) == back:
+                kept[i] = parse(back)
+                break
+        _write(path, kept)
+        if bot_id != EVERYONE:
+            sync_file(path, root, force=True)
+    return "Undone: no longer noted."
+
+
+def _said_form(text):
+    return " ".join(str(text or "").translate(_STRAIGHT).casefold().split())
+
+
+def said_in(quote, texts):
+    """Whether `quote` is in one of `texts`, read loosely: case, spacing and curly quotes aside,
+    and without the quote marks or end punctuation a bot wraps it in. Under 3 chars: never."""
+    q = _said_form(quote).strip(" \"'").rstrip(".,;:!?\u2026").strip(" \"'")
+    return len(q) >= 3 and any(q in _said_form(t) for t in texts or () if isinstance(t, str))
 
 
 def forget(bot_id, line, project=None, root=ROOT, shared=False):

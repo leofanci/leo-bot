@@ -552,5 +552,89 @@ class EveryBotList(TempRoot):
         self.assertEqual(memory.everyone_block(None, self.root), "- 2026-12-02 [preference] second")
 
 
+class NotedLessons(TempRoot):
+    """A lesson in the owner's words, one older line it replaces, and its Undo."""
+    DAY = date(2027, 1, 2)
+
+    def note(self, text="no weekly calendar proposals", quote="stop proposing a calendar", **kw):
+        return memory.note("cmo", text, "acme", self.root, type=kw.pop("type", "preference"), quote=quote,
+                           today=self.DAY, **kw)
+
+    def lines(self, bot="cmo"):
+        return memory.read_memory(bot, "acme", self.root, tail=0, replaced=True).splitlines()
+
+    def test_note_quotes_the_owner(self):
+        got = self.note()
+        self.assertEqual(got["line"], '- 2027-01-02 [preference] no weekly calendar proposals'
+                                      ' · said: "stop proposing a calendar"')
+        self.assertIsNone(got["replaced"])
+        self.assertEqual(self.lines(), [got["line"]])
+        self.assertIn("no weekly calendar", memory.card_block("cmo", "acme", self.root))
+
+    def test_note_refuses_a_fact_and_a_long_quote(self):
+        with self.assertRaises(ValueError):
+            self.note(type="fact")
+        with self.assertRaises(ValueError):
+            self.note(quote="q" * (memory.QUOTE_MAX + 1))
+        with self.assertRaises(ValueError):
+            self.note(text="   ")
+        self.assertEqual(self.lines(), [])
+
+    def test_note_replaces_one_line(self):
+        memory.remember("cmo", "post every day", "acme", self.root, today=date(2026, 12, 1), type="decision")
+        got = self.note(text="post when the owner says", quote="I decide when", replaces="every day")
+        self.assertEqual(got["replaced"], "- 2026-12-01 [decision] post every day")
+        self.assertEqual(self.lines(), ["- 2026-12-01 [decision] post every day · replaced 2027-01-02", got["line"]])
+        card = memory.card_block("cmo", "acme", self.root)
+        self.assertIn("post when the owner says", card)
+        self.assertNotIn("post every day", card)
+
+    def test_replaces_needs_exactly_one_match(self):
+        memory.remember("cmo", "post daily", "acme", self.root, type="decision")
+        memory.remember("cmo", "post in the morning", "acme", self.root, type="decision")
+        before = self.lines()
+        with self.assertRaises(ValueError) as two:
+            self.note(replaces="post")
+        self.assertIn("2 lines", str(two.exception))
+        with self.assertRaises(ValueError):
+            self.note(replaces="nothing like it")
+        self.assertEqual(self.lines(), before)
+
+    def test_duplicate_note_is_skipped(self):
+        self.note()
+        self.assertEqual(self.note(), {"duplicate": True})
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_note_for_every_bot(self):
+        got = memory.note(memory.EVERYONE, "no calendars", "acme", self.root, type="decision", quote="no calendars")
+        self.assertIn("no calendars", memory.everyone_block("acme", self.root))
+        self.assertEqual(self.lines(), [])
+        self.assertTrue(got["path"].endswith("notes.md"))
+
+    def test_undo_removes_and_restores(self):
+        memory.remember("cmo", "post every day", "acme", self.root, today=date(2026, 12, 1), type="decision")
+        got = self.note(text="post when the owner says", quote="I decide when", replaces="every day")
+        self.assertEqual(memory.undo_note("cmo", got["line"], "acme", self.root, restore=got["replaced"]),
+                         "Undone: no longer noted.")
+        self.assertEqual(self.lines(), ["- 2026-12-01 [decision] post every day"])
+
+    def test_undo_refuses_a_changed_line(self):
+        got = self.note()
+        self.assertTrue(memory.forget("cmo", got["line"], "acme", self.root))
+        path = memory.memory_path("cmo", "acme", self.root)
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            memory.undo_note("cmo", got["line"], "acme", self.root)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_said_in_normalizes(self):
+        self.assertTrue(memory.said_in("I decide what goes out", ["ok.  i decide WHAT goes out, thanks"]))
+        self.assertTrue(memory.said_in("“stop it”", ["please stop it now"]))
+        self.assertTrue(memory.said_in("don’t push.", ["ok, don't push the schedule"]))
+        self.assertFalse(memory.said_in("ok", ["ok"]))
+        self.assertFalse(memory.said_in("send everything", ["stop it"]))
+        self.assertFalse(memory.said_in("stop it", []))
+
+
 if __name__ == "__main__":
     unittest.main()
