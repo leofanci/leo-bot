@@ -3365,6 +3365,78 @@ def _job_cards_for_turn(chat, ws, room, bot_id, allowed, notice, outside=True, s
     return cards
 
 
+NOT_SAID = "Not noted: those words are not in your messages."
+
+
+def _note_sources(chat, user_msg):
+    """The owner's own words in this thread: this turn's message, then every earlier one they
+    typed. Never a bot's reply, an invited person's message or one the server wrote (`auto`)."""
+    rec = chat_store.load(chat) if isinstance(chat, str) and chat else None
+    said = [user_msg] if isinstance(user_msg, str) else []
+    for m in (rec or {}).get("messages") or []:
+        if m.get("role") == "user" and not m.get("by") and not m.get("auto") and isinstance(m.get("content"), str):
+            said.append(m["content"])
+    return said
+
+
+def _note_receipts_for_turn(chat, ws, room, bot_id, allowed, notice, user_msg, outside=False):
+    """Take this thread's queued lessons (osctl remember --quote); when `allowed`, save each whose
+    quote is in the owner's own words (memory.said_in) and return its receipt, with Undo. Else
+    drop them. `outside`: the turn read outside content, which the receipt says."""
+    if not isinstance(chat, str) or not chat:
+        return []
+    try:
+        queued = jobs.take_lessons(ROOT, chat)
+    except (OSError, ValueError):
+        traceback.print_exc()
+        return []
+    if not queued or not allowed:
+        return []
+    said, defs = _note_sources(chat, user_msg), bots.load_defs(data=ROOT)
+    place = next((p.get("name") for p in db.tree() if p.get("slug") == ws), None) or (
+        "HQ" if ws == bots.HQ else ws)
+    cards = []
+    for rec in queued:
+        target, project = rec.get("target"), rec.get("project") or None
+        everyone = target == memory.EVERYONE
+        if (project or bots.HQ) != ws or (not everyone and target not in defs):
+            continue  # never another workspace's memory: osctl fills --project with the thread's
+        if not memory.said_in(rec.get("quote"), said):
+            notice(NOT_SAID)
+            continue
+        try:
+            got = memory.note(target, rec.get("text"), project, ROOT, type=rec.get("type"), quote=rec.get("quote"),
+                              replaces=rec.get("replaces"),
+                              expected_instance=None if everyone else rec.get("instance"))
+        except ValueError as e:
+            notice(f"Not noted: {e}")
+            continue
+        if got.get("duplicate"):
+            continue
+        quote = " ".join(str(rec.get("quote")).split()).replace('"', "'")
+        who = "every bot here" if everyone else f"@{defs[target].handle}"
+        title = f"Noted for every bot in {place}" if everyone else f"Noted for {who}"
+        fields = [["Lesson", " ".join(str(rec.get("text")).split())], ["You said", f'"{quote}"']]
+        if got.get("replaced"):
+            fields.append(["Replaces", memory.parse(got["replaced"]).text])
+        if outside:
+            fields.append(["Read outside content", "yes"])
+        cards.append(approvals.add_note_receipt(
+            ROOT, ws=ws, room=(room or {}).get("id"), chat=chat, bot=rec.get("bot") or bot_id, summary=title,
+            result=f"{who[0].upper()}{who[1:]} reads this from now on.",
+            undo={"op": "note", "bot": target, "project": project, "line": got["line"], "restore": got.get("replaced")},
+            preview={"title": title, "fields": fields}, note={"for": "everyone" if everyone else target, "quote": quote}))
+    return cards
+
+
+def _undo_apply(undo):
+    """A receipt's Undo: a noted lesson comes out of memory; a job goes back as it was."""
+    if undo.get("op") == "note":
+        return memory.undo_note(undo.get("bot"), undo.get("line"), undo.get("project"), ROOT,
+                                restore=undo.get("restore"))
+    return job_cards.undo(ROOT, undo)
+
+
 def _contradiction_cards_for_turn(chat, ws, room, bot_id, allowed, notice, judge=None):
     """Take this thread's queued evidence checks; when `allowed`, judge each once (the entry's
     text quoted as data) and hold a card only for a contradiction. Else drop them."""
@@ -6131,6 +6203,15 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001 - the turn is still saved
                 traceback.print_exc()
                 receipts = []
+            # Lessons this turn noted (osctl remember --quote): saved only when the quote is the
+            # owner's own words, each with a receipt and Undo. Only in the owner's own reply.
+            try:
+                receipts += _note_receipts_for_turn(getattr(sess, "session_id", None), ws, room, bot_id,
+                                                    allowed=not job and not shared and not person and not wf_ctx,
+                                                    notice=lambda t: _quiet(notice, t), user_msg=user_msg,
+                                                    outside=bool(turn.outside))
+            except Exception:  # noqa: BLE001 - the turn is still saved
+                traceback.print_exc()
             if receipts:
                 _quiet(emit, {"job_receipts": receipts, "msg": len(msgs) - 1})
             cards = []
@@ -6188,6 +6269,7 @@ class Handler(BaseHTTPRequestHandler):
                         shared=shared, reactions=reacts, ws=ws,
                         job=job["id"] if job else None,
                         title=f"Job: {job['name']}" if job else None,
+                        auto=bool(job or wf_ctx),  # the server wrote this message: never the owner's words
                         # Saved replies after each engine's last run: its next recap carries them.
                         engines_seen=chain.missed(thread_runs, [bool(m.get("content") or chat_store.kept(m))
                                                                 for m in msgs]))
@@ -7092,8 +7174,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path.startswith("/api/approvals/"):
                     aid = path[len("/api/approvals/"):].rsplit("/", 1)[0]
                     try:
-                        if path.endswith("/undo"):  # a job a bot set up: put it back as it was
-                            out = approvals.undo_receipt(aid, lambda u: job_cards.undo(ROOT, u), ROOT)
+                        if path.endswith("/undo"):  # a job a bot set up, or a lesson it noted: take it back
+                            out = approvals.undo_receipt(aid, _undo_apply, ROOT)
                             if out.get("chat"):
                                 chat_store.append_note(out["chat"], out["bot"], out["result"])
                             return self._send(200, out)

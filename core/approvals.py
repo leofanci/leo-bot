@@ -51,9 +51,10 @@ KEEP = 200
 AUTO_KEEP = 86400  # a bot's own app runs are kept at least this long (its daily limit counts them)
 STATUSES = {"pending", "approved", "rejected", "answered", "superseded",
             "running", "done", "failed", "expired", "undone"}
-RECEIPT_TTL = 7 * 86400  # a job receipt offers Undo this long
+RECEIPT_TTL = 7 * 86400  # a job or note receipt offers Undo this long
 APP = "app_action"
 JOB = "job"
+NOTE = "note"  # a lesson a bot noted from the owner's words: a receipt only, never a card
 CONTRA = "contradiction"
 VERDICT = "verdict"
 HELD = (APP, JOB, CONTRA, VERDICT)  # answered only through their own card
@@ -558,10 +559,25 @@ def add_job_receipt(root=bots.ROOT, *, ws, room, chat, bot, job_id, summary, res
     return rec
 
 
+def add_note_receipt(root=bots.ROOT, *, ws, room, chat, bot, summary, result, undo, preview, note):
+    """Record a lesson a bot noted and the server already saved (`note`: {"for": "everyone" or a
+    bot id, "quote"}): no card to answer, only an Undo (memory.undo_note) the owner can run once."""
+    now = time.time()
+    rec = {"id": uuid.uuid4().hex[:12], "kind": NOTE, "ws": ws, "room": room, "chat": chat,
+           "bot": bot, "status": "done", "created": now, "resolved": now, "receipt": True,
+           "undo": undo, "summary": str(summary)[:SUMMARY_MAX], "result": str(result)[:SUMMARY_MAX],
+           "preview": preview, "note": note}
+    with LOCK:
+        rows = load(root)
+        rows.append(rec)
+        _save(root, rows)
+    return rec
+
+
 def receipts(root=bots.ROOT, ws=None, now=None):
-    """Job receipts that still offer Undo, newest first; `ws` other than HQ narrows."""
+    """Job and note receipts that still offer Undo, newest first; `ws` other than HQ narrows."""
     now = time.time() if now is None else now
-    rows = [r for r in load(root) if r.get("kind") == JOB and r.get("receipt") and r.get("status") == "done"
+    rows = [r for r in load(root) if r.get("kind") in (JOB, NOTE) and r.get("receipt") and r.get("status") == "done"
             and r.get("undo")
             and now - (r.get("created") or 0) <= RECEIPT_TTL and (not ws or ws == bots.HQ or r.get("ws") == ws)]
     return sorted(rows, key=lambda r: r.get("created") or 0, reverse=True)
@@ -642,7 +658,7 @@ def undo_receipt(aid, apply, root=bots.ROOT, now=None):
             raise ValueError("too old to undo: change it in Settings, All bots")
         line = apply(r.get("undo") or {})
         r.update(status="undone", result=str(line)[:SUMMARY_MAX], undone=now)
-    return _mutate_held(aid, root, fn, kinds=(JOB,))
+    return _mutate_held(aid, root, fn, kinds=(JOB, NOTE))
 
 
 def add_contradiction(root=bots.ROOT, *, ws, room, chat, bot, contra, summary, preview):
