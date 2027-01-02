@@ -192,6 +192,24 @@ class Consolidate(unittest.TestCase):
             mc.maybe_start(self.root, "acme", "cmo").join(5)
         self.assertEqual(run.call_count, 2)
 
+    def test_replaced_lines_are_not_sent_and_are_written_back(self):
+        gone = ["- 2026-08-01 [preference] old zebra rule · replaced 2026-09-01",
+                "- 2026-08-02 [decision] old yak plan · replaced 2026-09-02"]
+        self.path.write_text(self.before_text + "".join(ln + "\n" for ln in gone))
+        self.assertEqual(mc.consolidate(self.root, "acme", "cmo", engine=self.fake(self.merged)), "done")
+        self.assertNotIn("zebra", self.fake_calls[0][1])
+        self.assertNotIn("yak", self.fake_calls[0][1])
+        lines = self.path.read_text().splitlines()
+        self.assertEqual(lines[-2:], gone)
+        self.assertEqual(len(memory.entries("cmo", "acme", self.root)), 200)
+
+    def test_long_noted_preference_passes_the_check(self):
+        said = '- 2026-09-04 [preference] ' + "p" * 300 + ' · said: "' + "q" * 90 + '"'
+        before = [memory.parse(ln) for ln in (said, "- 2026-09-05 [fact] a", "- 2026-09-05 [fact] a")]
+        self.assertEqual(mc.check(before, f"{said}\n- 2026-09-05 [fact] a"), [said, "- 2026-09-05 [fact] a"])
+        long_fact = "- 2026-09-05 [fact] " + "f" * (memory.LINE_MAX + 1)
+        self.assertIsNone(mc.check(before, f"{said}\n{long_fact}"))
+
     def tearDown(self):
         mc._LAST.clear()
 

@@ -7,7 +7,9 @@ Files stay the source of truth, at the paths `core/bots.py` documents:
   projects/<slug>/team/shared/<bot>.md  its team memory
 
 One entry per line: `- YYYY-MM-DD [type] text`, type one of fact, preference,
-decision. A line without a type (older files, hand edits) reads as a fact. Every
+decision. A line without a type (older files, hand edits) reads as a fact. A line a
+newer one replaced ends with ` · replaced YYYY-MM-DD`: it stays in the file for the owner
+to see, and never reaches a prompt, recall or the index. Every
 write to a file holds `<file>.lock`, so a background tidy-up never loses an entry
 that landed while it ran.
 
@@ -46,10 +48,12 @@ HITS_IN_CARD = 5
 # A memory this small goes on the card whole: the model reads every entry and judges what
 # matters, so no search wording (and no engine) decides what it sees.
 WHOLE_CHARS = 3000
+REPLACED_KEEP = 20  # replaced lines a file keeps; past it the oldest goes
 INDEX_RELPATH = Path("database") / "data" / "memory.db"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\] )?(.*)$")
+_REPLACED_RE = re.compile(r" · replaced (\d{4}-\d{2}-\d{2})$")
 FULL = "memory is full of decisions and preferences; forget one first"
 
 
@@ -81,6 +85,7 @@ class Entry:
     type: str
     text: str
     line: str  # the exact file line
+    replaced: str = ""  # the date a newer line replaced it; "" while it is live
 
 
 def parse(line):
@@ -89,7 +94,10 @@ def parse(line):
         return None
     m = _LINE_RE.match(line)
     if m:
-        return Entry(m.group(1), m.group(2) or "fact", m.group(3), line)
+        text, gone = m.group(3), _REPLACED_RE.search(m.group(3).rstrip())
+        if gone:
+            return Entry(m.group(1), m.group(2) or "fact", text.rstrip()[:gone.start()], line, gone.group(1))
+        return Entry(m.group(1), m.group(2) or "fact", text, line)
     s = line.strip()
     return Entry("", "fact", s[2:] if s.startswith("- ") else s, line)
 
@@ -123,8 +131,19 @@ def _read(path):
     return [e for e in map(parse, lines) if e]
 
 
+def _live(path):
+    return [e for e in _read(path) if not e.replaced]
+
+
+def _trim_replaced(entries):
+    """`entries` keeping only the newest REPLACED_KEEP replaced ones (by the date replaced)."""
+    gone = sorted((i for i, e in enumerate(entries) if e.replaced), key=lambda i: entries[i].replaced)
+    drop = set(gone[:max(0, len(gone) - REPLACED_KEEP)])
+    return [e for i, e in enumerate(entries) if i not in drop]
+
+
 def _write(path, entries):
-    _bots()._atomic_write(Path(path), "".join(e.line + "\n" for e in entries))
+    _bots()._atomic_write(Path(path), "".join(e.line + "\n" for e in _trim_replaced(entries)))
 
 
 @contextlib.contextmanager
@@ -143,15 +162,22 @@ def locked(path):
 
 
 def entries(bot_id, project=None, root=ROOT, shared=False):
-    """Every entry in file order; [] when the file is missing or the scope invalid."""
+    """Every live entry in file order (replaced lines left out); [] when the file is missing
+    or the scope invalid."""
+    return [e for e in all_entries(bot_id, project, root, shared) if not e.replaced]
+
+
+def all_entries(bot_id, project=None, root=ROOT, shared=False):
+    """Every entry in file order, replaced lines too (the owner's view in Settings)."""
     try:
         return _read(memory_path(bot_id, project, root, shared))
     except ValueError:
         return []
 
 
-def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False):
-    lines = [e.line for e in entries(bot_id, project, root, shared)]
+def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False, replaced=False):
+    got = all_entries if replaced else entries
+    lines = [e.line for e in got(bot_id, project, root, shared)]
     return "\n".join(lines[-tail:]) if tail else "\n".join(lines)
 
 
@@ -291,7 +317,7 @@ def _sync(conn, path, root, force):
     conn.executemany(
         "INSERT INTO entries (path, workspace, scope, bot, date, type, line, text)"
         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        [(rel, ws, scope, bot, e.date, e.type, e.line, e.text) for e in _read(path)])
+        [(rel, ws, scope, bot, e.date, e.type, e.line, e.text) for e in _live(path)])
     conn.execute("INSERT INTO files (path, mtime_ns, size) VALUES (?, ?, ?)", (rel, *sig))
 
 
@@ -426,8 +452,8 @@ def _fts(path, root, terms, limit):
 
 
 def _scan(path):
-    """Every entry, newest first (the no-FTS5 fallback ranks them all)."""
-    return [e.line for e in reversed(_read(path))]
+    """Every live entry, newest first (the no-FTS5 fallback ranks them all)."""
+    return [e.line for e in reversed(_live(path))]
 
 
 def _fit(lines, budget=RECALL_CHARS):

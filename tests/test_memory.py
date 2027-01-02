@@ -470,5 +470,44 @@ class OsctlRecall(TempRoot):
         self.assertEqual(self.texts(r), ["PRIVATE pricing"])
 
 
+class ReplacedLines(TempRoot):
+    """A line a newer one replaced stays in its file, marked, and never reaches a prompt."""
+
+    def write(self, *lines):
+        path = memory.memory_path("cmo", "acme", self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(ln + "\n" for ln in lines), encoding="utf-8")
+        return path
+
+    def test_parse_reads_the_marker(self):
+        e = memory.parse("- 2026-12-01 [preference] short posts · replaced 2027-01-02")
+        self.assertEqual((e.type, e.text, e.replaced), ("preference", "short posts", "2027-01-02"))
+        self.assertEqual(memory.parse("- 2026-12-01 [preference] short posts").replaced, "")
+
+    def test_replaced_line_never_reaches_a_card(self):
+        self.write("- 2026-12-01 [preference] short zebra posts · replaced 2027-01-02",
+                   "- 2027-01-02 [preference] long posts")
+        for text in (memory.card_block("cmo", "acme", self.root, query="zebra"),
+                     memory.whole_block("cmo", "acme", self.root),
+                     "\n".join(memory.recall("cmo", "short zebra", "acme", self.root)),
+                     memory.read_memory("cmo", "acme", self.root, tail=0)):
+            self.assertNotIn("zebra", text)
+        self.assertIn("long posts", memory.whole_block("cmo", "acme", self.root))
+        self.assertIn("short zebra posts · replaced 2027-01-02",
+                      memory.read_memory("cmo", "acme", self.root, tail=0, replaced=True))
+        self.assertEqual(len(memory.all_entries("cmo", "acme", self.root)), 2)
+        self.assertEqual(len(memory.entries("cmo", "acme", self.root)), 1)
+
+    def test_remember_keeps_replaced_lines_and_trims_the_oldest(self):
+        old = [f"- 2026-11-{d:02d} [preference] rule {d} · replaced 2026-12-{d:02d}" for d in range(1, 22)]
+        path = self.write(*old)
+        memory.remember("cmo", "a new fact", "acme", self.root, today=date(2027, 1, 2))
+        lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), memory.REPLACED_KEEP + 1)
+        self.assertNotIn(old[0], lines)  # the oldest replaced line went
+        self.assertIn(old[-1], lines)
+        self.assertEqual(lines[-1], "- 2027-01-02 [fact] a new fact")
+
+
 if __name__ == "__main__":
     unittest.main()

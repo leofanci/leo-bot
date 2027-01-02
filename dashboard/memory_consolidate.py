@@ -49,7 +49,9 @@ def check(before, text):
     pinned_out, dates_out = [], set()
     for ln in lines:
         e = memory.parse(ln)
-        if not _STRICT.match(ln) or len(e.text) > memory.LINE_MAX or e.date not in dates:
+        # A pinned line is compared exactly below, so a long noted one (its quote included) passes.
+        if not _STRICT.match(ln) or e.date not in dates or (
+                e.type not in memory.PINNED and len(e.text) > memory.LINE_MAX):
             return None
         dates_out.add(e.date)
         if e.type in memory.PINNED:
@@ -73,7 +75,10 @@ def consolidate(root, ws, bot, shared=False, records=None, engine=None):
         snapshot = path.read_text(encoding="utf-8")
     except (OSError, ValueError):
         return "below"
-    before = [e for e in map(memory.parse, snapshot.splitlines()) if e]
+    every = [e for e in map(memory.parse, snapshot.splitlines()) if e]
+    # A replaced line is the owner's record, not memory: never sent, written back as it was.
+    before, gone = [e for e in every if not e.replaced], [e.line for e in every if e.replaced]
+    sent = "".join(e.line + "\n" for e in before) if gone else snapshot
     if len(before) < memory.CONSOLIDATE_AT:
         return "below"
     if spend.refusal(ws, "owner", records=records):
@@ -85,7 +90,7 @@ def consolidate(root, ws, bot, shared=False, records=None, engine=None):
     if "complete" not in eng.supports:
         return "no-engine"
     try:
-        out = eng.complete_metered(PROMPT, snapshot, MODEL)
+        out = eng.complete_metered(PROMPT, sent, MODEL)
     except EngineRefused:
         return "no-engine"
     except Exception:  # noqa: BLE001 - the engine's own failure: nothing written
@@ -114,7 +119,7 @@ def consolidate(root, ws, bot, shared=False, records=None, engine=None):
         if current != snapshot:
             return "file-changed"
         bots._atomic_write(path.with_name(path.name + ".bak"), snapshot)
-        bots._atomic_write(path, "".join(ln + "\n" for ln in lines))
+        bots._atomic_write(path, "".join(ln + "\n" for ln in lines + gone))
         memory.sync_file(path, root, force=True)
     return "done"
 
