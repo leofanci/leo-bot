@@ -89,7 +89,7 @@ _CANVAS_SHARED_BLOCKED = frozenset({"delete-canvas", "delete-list", "update-canv
 # A consulted teammate (LEOBOT_READONLY) may only look things up; the lead saves.
 _READ_ONLY_CMDS = {"tree", "get-project", "get-posts", "read-file", "get-id-catalog",
                    "resolve-id", "get-memory", "recall", "get-busy", "get-subsections",
-                   "get-brief-spec", "get-voice", "research-signal", "list-assumptions", "get-skill", "code-context",
+                   "get-brief-spec", "get-voice", "research-signal", "social-read", "list-assumptions", "get-skill", "code-context",
                    # A job run's own notepad (core/jobs.py): no content changes, so any mode keeps it.
                    "job-note",
                    # Canvas and list reads go through the server, which labels outside content.
@@ -98,7 +98,7 @@ _READ_ONLY_CMDS = {"tree", "get-project", "get-posts", "read-file", "get-id-cata
 # like WebSearch (chat_session.APPS_USED_ENV). That thread runs an ALLOWLIST: a new command
 # is refused there until it is added to _LOCAL_CMDS (tests/test_jobs.py fails on any
 # command in neither set).
-_NETWORK_CMDS = frozenset({"research-signal"})
+_NETWORK_CMDS = frozenset({"research-signal", "social-read"})
 _LOCAL_CMDS = frozenset({
     "add-evidence", "code-context", "add-feature", "add-post", "add-slide", "add-subsection", "create-activity",
     "create-brief-spec", "create-channel", "create-experiment", "create-intake", "create-memo",
@@ -123,7 +123,7 @@ _PRIVATE_SUFFIXES = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sq
 # A shared thread (os_relay: an invited person can see it). It reads the team memory,
 # never the private memory of the owner's DMs, and the owner alone writes either from
 # outside it; files read only from this workspace's folder and the public repo docs.
-_SHARED_BLOCKED = {"remember", "research-signal", "extract-assumptions",  # research-signal sends text off the machine
+_SHARED_BLOCKED = {"remember", "research-signal", "social-read", "extract-assumptions",  # both send text off the machine
                    # A guest's question must not steer a read of the owner's code.
                    "code-context",
                    # Scheduled jobs: proposed from the owner's own threads only, never a job turn.
@@ -148,7 +148,7 @@ _AUTO_ALLOWED = frozenset({
     "create-strategy", "create-technical", "create-voice", "generate-brief", "generate-plan",
     "get-brief-spec", "get-busy", "get-id-catalog", "get-memory", "get-posts", "get-project",
     "get-skill", "get-subsections", "get-voice", "job-note", "list-assumptions", "list-jobs", "mark-done", "read-file", "recall",
-    "research-signal", "resolve-id", "revise-post", "set-status", "tree", "update-brief",
+    "research-signal", "resolve-id", "revise-post", "set-status", "social-read", "tree", "update-brief",
     "update-channel", "update-experiment", "update-feature", "update-memo", "update-milestone",
     "update-phase", "update-post", "update-profile", "update-project", "update-strategy",
     *(_CANVAS_CMDS - _CANVAS_AUTO_WAITS),
@@ -1146,6 +1146,22 @@ def _build_parser():
     p.add_argument("--query", required=True)
     p.add_argument("--max-clusters", type=int, default=5, dest="max_clusters")
     p.set_defaults(_run=lambda a: fileops.research_signal(a.query, max_clusters=a.max_clusters))
+
+    p = sub.add_parser("social-read",
+                       help="Read one social platform (reddit, youtube, tiktok, instagram, x, web) through "
+                            "the social router when it is installed: posts, comments, profiles, transcripts. "
+                            "Cite each item's url; read coverage before calling a platform quiet (empty and "
+                            "blocked differ). Example: social-read reddit search --q \"<topic>\"")
+    p.add_argument("platform", choices=fileops.SOCIAL_PLATFORMS)
+    p.add_argument("action", help="search, comments, post, subreddit, user, video, transcript, channel, "
+                                  "channel-videos, profile, posts, reels, videos, thread, read")
+    p.add_argument("--q", default=None, help="search words")
+    p.add_argument("--url", default=None)
+    p.add_argument("--id", dest="target_id", default=None, help="a video or post id")
+    p.add_argument("--user", default=None, help="a handle, channel or subreddit")
+    p.add_argument("--limit", type=int, default=25)
+    p.set_defaults(_run=lambda a: fileops.social_read(a.platform, a.action, q=a.q, url=a.url, id=a.target_id,
+                                                      user=a.user, limit=a.limit))
 
     p = sub.add_parser("get-posts", help="List posts, optionally filtered by profile")
     p.add_argument("--profile", default=None)
