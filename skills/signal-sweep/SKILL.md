@@ -21,10 +21,11 @@ Catch the few outside signals that should change a decision in this workspace, w
 
 ## Skills used
 `competitor-scan` and `icp-research` (load with `get-skill`). Web search, and connected-app reads when the workspace has them.
+Posts and comments on Reddit, YouTube, TikTok, Instagram or X: `osctl social-read <platform> <action>`, for example `social-read reddit search --q "<keywords>"`. A topic scan across forums: `osctl research-signal --query "<topic>"`. Cite each item's `url`, and read `coverage` before calling a platform quiet: empty and blocked are not the same. When either command is off or not installed, use web search.
 
 ## Body
 1. Read the notepad and the workspace intake: who the customer is, who the rivals are, what is being tested.
-2. Search for what the message names: rival pricing or launches, customer complaints, mentions of the problem.
+2. Search for what the message names: rival pricing or launches, customer complaints, mentions of the problem. Platform posts and comments through `social-read`, the rest through web search.
 3. Drop anything already in Recent noise or the Watch list.
 4. Score each new signal: does it touch a running experiment, the positioning or the price? Keep only those that do.
 5. For a signal you follow up on (a page to re-read, a claim to confirm), add one try. At 3 tries without a clear answer, stop and list it under High priority for the owner.

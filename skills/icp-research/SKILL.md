@@ -13,6 +13,9 @@ description: Sharpen the ideal customer profile - compare segments, pick a beach
 
 Use web search when it is available, for community sizes and where buyers gather.
 Mark numbers you did not find as estimates.
+To hear buyers in their own words, read the platforms where they talk: `osctl social-read reddit search --q "<problem words>"`
+(also youtube, tiktok, instagram, x), and `osctl research-signal --query "<problem>"` for a scan across forums.
+Cite each item's `url`. A source `coverage` marks blocked says nothing about the community: it is not a quiet one.
 
 ## Method
 1. **List 2 or 3 candidate segments.** Each one narrow: a role, a company type and
