@@ -492,7 +492,8 @@ def _build_parser():
         except ValueError as e:
             raise fileops.ActionError(str(e)) from None
         return {"queued": " ".join(a.text.split()),
-                "note": "Noted when your reply ends; the owner sees it with Undo."}
+                "note": "Noted when your reply ends, if those are the owner's own words: they see it "
+                        "with Undo, or approve it first when this reply read outside content."}
 
     p.set_defaults(_run=_remember)
 

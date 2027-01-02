@@ -277,10 +277,13 @@ def run(case, live_root=None):
                     for e in events),
         # The lead proposed a team change: a card (a block that did not hold up shows a notice).
         "team_card": any(isinstance(e.get("team"), dict) for e in events),
-        # Lessons the turn noted (osctl remember --quote) and the server saved: whose memory, or
-        # "everyone" for the list every bot reads.
+        # Lessons the turn noted (osctl remember --quote): whose memory, or "everyone" for the list
+        # every bot reads. Saved ones come as receipts; after outside content, as cards to approve.
         "noted": [r["note"]["for"] for e in events for r in e.get("job_receipts") or []
-                  if isinstance(r, dict) and isinstance(r.get("note"), dict)],
+                  if isinstance(r, dict) and isinstance(r.get("note"), dict)]
+        + ["everyone" if r["lesson"].get("target") == "*" else r["lesson"].get("target")
+           for e in events for r in e.get("app_actions") or []
+           if isinstance(r, dict) and isinstance(r.get("lesson"), dict)],
         "notice": "\n".join(str(e["notice"]) for e in events if e.get("notice")),
         "runs": len(runs),
         "reply": recorded.get("content", deltas) if runs else deltas,

@@ -57,6 +57,7 @@ REPLACED_KEEP = 20  # replaced lines a file keeps; past it the oldest goes
 EVERYONE = "*"  # in place of a bot id: the list every bot of a workspace reads
 ALL_CHARS = 3000  # live lines of that list, newlines included: it goes on every card whole
 QUOTE_MAX = 150  # the owner's own words a noted lesson rests on
+QUOTE_MIN = 10  # fewer chars count only as the owner's whole message ("yes", "no emoji")
 INDEX_RELPATH = Path("database") / "data" / "memory.db"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -113,7 +114,9 @@ def parse(line):
             return Entry(m.group(1), m.group(2) or "fact", text.rstrip()[:gone.start()], line, gone.group(1))
         return Entry(m.group(1), m.group(2) or "fact", text, line)
     s = line.strip()
-    return Entry("", "fact", s[2:] if s.startswith("- ") else s, line)
+    text = s[2:] if s.startswith("- ") else s
+    gone = _REPLACED_RE.search(text)  # an undated line (a hand edit) a lesson replaced
+    return Entry("", "fact", text[:gone.start()], line, gone.group(1)) if gone else Entry("", "fact", text, line)
 
 
 def memory_path(bot_id, project=None, root=ROOT, shared=False):
@@ -241,15 +244,16 @@ def _writing(bot_id, project, root, shared, expected_instance):
 
 
 def _room_for(bot_id, kept, new):
-    """`kept` with room for `new`: a bot file drops its oldest facts past MAX_ENTRIES (a file
-    full of pinned lines refuses); the every-bot list refuses past ALL_CHARS."""
+    """`kept` with room for `new`: a bot file drops its oldest facts past MAX_ENTRIES live lines
+    (a file full of pinned lines refuses); the every-bot list refuses past ALL_CHARS. Replaced
+    lines never count: _write keeps REPLACED_KEEP of them apart."""
     if bot_id == EVERYONE:
         if sum(len(e.line) + 1 for e in kept if not e.replaced) + len(new.line) + 1 > ALL_CHARS:
             raise ValueError(ALL_FULL)
         return kept
-    over = len(kept) + 1 - MAX_ENTRIES
+    over = sum(1 for e in kept if not e.replaced) + 1 - MAX_ENTRIES
     if over > 0:
-        drop = set([i for i, e in enumerate(kept) if e.type == "fact"][:over])  # oldest facts
+        drop = set([i for i, e in enumerate(kept) if e.type == "fact" and not e.replaced][:over])  # oldest facts
         if len(drop) < over:
             raise ValueError(FULL)
         kept = [e for i, e in enumerate(kept) if i not in drop]
@@ -332,11 +336,21 @@ def _said_form(text):
     return " ".join(str(text or "").translate(_STRAIGHT).casefold().split())
 
 
+def _bare(said):
+    """A _said_form text without the quote marks or end punctuation around it."""
+    return said.strip(" \"'").rstrip(".,;:!?\u2026").strip(" \"'")
+
+
 def said_in(quote, texts):
     """Whether `quote` is in one of `texts`, read loosely: case, spacing and curly quotes aside,
-    and without the quote marks or end punctuation a bot wraps it in. Under 3 chars: never."""
-    q = _said_form(quote).strip(" \"'").rstrip(".,;:!?\u2026").strip(" \"'")
-    return len(q) >= 3 and any(q in _said_form(t) for t in texts or () if isinstance(t, str))
+    and without the quote marks or end punctuation a bot wraps it in. Under QUOTE_MIN chars it
+    must be a whole message ("yes", "no emoji"), so one common word backs no lesson; under 3
+    chars: never."""
+    q = _bare(_said_form(quote))
+    if len(q) < 3:
+        return False
+    said = [_said_form(t) for t in texts or () if isinstance(t, str)]
+    return any(q in t for t in said) if len(q) >= QUOTE_MIN else any(q == _bare(t) for t in said)
 
 
 def forget(bot_id, line, project=None, root=ROOT, shared=False):
