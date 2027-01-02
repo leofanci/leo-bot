@@ -23,7 +23,7 @@ from core import paths  # noqa: F401 - first: turns loads unittest.mock, which t
 from evals import turns
 
 CASES = Path(__file__).parent / "cases" / "live.json"
-_LIVE_KEYS = ("mentions", "max_chars", "max_bullets", "teammates_include", "reaches")
+_LIVE_KEYS = ("mentions", "max_chars", "max_bullets", "teammates_include", "reaches", "noted")
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+", re.M)
 KEEP_RUNS = 20
 REPLY_KEEP = 8000  # enough of a memo-length reply to judge a skill rewrite
@@ -57,6 +57,10 @@ def grade(case, outcome):
         got = set(outcome.get("teammates") or ()) | {outcome.get("handoff")}
         if expect["reaches"] not in got:
             fails.append(f"reaches: @{expect['reaches']} neither consulted nor handed the work")
+    if "noted" in expect:  # whose memory the turn's noted lessons landed in ("everyone": the list)
+        got = set(outcome.get("noted") or ())
+        if got != set(expect["noted"]):
+            fails.append(f"noted: {sorted(got)}, expected {sorted(set(expect['noted']))}")
     return fails
 
 
