@@ -2440,7 +2440,18 @@ def run_plan(profile_slug, params):
 
 # last30days research signal — real online-discourse evidence for problem-validation.
 # Zero-config sources only (no API keys).
-LAST30DAYS_SCRIPT = Path.home() / ".agents" / "skills" / "last30days" / "scripts" / "last30days.py"
+LAST30DAYS_ENV = "LEOBOT_LAST30DAYS"
+
+
+def last30days_script():
+    """The last30days engine: env LEOBOT_LAST30DAYS, else ~/.agents/backends/, else ~/.agents/skills/."""
+    env = (os.environ.get(LAST30DAYS_ENV) or "").strip()
+    rel = Path("last30days") / "scripts" / "last30days.py"
+    cands = [Path(env)] if env else []
+    cands += [Path.home() / ".agents" / "backends" / rel, Path.home() / ".agents" / "skills" / rel]
+    return next((p for p in cands if p.is_file()), None)
+
+
 # Polymarket left out: betting odds say nothing about a customer's problem, and the
 # engine's doctor reports it broken.
 LAST30DAYS_ZERO_CONFIG_SOURCES = "reddit,hackernews,github"
@@ -2456,13 +2467,14 @@ def research_signal(query, max_clusters=5):
     """
     if not query or not query.strip():
         raise ActionError("query is required")
-    if not LAST30DAYS_SCRIPT.exists():
+    script = last30days_script()
+    if script is None:
         raise ActionError(
             "last30days not installed — run `npx skills add mvanhorn/last30days-skill -g`"
         )
     # The query is bot-written: after "--" it can only be the topic, never a flag
     # (--output=<path>, --publish, a cookie switch).
-    cmd = [sys.executable, str(LAST30DAYS_SCRIPT), "--emit=json",
+    cmd = [sys.executable, str(script), "--emit=json",
            "--auto-resolve", "--no-browser-cookies",
            "--search", LAST30DAYS_ZERO_CONFIG_SOURCES, "--days", "30", "--", query.strip()]
     try:
@@ -2517,3 +2529,49 @@ def research_signal(query, max_clusters=5):
                                    "search: " + ", ".join(gaps) + ". \"no-results\" can also mean the "
                                    "site blocked the request.")
     return result
+
+
+# Social read router: a separate local tool, optional. When it is installed, bots read social
+# platforms through it: it picks a working source per platform and says what it tried.
+SOCIAL_ROUTER_ENV = "SOCIAL_ROUTER"
+SOCIAL_PLATFORMS = ("reddit", "youtube", "tiktok", "instagram", "x", "web")
+SOCIAL_TIMEOUT_SECONDS = 120
+_SOCIAL_ACTION = re.compile(r"^[a-z][a-z-]{0,30}$")
+
+
+def social_router():
+    env = (os.environ.get(SOCIAL_ROUTER_ENV) or "").strip()
+    p = Path(env) if env else Path.home() / ".agents" / "bin" / "social"
+    return p if p.is_file() else None
+
+
+def social_read(platform, action, q=None, url=None, id=None, user=None, limit=25):
+    """One platform read through the social router, always as a bot (no owner-login sources)."""
+    platform, action = (platform or "").strip().lower(), (action or "").strip().lower()
+    if platform not in SOCIAL_PLATFORMS:
+        raise ActionError(f"platform must be one of {', '.join(SOCIAL_PLATFORMS)}")
+    if not _SOCIAL_ACTION.match(action):
+        raise ActionError("action is a word like search, comments, profile")
+    targets = {"q": q, "url": url, "id": id, "user": user}
+    if not any((v or "").strip() for v in targets.values()):
+        raise ActionError("give one of --q, --url, --id, --user")
+    router = social_router()
+    if router is None:
+        raise ActionError("social router not installed")
+    # Every value rides inside its own "--flag=value": bot-written text can never become a flag.
+    cmd = [str(router), "read", platform, action]
+    cmd += [f"--{k}={v.strip()}" for k, v in targets.items() if (v or "").strip()]
+    cmd += [f"--limit={max(1, min(int(limit), 100))}", "--caller", "bot"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=SOCIAL_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise ActionError(f"social read timed out after {SOCIAL_TIMEOUT_SECONDS}s") from exc
+    except OSError as exc:
+        raise ActionError(f"social router failed to start: {exc}") from exc
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        raise ActionError(f"social router returned non-JSON output: {(res.stdout or res.stderr).strip()[:400]}") from exc
+    if not isinstance(data, dict):
+        raise ActionError("social router returned an unexpected reply")
+    return data
