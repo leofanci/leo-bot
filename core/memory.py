@@ -285,8 +285,8 @@ def note(bot_id, text, project=None, root=ROOT, *, type, quote=None, replaces=No
     line = note_line(type, text, quote, today)
     new = parse(line)
     with _writing(bot_id, project, root, False, expected_instance) as (path, kept):
-        if any(not e.replaced and (e.type, e.text) == (new.type, new.text) for e in kept):
-            return {"duplicate": True}
+        if any(not e.replaced and (e.type, _lesson(e.text)) == (new.type, _lesson(new.text)) for e in kept):
+            return {"duplicate": True}  # the same lesson, whatever words it was said in
         old = None
         part = " ".join((replaces or "").split()).casefold()
         if replaces is not None:
@@ -299,6 +299,11 @@ def note(bot_id, text, project=None, root=ROOT, *, type, quote=None, replaces=No
             kept = [*kept[:hits[0]], parse(f"{old.rstrip()} · replaced {today.isoformat()}"), *kept[hits[0] + 1:]]
         _write(path, _room_for(bot_id, kept, new) + [new])
     return {"line": line, "replaced": old, "path": str(path.relative_to(Path(root)))}
+
+
+def _lesson(text):
+    """A line's text without the owner's words it rests on (` · said: "..."`)."""
+    return text.split(_SAID.format("")[:-1], 1)[0].casefold()
 
 
 def undo_note(bot_id, line, project=None, root=ROOT, restore=None):

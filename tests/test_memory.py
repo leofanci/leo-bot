@@ -465,6 +465,17 @@ class OsctlNotes(TempRoot):
         self.assertEqual(self.refused("remember", "--bot", "cmo", "--type", "fact", "--for", "everyone",
                                       "--text", "x"), "--for everyone and --replaces take a preference or decision")
 
+    def test_hq_bot_notes_for_hq_only(self):
+        instance = bots.load_defs(data=self.root)["cos"].instance
+        os.environ.update({osctl.MEMORY_ACTOR_ENV: f"cos:{instance}", "LEOBOT_CHAT": "c-1"})
+        self.assertEqual(self.refused("remember", "--bot", "cos", "--project", "acme", "--type", "decision",
+                                      "--quote", "weekly", "--text", "x"),
+                         "a lesson is noted where the owner said it: leave out --project")
+        self.assertTrue(run_osctl("remember", "--bot", "cos", "--type", "decision", "--quote", "weekly",
+                                  "--text", "x")["ok"])
+        [rec] = self.jobs.take_lessons(self.root, "c-1")
+        self.assertEqual((rec["project"], rec["ws"]), (None, bots.HQ))
+
     def test_bot_fact_still_writes_at_once(self):
         self.as_bot()
         self.assertTrue(run_osctl("remember", "--bot", "cmo", "--text", "acme has 3 clinics")["ok"])
@@ -750,6 +761,8 @@ class NotedLessons(TempRoot):
     def test_duplicate_note_is_skipped(self):
         self.note()
         self.assertEqual(self.note(), {"duplicate": True})
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(self.note(quote="other words of theirs"), {"duplicate": True})  # same lesson
         self.assertEqual(len(self.lines()), 1)
 
     def test_note_for_every_bot(self):

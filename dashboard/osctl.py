@@ -481,6 +481,8 @@ def _build_parser():
         # refuses remember before it runs (_AUTO_ALLOWED).
         if not (a.quote or "").strip():
             raise fileops.ActionError("a preference or decision needs --quote with the owner's exact words")
+        if (a.project or None) != _workspace():  # the server saves it only for the thread's workspace
+            raise fileops.ActionError("a lesson is noted where the owner said it: leave out --project")
         chat = (os.environ.get("LEOBOT_CHAT") or "").strip()
         try:
             memory.note_line(a.type, a.text, a.quote)

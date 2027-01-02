@@ -120,6 +120,13 @@ class NoteTurn(unittest.TestCase):
         approvals.undo_receipt(rec["id"], server._undo_apply, self.root)
         self.assertEqual([ln.split("] ", 1)[1] for ln in self.cmo_lines()], ["post every day"])
 
+    def test_old_note_receipt_points_to_memory(self):
+        [rec], _ = self.collect(self.thread(), "I decide what goes out", self.lesson())
+        with self.assertRaises(ValueError) as old:
+            approvals.undo_receipt(rec["id"], server._undo_apply, self.root, now=rec["created"] + approvals.RECEIPT_TTL + 1)
+        self.assertEqual(str(old.exception), "too old to undo: forget it in Settings, the bot's Memory")
+        self.assertEqual(len(self.cmo_lines()), 1)
+
     def test_outside_turn_says_so_on_the_receipt(self):
         [rec], _ = self.collect(self.thread(), "I decide what goes out", self.lesson(), outside=True)
         self.assertEqual(dict(rec["preview"]["fields"])["Read outside content"], "yes")

@@ -655,7 +655,8 @@ def undo_receipt(aid, apply, root=bots.ROOT, now=None):
         if not r.get("undo"):
             raise ValueError("This change can no longer be undone.")
         if now - (r.get("created") or 0) > RECEIPT_TTL:
-            raise ValueError("too old to undo: change it in Settings, All bots")
+            raise ValueError("too old to undo: forget it in Settings, the bot's Memory" if r.get("kind") == NOTE
+                             else "too old to undo: change it in Settings, All bots")
         line = apply(r.get("undo") or {})
         r.update(status="undone", result=str(line)[:SUMMARY_MAX], undone=now)
     return _mutate_held(aid, root, fn, kinds=(JOB, NOTE))
