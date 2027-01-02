@@ -1,4 +1,5 @@
-import io, json, subprocess, tempfile, unittest, contextlib
+import io, json, os, subprocess, tempfile, unittest, contextlib
+from unittest import mock
 from pathlib import Path
 
 import dashboard.fileops as fileops
@@ -41,12 +42,12 @@ class ResearchSignalTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.script = Path(self.tmp.name) / "last30days.py"
         self.script.write_text("# stub\n", encoding="utf-8")
-        self._orig_script_path = fileops.LAST30DAYS_SCRIPT
-        fileops.LAST30DAYS_SCRIPT = self.script
+        self._env = mock.patch.dict(os.environ, {"LEOBOT_LAST30DAYS": str(self.script)})
+        self._env.start()
         self._orig_run = subprocess.run
 
     def tearDown(self):
-        fileops.LAST30DAYS_SCRIPT = self._orig_script_path
+        self._env.stop()
         subprocess.run = self._orig_run
         self.tmp.cleanup()
 
@@ -136,8 +137,8 @@ class ResearchSignalTest(unittest.TestCase):
         self.assertIn("timed out", str(ctx.exception))
 
     def test_raises_when_script_missing(self):
-        fileops.LAST30DAYS_SCRIPT = Path(self.tmp.name) / "missing.py"
-        with self.assertRaises(fileops.ActionError) as ctx:
+        with mock.patch.dict(os.environ, {"LEOBOT_LAST30DAYS": ""}), \
+                mock.patch.object(Path, "home", lambda: Path(self.tmp.name)), self.assertRaises(fileops.ActionError) as ctx:
             fileops.research_signal("demo topic")
         self.assertIn("not installed", str(ctx.exception))
 
