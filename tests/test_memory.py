@@ -509,5 +509,48 @@ class ReplacedLines(TempRoot):
         self.assertEqual(lines[-1], "- 2027-01-02 [fact] a new fact")
 
 
+class EveryBotList(TempRoot):
+    """One list per workspace that every bot there reads: never a bot's file, never indexed."""
+
+    def test_list_lives_in_its_own_folder(self):
+        self.assertTrue(str(memory.memory_path(memory.EVERYONE, "acme", self.root))
+                        .endswith(os.path.join("projects", "acme", "team", "all", "notes.md")))
+        self.assertTrue(str(memory.memory_path(memory.EVERYONE, None, self.root))
+                        .endswith(os.path.join("team", "memory", "all", "notes.md")))
+        with self.assertRaises(ValueError):
+            memory.memory_path(memory.EVERYONE, "acme", self.root, shared=True)
+        with self.assertRaises(ValueError):
+            memory.memory_path("all/notes", "acme", self.root)
+
+    def test_list_is_never_indexed(self):
+        memory.remember(memory.EVERYONE, "weekly review on mondays", "acme", self.root, type="decision")
+        self.assertIn("weekly review", memory.read_memory(memory.EVERYONE, "acme", self.root, tail=0))
+        self.assertEqual(memory.recall("cmo", "weekly review", "acme", self.root), [])
+        self.assertNotIn(memory.memory_path(memory.EVERYONE, "acme", self.root), memory._memory_files(self.root))
+        with sqlite3.connect(self.root / memory.INDEX_RELPATH) as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM entries WHERE path LIKE '%all/notes.md'")
+                             .fetchone()[0], 0)
+
+    def test_list_refuses_when_full(self):
+        path = memory.memory_path(memory.EVERYONE, "acme", self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        filler = "- 2026-12-01 [decision] " + "x" * (memory.ALL_CHARS - 80)
+        path.write_text(filler + "\n- 2026-11-01 [decision] " + "o" * 500 + " · replaced 2026-12-01\n")
+        memory.remember(memory.EVERYONE, "fits", "acme", self.root, type="decision")  # the replaced line is free
+        with self.assertRaises(ValueError) as e:
+            memory.remember(memory.EVERYONE, "y" * 50, "acme", self.root, type="decision")
+        self.assertEqual(str(e.exception), memory.ALL_FULL)
+        self.assertTrue(memory.forget(memory.EVERYONE, filler, "acme", self.root))
+
+    def test_everyone_block_newest_first(self):
+        self.assertEqual(memory.everyone_block("acme", self.root), "")
+        memory.remember(memory.EVERYONE, "first", "acme", self.root, today=date(2026, 12, 1), type="preference")
+        memory.remember(memory.EVERYONE, "second", None, self.root, today=date(2026, 12, 2), type="preference")
+        memory.remember(memory.EVERYONE, "third", "acme", self.root, today=date(2026, 12, 3), type="preference")
+        self.assertEqual(memory.everyone_block("acme", self.root),
+                         "- 2026-12-03 [preference] third\n- 2026-12-01 [preference] first")
+        self.assertEqual(memory.everyone_block(None, self.root), "- 2026-12-02 [preference] second")
+
+
 if __name__ == "__main__":
     unittest.main()

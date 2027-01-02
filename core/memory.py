@@ -5,6 +5,11 @@ Files stay the source of truth, at the paths `core/bots.py` documents:
   team/memory/<bot>.md                  HQ
   projects/<slug>/team/<bot>.md         that workspace's private memory
   projects/<slug>/team/shared/<bot>.md  its team memory
+  projects/<slug>/team/all/notes.md     the list every bot of that workspace reads
+  team/memory/all/notes.md              the same list for HQ
+
+The every-bot list is addressed as bot id EVERYONE. It is never a team (shared) memory,
+never indexed for recall (it is always read whole) and capped at ALL_CHARS.
 
 One entry per line: `- YYYY-MM-DD [type] text`, type one of fact, preference,
 decision. A line without a type (older files, hand edits) reads as a fact. A line a
@@ -49,12 +54,15 @@ HITS_IN_CARD = 5
 # matters, so no search wording (and no engine) decides what it sees.
 WHOLE_CHARS = 3000
 REPLACED_KEEP = 20  # replaced lines a file keeps; past it the oldest goes
+EVERYONE = "*"  # in place of a bot id: the list every bot of a workspace reads
+ALL_CHARS = 3000  # live lines of that list, newlines included: it goes on every card whole
 INDEX_RELPATH = Path("database") / "data" / "memory.db"
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _LINE_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}) (?:\[(fact|preference|decision)\] )?(.*)$")
 _REPLACED_RE = re.compile(r" · replaced (\d{4}-\d{2}-\d{2})$")
 FULL = "memory is full of decisions and preferences; forget one first"
+ALL_FULL = "the list every bot here reads is full: forget a line in Settings first"
 
 
 def _probe_fts5():
@@ -103,19 +111,26 @@ def parse(line):
 
 
 def memory_path(bot_id, project=None, root=ROOT, shared=False):
-    """`shared`: the team memory of a project workspace. HQ has none: nobody joins HQ."""
-    if not _SLUG_RE.fullmatch(bot_id or ""):
+    """`shared`: the team memory of a project workspace. HQ has none: nobody joins HQ.
+    `bot_id` EVERYONE: the workspace's every-bot list, in its own folder (never a team memory)."""
+    if bot_id == EVERYONE:
+        if shared:
+            raise ValueError("the list every bot reads is never in a shared thread")
+        name = os.path.join("all", "notes.md")  # a folder: no bot id can name this file
+    elif not _SLUG_RE.fullmatch(bot_id or ""):
         raise ValueError("invalid bot id")
+    else:
+        name = f"{bot_id}.md"
     root = Path(root)
     if project:
         if not _SLUG_RE.fullmatch(project) or not (root / "projects" / project).is_dir():
             raise ValueError(f"unknown project: {project}")
         team_dir = root / "projects" / project / "team"
-        path = (team_dir / "shared" if shared else team_dir) / f"{bot_id}.md"
+        path = (team_dir / "shared" if shared else team_dir) / name
     elif shared:
         raise ValueError("HQ has no team memory")
     else:
-        path = root / "team" / "memory" / f"{bot_id}.md"
+        path = root / "team" / "memory" / name
     # The slug checks above already keep it inside root; this says so to path scanners too.
     base, full = os.path.normpath(str(root)), os.path.normpath(str(path))
     if not full.startswith(base + os.sep):
@@ -183,10 +198,8 @@ def read_memory(bot_id, project=None, root=ROOT, tail=TAIL_LINES, shared=False, 
 
 def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, type="fact", *, expected_instance=None):
     """Append one dated, typed entry. Past MAX_ENTRIES the oldest fact goes; a
-    decision or preference is never dropped, so a file full of them refuses."""
-    bot = _bots().load_defs(data=root).get(bot_id)
-    if bot is None:
-        raise ValueError(f"unknown bot: {bot_id}")
+    decision or preference is never dropped, so a file full of them refuses. EVERYONE:
+    the workspace's every-bot list, which refuses past ALL_CHARS instead."""
     if type not in TYPES:
         raise ValueError(f"unknown memory type: {type}; use fact, preference or decision")
     clean = " ".join((text or "").split())
@@ -194,23 +207,47 @@ def remember(bot_id, text, project=None, root=ROOT, today=None, shared=False, ty
         raise ValueError("empty memory")
     if len(clean) > LINE_MAX:
         raise ValueError(f"memory line over {LINE_MAX} chars; keep it to one fact")
-    path = memory_path(bot_id, project, root, shared)
     new = parse(f"- {(today or date.today()).isoformat()} [{type}] {clean}")
+    with _writing(bot_id, project, root, shared, expected_instance) as (path, kept):
+        _write(path, _room_for(bot_id, kept, new) + [new])
+    return str(path.relative_to(Path(root)))
+
+
+@contextlib.contextmanager
+def _writing(bot_id, project, root, shared, expected_instance):
+    """One write to a memory file: (its path, every entry it holds), under its lock and, for a
+    bot, its definition's lock with the instance still the expected one. Synced after."""
+    path = memory_path(bot_id, project, root, shared)
+    if bot_id == EVERYONE:
+        with locked(path):
+            yield path, _read(path)
+        return
+    bot = _bots().load_defs(data=root).get(bot_id)
+    if bot is None:
+        raise ValueError(f"unknown bot: {bot_id}")
     instance = bot.instance if expected_instance is None else expected_instance
     with locked(Path(root) / _bots().BOTS_DIR / f"{bot_id}.md"), locked(path):
         current = _bots().load_defs(data=root).get(bot_id)
         if current is None or current.instance != instance:
             raise ValueError(f"bot changed before memory write: {bot_id}")
-        kept = _read(path)
-        over = len(kept) + 1 - MAX_ENTRIES
-        if over > 0:
-            drop = set([i for i, e in enumerate(kept) if e.type == "fact"][:over])  # oldest facts
-            if len(drop) < over:
-                raise ValueError(FULL)
-            kept = [e for i, e in enumerate(kept) if i not in drop]
-        _write(path, kept + [new])
+        yield path, _read(path)
         sync_file(path, root, force=True)
-    return str(path.relative_to(Path(root)))
+
+
+def _room_for(bot_id, kept, new):
+    """`kept` with room for `new`: a bot file drops its oldest facts past MAX_ENTRIES (a file
+    full of pinned lines refuses); the every-bot list refuses past ALL_CHARS."""
+    if bot_id == EVERYONE:
+        if sum(len(e.line) + 1 for e in kept if not e.replaced) + len(new.line) + 1 > ALL_CHARS:
+            raise ValueError(ALL_FULL)
+        return kept
+    over = len(kept) + 1 - MAX_ENTRIES
+    if over > 0:
+        drop = set([i for i, e in enumerate(kept) if e.type == "fact"][:over])  # oldest facts
+        if len(drop) < over:
+            raise ValueError(FULL)
+        kept = [e for i, e in enumerate(kept) if i not in drop]
+    return kept
 
 
 def forget(bot_id, line, project=None, root=ROOT, shared=False):
@@ -223,7 +260,8 @@ def forget(bot_id, line, project=None, root=ROOT, shared=False):
             if e.line.strip() == target:
                 del kept[i]
                 _write(path, kept)
-                sync_file(path, root, force=True)
+                if bot_id != EVERYONE:  # the every-bot list is never indexed
+                    sync_file(path, root, force=True)
                 return True
     return False
 
@@ -515,6 +553,11 @@ def whole_block(bot_id, project=None, root=ROOT, shared=False):
     """Every entry, newest first, when the memory fits WHOLE_CHARS. "" if empty or larger."""
     text = "\n".join(e.line for e in reversed(entries(bot_id, project, root, shared)))
     return text if len(text) <= WHOLE_CHARS else ""
+
+
+def everyone_block(project=None, root=ROOT):
+    """The workspace's every-bot list, live lines newest first. "" if empty."""
+    return "\n".join(e.line for e in reversed(entries(EVERYONE, project, root)))
 
 
 def matching_block(bot_id, project=None, root=ROOT, shared=False, query=""):
